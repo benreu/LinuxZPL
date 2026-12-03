@@ -7,6 +7,10 @@ and reports each check; this runs it against both and fails if either fails
 a check, or if the two ran different checks. Built as test_conformance.py
 is, one process per frontend.
 
+It also fails on a traceback in a driver's output: an error inside an
+event-loop callback, or in the window's teardown as the program quits, is
+printed and passed over by both toolkits, so no check would see it.
+
 Needs a display for the GTK frontend: run it under DISPLAY, or xvfb-run.
 """
 
@@ -28,12 +32,18 @@ def run(frontend):
         print(result.stderr.strip()[-2000:])
         return None
     try:
-        return json.loads(result.stdout)['checks']
+        checks = json.loads(result.stdout)['checks']
     except (json.JSONDecodeError, KeyError):
         print(f'--- {frontend} driver produced no checks ---')
         print((result.stdout or '')[-500:])
         print((result.stderr or '').strip()[-1500:])
         return None
+    traceback = result.stderr.find('Traceback (most recent call last)')
+    checks.append({'check': 'nothing went wrong unseen, in a callback or on '
+                            'the way out',
+                   'ok': traceback < 0,
+                   'detail': result.stderr[traceback:][:1500] if traceback >= 0 else ''})
+    return checks
 
 
 def main():

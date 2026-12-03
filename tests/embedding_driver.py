@@ -101,6 +101,13 @@ class QtUI:
         note = self.window.properties.findChild(QLabel, NOTE)
         return note is not None and note.isVisible()
 
+    def type_in_id_box(self, text):
+        from PySide2.QtWidgets import QLineEdit
+        box = self.window.properties.findChild(QLineEdit, "element_id")
+        box.setFocus()
+        box.setText(text)
+        self.spin()
+
     def click_replace_image(self):
         from PySide2.QtWidgets import QPushButton
         self.window.properties.findChild(QPushButton, "replace_image").click()
@@ -191,6 +198,12 @@ class GtkUI:
     def note_shown(self):
         note = self._named(self.window.properties, NOTE)
         return note is not None and note.get_visible()
+
+    def type_in_id_box(self, text):
+        box = self._named(self.window.properties, "element_id")
+        box.grab_focus()
+        box.set_text(text)
+        self.spin()
 
     def click_replace_image(self):
         self._named(self.window.properties, "replace_image").clicked()
@@ -453,7 +466,15 @@ def extras_session(ui, check):
     check("with the handler taken away, the window launches the help itself",
           launched == [helpdocs.CONTENTS, topic], launched)
     ui.spin()
-    w.unsaved_changes = False
+
+    # --- quitting with the window open -------------------------------------
+    # The program ends here with an edit still pending in the panel and the
+    # window never closed; test_embedding.py fails if anything goes wrong on
+    # the way out, as nothing here can see it.
+    w.load_text(TEXT_ZPL)
+    ui.select(ui.elements()[0])
+    ui.type_in_id_box("left pending")
+    check("an edit is pending in the panel as the program quits", panel.pending)
 
 
 def main():

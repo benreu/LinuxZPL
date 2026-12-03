@@ -26,6 +26,7 @@ burst is one entry however many changes it took.
 from pathlib import Path
 
 from PySide2.QtCore import Qt, QTimer
+from shiboken2 import isValid
 from PySide2.QtWidgets import (QAbstractSpinBox, QApplication, QCheckBox,
                                QComboBox, QDockWidget, QFormLayout, QFrame,
                                QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
@@ -256,7 +257,11 @@ class PropertiesPanel(QDockWidget):
         if not self._pending:
             return
         self._pending = False
-        self._window.record_panel_edit()
+        # A program that quits with the window still open: the panel is
+        # hidden and its rows lose the focus only once Qt has deleted the
+        # window, and there is no history left to record the edits into.
+        if isValid(self._window):
+            self._window.record_panel_edit()
 
     def revert_edit(self):
         """Throw away the edits made since the last entry."""
