@@ -6,10 +6,12 @@ window"), and print each check's result as JSON.
 
 tests/test_embedding.py runs this against both frontends and fails if either
 fails a check or the two ran different checks: the same names have to work
-the same way in both windows. The session touches the window only through
+the same way in both windows. The sessions touch the window only through
 those documented names, plus the window's own menu commands (Add Text, Undo,
-New) to stand in for a user - so a rename of anything an embedder relies on
-fails here rather than in the embedder.
+New, + Image, Help > Contents) and the panel's buttons to stand in for a
+user - so a rename of anything an embedder relies on fails here rather than
+in the embedder. The file chooser and helpdocs.launch are stubbed: nothing
+waits for a user, and no help viewer is started.
 
 Each frontend runs in its own process, as in conformance_driver.py.
 """
@@ -24,11 +26,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import _isolate  # a throwaway settings file, before any frontend is imported
-from zplcore import workflow
+from zplcore import helpdocs, workflow
 from zplcore.embedding import DocumentHandler
 
 LABEL_ZPL = "^XA\n^FO20,20^A0N,30,30^FDFrom a file^FS\n^XZ\n"
 TEXT_ZPL = "^XA\n^FO20,20^A0N,30,30^FDFrom text^FS\n^FO20,80^GB100,50,3^FS\n^XZ\n"
+# One image, an 8 x 8 square from ^GF: no file behind it
+IMAGE_ZPL = "^XA\n^FO20,20^GFA,8,8,1,FFFFFFFFFFFFFFFF^FS\n^XZ\n"
+NOTE = "embedder_note"
+
+
+def _same_folder(a, b):
+    return bool(a) and bool(b) and os.path.realpath(a) == os.path.realpath(b)
 
 
 class QtUI:
@@ -60,6 +69,57 @@ class QtUI:
     def new(self):
         self.window.on_new()
 
+    def add_image(self):
+        self.window.on_add_image()
+
+    def spin(self):
+        for _ in range(10):
+            self.app.processEvents()
+
+    def show_panel(self):
+        self.window.show()
+        self.window.properties.show()
+        self.spin()
+
+    def select(self, element):
+        self.window.document.select(element)
+        self.window.properties.refresh()
+        self.spin()
+
+    def id_box(self, form):
+        from PySide2.QtWidgets import QLineEdit
+        return form.body.findChild(QLineEdit, "element_id")
+
+    def add_note(self, form):
+        from PySide2.QtWidgets import QLabel
+        note = QLabel("A row of the embedder's own")
+        note.setObjectName(NOTE)
+        form.rows.addRow(note)
+
+    def note_shown(self):
+        from PySide2.QtWidgets import QLabel
+        note = self.window.properties.findChild(QLabel, NOTE)
+        return note is not None and note.isVisible()
+
+    def click_replace_image(self):
+        from PySide2.QtWidgets import QPushButton
+        self.window.properties.findChild(QPushButton, "replace_image").click()
+        self.spin()
+
+    def stub_image_chooser(self):
+        """The folders the chooser was asked to open in, None for none."""
+        from qtui import dialogs
+        asked = []
+
+        class Chooser:
+            @staticmethod
+            def getOpenFileName(parent, title, start, file_filter):
+                asked.append(start or None)
+                return "", ""
+
+        dialogs.QFileDialog = Chooser
+        return asked
+
 
 class GtkUI:
     """The GTK window, and how a user's commands reach it."""
@@ -88,6 +148,69 @@ class GtkUI:
 
     def new(self):
         self.window.on_new_clicked()
+
+    def add_image(self):
+        self.window.on_add_image_clicked(None)
+
+    def spin(self):
+        from gi.repository import Gtk
+        for _ in range(20):
+            while Gtk.events_pending():
+                Gtk.main_iteration_do(False)
+
+    def show_panel(self):
+        self.window.show_all()
+        self.window.properties.set_shown(True)
+        self.spin()
+
+    def select(self, element):
+        self.window.design_canvas.document.select(element)
+        self.window.properties.refresh()
+        self.spin()
+
+    def _named(self, root, name):
+        from gi.repository import Gtk
+        if root.get_name() == name:
+            return root
+        if isinstance(root, Gtk.Container):
+            for child in root.get_children():
+                found = self._named(child, name)
+                if found is not None:
+                    return found
+        return None
+
+    def id_box(self, form):
+        return self._named(form.body, "element_id")
+
+    def add_note(self, form):
+        from gi.repository import Gtk
+        note = Gtk.Label(label="A row of the embedder's own")
+        note.set_name(NOTE)
+        form.body.pack_start(note, False, False, 0)
+
+    def note_shown(self):
+        note = self._named(self.window.properties, NOTE)
+        return note is not None and note.get_visible()
+
+    def click_replace_image(self):
+        self._named(self.window.properties, "replace_image").clicked()
+        self.spin()
+
+    def stub_image_chooser(self):
+        """The folders the chooser opened in. GTK knows the folder only once
+        the dialog is on screen, so the stub shows it before reading it."""
+        from gi.repository import Gtk
+        asked = []
+        ui = self
+
+        def run(dialog):
+            dialog.show()
+            ui.spin()
+            asked.append(dialog.get_current_folder())
+            return Gtk.ResponseType.CANCEL
+
+        Gtk.FileChooserDialog.run = run
+        return asked
 
 
 class Recorder(DocumentHandler):
@@ -234,6 +357,105 @@ def session(ui, check):
     w.unsaved_changes = False
 
 
+def extras_session(ui, check):
+    """The Properties panel's form hook, where the image choosers open, and
+    the help handler."""
+    w = ui.window
+    panel = w.properties
+    ui.show_panel()
+    w.load_text(TEXT_ZPL)
+    text, box = ui.elements()
+
+    # --- the Properties panel's forms --------------------------------------
+    ui.select(text)
+    seen = []
+
+    def hook(element, form):
+        seen.append((element, form))
+        ui.add_note(form)
+
+    panel.add_form_hook(hook)
+    ui.spin()
+    check("adding a form hook builds the panel again, and the hook is given "
+          "the selected element and its form",
+          len(seen) == 1 and seen[0][0] is text, seen)
+    check("the form's body holds the ID box, named element_id",
+          bool(seen) and ui.id_box(seen[0][1]) is not None)
+    check("what the hook adds is shown with the rows", ui.note_shown())
+    seen.clear()
+    panel.refresh()
+    ui.spin()
+    check("refresh() builds the panel again, and the hook runs again",
+          len(seen) == 1 and seen[0][0] is text, seen)
+    seen.clear()
+    panel.add_form_hook(hook)
+    ui.spin()
+    check("a hook added twice runs once", len(seen) == 1, seen)
+    seen.clear()
+    ui.select(box)
+    check("selecting another element runs it on that element's form",
+          [e for e, _f in seen] == [box], seen)
+    seen.clear()
+    panel.remove_form_hook(hook)
+    ui.spin()
+    check("removing it builds the panel again without what it added",
+          not ui.note_shown() and not seen, seen)
+    panel.refresh()
+    ui.spin()
+    panel.remove_form_hook(hook)
+    ui.spin()
+    check("and it runs no more, nor is removing it again an error", not seen,
+          seen)
+
+    # --- where the image choosers open -------------------------------------
+    folder = tempfile.mkdtemp(prefix='linuxzpl-images-')
+    asked = ui.stub_image_chooser()
+    ui.add_image()
+    check("with no image_start_dir, + Image leaves the folder to the chooser",
+          len(asked) == 1 and not _same_folder(asked[0], folder), asked)
+    w.image_start_dir = folder
+    ui.add_image()
+    check("+ Image opens in image_start_dir",
+          len(asked) == 2 and _same_folder(asked[1], folder), (asked, folder))
+    w.load_text(IMAGE_ZPL)
+    ui.select(ui.elements()[0])
+    ui.click_replace_image()
+    check("and so does the panel's Replace Image",
+          len(asked) == 3 and _same_folder(asked[2], folder), (asked, folder))
+    w.image_start_dir = None
+
+    # --- the help ----------------------------------------------------------
+    launched = []
+
+    def launch(topic=helpdocs.CONTENTS, *args, **kwargs):
+        launched.append(topic)
+        return helpdocs.Launch(None, None, topic)
+
+    helpdocs.launch = launch
+    helpdocs.follow = lambda _launched, _elapsed: None
+    given = []
+    helpdocs.set_help_handler(lambda parent, topic: given.append((parent, topic)) or True)
+    w.on_help_contents()
+    check("the help handler is given Help > Contents, with the window, and "
+          "nothing is launched",
+          given == [(w, helpdocs.CONTENTS)] and not launched, (given, launched))
+    panel.open_help()
+    topic = panel.help_topic()
+    check("and the panel's Help, with the page for what it shows",
+          len(given) == 2 and given[1][1] == topic != helpdocs.CONTENTS
+          and not launched, (given, launched))
+    helpdocs.set_help_handler(lambda parent, topic: False)
+    w.on_help_contents()
+    check("a false answer falls through to LinuxZPL's own viewer",
+          launched == [helpdocs.CONTENTS], launched)
+    helpdocs.set_help_handler(None)
+    panel.open_help()
+    check("with the handler taken away, the window launches the help itself",
+          launched == [helpdocs.CONTENTS, topic], launched)
+    ui.spin()
+    w.unsaved_changes = False
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--frontend', choices=('gtk', 'qt'), required=True)
@@ -246,6 +468,7 @@ def main():
                        'detail': "" if ok else repr(detail)[:300]})
 
     session(ui, check)
+    extras_session(ui, check)
     json.dump({'frontend': args.frontend, 'checks': checks}, sys.stdout)
 
 
