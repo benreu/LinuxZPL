@@ -139,5 +139,24 @@ check("an ID fills an ^FN element too", '^FDbyid' in mixed.to_zpl())
 mixed[1] = 'bynumber'
 check("the ^FN value wins over an ID", '^FDbynumber' in mixed.to_zpl())
 
+# Data holding ^ or ~ is written as ^FH escapes: raw, a ^XZ^XA in it split
+# one label into two and a ~JR in it reset the printer.
+ONE_FIELD = "^XA^FO50,50^A0N,30,30^FN1^FS^XZ"
+split = Label.from_zpl(ONE_FIELD)
+split[1] = "x^XZ^XA^FO0,0^FDy"
+split_zpl = split.to_zpl()
+split_back, _ = parser.parse_zpl(split_zpl, renderer.ZPLRenderer())
+check("a ^XZ^XA in the data stays one label",
+      split_zpl.count('^XA') == 1 and split_zpl.count('^XZ') == 1
+      and len(split_back.elements) == 1
+      and split_back.display_text(split_back.elements[0]) == "x^XZ^XA^FO0,0^FDy")
+reset = Label.from_zpl(ONE_FIELD)
+reset.fill({1: "Smith ^ Sons ~JR"})
+reset_zpl = reset.to_zpl()
+check("a ~JR in the data is no command",
+      not any(cmd == '~JR' for cmd, _ in parser.tokenise(reset_zpl))
+      and '^FH_^FDSmith _5E Sons _7EJR^FS' in reset_zpl)
+check("and the label still renders", reset.render().getbbox() is not None)
+
 print(f"\n{failures} failure(s)" if failures else "\nall passed")
 sys.exit(1 if failures else 0)

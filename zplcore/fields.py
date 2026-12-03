@@ -149,6 +149,35 @@ def insert_escape(text: str, position: int, code: int, indicator=None) -> tuple:
             position + len(escape), indicator)
 
 
+# What field data cannot hold as itself: the format prefix ends the field and
+# the control prefix starts a command even mid-^FD (~JR there resets the
+# printer). The manual's way to carry either is ^FH, whose indicator may be
+# "any character except current format and control prefix".
+COMMAND_CHARACTERS = ('^', '~')
+
+
+def escape_characters(text: str, characters, indicator=None) -> tuple:
+    """`text` with each of `characters` it holds written as a ^FH escape, as
+    (text, indicator).
+
+    Under the field's own indicator if it has one. Otherwise ZPL's default
+    `_` is taken, and every `_` already in the text is escaped too: the
+    manual wants two hex digits after the indicator, so a bare one would be
+    malformed and "A_1B" would mean something else - insert_escape's rule.
+    The indicator itself is never escaped, since in the text it starts the
+    escapes already there. With nothing to escape, the text and indicator
+    come back as they were.
+    """
+    wanted = {c for c in characters if c != indicator and c in (text or '')}
+    if not wanted:
+        return text, indicator
+    if not indicator:
+        indicator = '_'
+        wanted.add(indicator)
+    return (''.join(f"{indicator}{ord(c):02X}" if c in wanted else c
+                    for c in text), indicator)
+
+
 def clock_chars_zpl(chars) -> str:
     """^FC's parameters, trimmed after the last one that is actually set.
 

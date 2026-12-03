@@ -206,7 +206,9 @@ class DesignElement:
     # ^FH: the character that marks a hex escape (indicatorXX) in this
     # field's literal, or None when the file gave none. The literal itself
     # stays raw - see data_literal() - so a save writes ^FH back unchanged;
-    # only display_text()/encoded_value() decode it.
+    # only display_text()/encoded_value() decode it. A ^ or ~ in the literal
+    # is the character itself, which field data cannot carry: data_zpl()
+    # writes it as an escape, under a ^FH it supplies if there is none.
     hex_indicator = None
 
     # ^FV: this field's literal came from ^FV rather than ^FD. The manual:
@@ -261,14 +263,19 @@ class DesignElement:
         field is conventionally written. A numbered field's ^FN/^FD pairing is
         unchanged from before - ZPL allows both together, and means by it that
         this field's data also fills every other field sharing the number.
+
+        A ^ or ~ in the literal, which would end the field or run as a
+        command, goes out as a ^FH escape; the element itself is unchanged.
         """
-        literal = self.data_literal()
+        literal, indicator = zpl_fields.escape_characters(
+            self.data_literal(), zpl_fields.COMMAND_CHARACTERS,
+            self.hex_indicator)
         zpl = ''
         if self.clock_format:
             chars = self.clock_chars or zpl_fields._CLOCK_DEFAULTS
             zpl += f"^FC{zpl_fields.clock_chars_zpl(chars)}"
-        if self.hex_indicator:
-            zpl += f"^FH{self.hex_indicator}"
+        if indicator:
+            zpl += f"^FH{indicator}"
         verb = '^FV' if self.variable_data else '^FD'
         if self.field_number is None:
             zpl += f"{verb}{literal}"

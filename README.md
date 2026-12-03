@@ -175,6 +175,9 @@ given, wins). Plain-number strings are refused as IDs, and an unknown ID raises
 A runnable example, filling several records from one template, is in
 [examples/ids.py](examples/ids.py).
 
+Data may contain `^` and `~`: they are written as `^FH` escapes (`_5E`,
+`_7E`), so they print instead of running as commands.
+
 Nothing is changed in the template itself, so one `Label` can be filled again
 and again in a loop. `to_zpl(template=True)` keeps the `^FN`/`^DF` and writes
 any prompts set with `set_prompt`. Bad input raises `ValueError`, `KeyError` or

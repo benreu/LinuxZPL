@@ -9098,6 +9098,56 @@ _fh_plain = ZPLRenderer(300, 150).render(
 check("the renderer decodes ^FH the same way the model does",
       list(_fh_escaped.getdata()) == list(_fh_plain.getdata()))
 
+# A ^ or ~ typed into field data would end the field or run as a command
+# (~JR resets the printer), so it is written as the ^FH escape for itself.
+_esc = zpl_fields.escape_characters
+_cmd = zpl_fields.COMMAND_CHARACTERS
+check("escape_characters: ^ and ~ become escapes under a ^FH_ supplied for them",
+      _esc('a^b~c', _cmd) == ('a_5Eb_7Ec', '_'), _esc('a^b~c', _cmd))
+check("escape_characters: a supplied _ also escapes the underscores already there",
+      _esc('a_b^c', _cmd) == ('a_5Fb_5Ec', '_'), _esc('a_b^c', _cmd))
+check("escape_characters: a field's own indicator is used, its escapes left alone",
+      _esc('#41^', _cmd, '#') == ('#41#5E', '#'), _esc('#41^', _cmd, '#'))
+check("escape_characters: nothing to escape gives the text and no indicator back",
+      _esc('a_b', _cmd) == ('a_b', None) and _esc('', _cmd) == ('', None),
+      (_esc('a_b', _cmd), _esc('', _cmd)))
+check("escape_characters: an indicator that is one of them starts escapes, "
+      "so it is not escaped",
+      _esc('~41^', _cmd, '~') == ('~41~5E', '~'), _esc('~41^', _cmd, '~'))
+
+_caret = TextElement(50, 50, 'Smith ^ Sons ~JR')
+check("text holding ^ and ~ is written with them as ^FH escapes",
+      '^FH_^FDSmith _5E Sons _7EJR^FS' in _caret.to_zpl()
+      and _caret.text == 'Smith ^ Sons ~JR', _caret.to_zpl())
+check("an underscore in it is escaped too",
+      '^FH_^FDa_5Fb_5E^FS' in TextElement(0, 0, 'a_b^').to_zpl(),
+      TextElement(0, 0, 'a_b^').to_zpl())
+_caret_own = TextElement(0, 0, 'a^b'); _caret_own.hex_indicator = '#'
+check("a field with its own ^FH escapes under that indicator, no second ^FH",
+      '^FH#^FDa#5Eb^FS' in _caret_own.to_zpl()
+      and _caret_own.to_zpl().count('^FH') == 1, _caret_own.to_zpl())
+check("text with neither gets no ^FH",
+      '^FH' not in TextElement(0, 0, 'Smith_Sons').to_zpl(),
+      TextElement(0, 0, 'Smith_Sons').to_zpl())
+_caret_doc = Document(); _caret_doc.elements.append(_caret)
+_caret_saved = _caret_doc.to_zpl()
+_caret_back = zpl_parser.parse_zpl(_caret_saved)[0]
+check("it reads back as one field showing what was typed",
+      len(_caret_back.elements) == 1
+      and _caret_back.display_text(_caret_back.elements[0]) == 'Smith ^ Sons ~JR',
+      [(type(e).__name__, _caret_back.display_text(e))
+       for e in _caret_back.elements])
+check("and saving that again writes the same file",
+      _caret_back.to_zpl() == _caret_saved, (_caret_saved, _caret_back.to_zpl()))
+_caret_bc = BarcodeElement(50, 50, barcode_value='A^B')
+check("a barcode's value is escaped the same way and still encodes the caret",
+      '^FH_^FDA_5EB^FS' in _caret_bc.to_zpl()
+      and _caret_bc.encoded_value() == 'A^B', _caret_bc.to_zpl())
+_caret_fn = TextElement(0, 0, 'a~b')
+_caret_fn.field_number, _caret_fn.field_prompt = 3, 'Name'
+check("a numbered field's ^FH goes ahead of its ^FN",
+      '^FH_^FN3"Name"^FDa_7Eb^FS' in _caret_fn.to_zpl(), _caret_fn.to_zpl())
+
 # add_time_element is its own creation path - the "+ Time" button - rather
 # than a mode of add_text_element, and has to size its box against the
 # wrapped marker like any other clock field does.

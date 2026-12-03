@@ -1695,6 +1695,19 @@ to the head resolution and makes it the one element that cannot be rescaled.
 Its ratio is written too, for Code 39 and Interleaved 2 of 5, when it is not
 the default 3.0.
 
+**Field data holding `^` or `~` is written with them as `^FH` escapes** (`_5E`,
+`_7E`). Raw, a `^` ends the field and a `~` starts a control command even
+inside `^FD`, so `Smith ^ Sons ~JR` reopened as `Smith ` and printed by
+resetting the printer, and a `^XZ^XA` in a value split one label into two.
+The manual's way to carry either is `^FH`, and so the escape goes under the
+field's own indicator if it has a `^FH`, otherwise under `_` with `^FH_`
+written ahead of the `^FD` (and of any `^FN`), in which case any `_` already
+in the data is escaped as well (`_5F`): the manual wants two hex digits after
+the indicator, so a bare `_` would be malformed. This applies to every field
+with data, whatever put the characters there - an editor, `Label.fill`, the
+command line's `--field` - and data with neither character is written as it
+always was, with no `^FH`.
+
 `^PQ<quantity>[,<pause count>,<replicates>,<override pause>,<cut on error>]` is
 written last, immediately before `^XZ`, and only when at least one of its five
 values is not ZPL's own default (`1,0,0,N,Y`) — trimmed to however many of them
