@@ -26,6 +26,7 @@ from zplcore import tips as zpl_tips
 from zplcore import connection as zpl_connection
 from zplcore import printer_io
 from zplcore.connection import Connection
+from zplcore.embedding import DocumentHandler
 from zplcore import view as zpl_view
 from zplcore import workflow
 from zplcore import graphic_symbols
@@ -99,6 +100,11 @@ def _fallback_config_path() -> Path:
 
 class ZPLDesignerWindow(QMainWindow):
 
+    # What an embedding program hears and answers (zplcore/embedding.py). The
+    # bare one changes nothing, so there is always one to call.
+    _document_handler = DocumentHandler()
+    _unsaved_changes = False
+
     def __init__(self):
         super().__init__()
 
@@ -136,7 +142,7 @@ class ZPLDesignerWindow(QMainWindow):
 
         self.current_filepath = None
         self.unsaved_changes = False
-        self._update_title()
+        self.update_title()
         self.renderer = ZPLRenderer()
 
         # A label is the size last chosen in Label Settings, at whatever
@@ -425,9 +431,32 @@ class ZPLDesignerWindow(QMainWindow):
     def document(self) -> Document:
         return self.canvas.document
 
-    def _update_title(self):
-        """Name the file being edited in the titlebar."""
-        self.setWindowTitle(workflow.window_title(self.current_filepath))
+    def update_title(self):
+        """Name the label being edited in the titlebar: as the document
+        handler names it, or by its file."""
+        self.setWindowTitle(self._document_handler.title()
+                            or workflow.window_title(self.current_filepath))
+
+    def set_document_handler(self, handler):
+        """Have `handler` (a zplcore.embedding.DocumentHandler) hear about
+        the label and answer for the title and unsaved work; None goes back
+        to the window's own ways."""
+        self._document_handler = handler if handler is not None else DocumentHandler()
+        self.update_title()
+
+    @property
+    def unsaved_changes(self) -> bool:
+        """Whether the label has changes not yet saved."""
+        return self._unsaved_changes
+
+    @unsaved_changes.setter
+    def unsaved_changes(self, value):
+        value = bool(value)
+        if value == self._unsaved_changes:
+            return
+        self._unsaved_changes = value
+        self._document_handler.dirty_changed(value)
+        self.update_title()
 
     def update_status(self, message: str):
         self.statusBar().showMessage(message)
@@ -897,6 +926,7 @@ class ZPLDesignerWindow(QMainWindow):
         self._redo_stack.clear()
         self._current_snapshot = self.document.snapshot()
         self._update_undo_actions()
+        self.update_title()
 
     def on_undo(self):
         # a burst in the Properties panel, or a nudge still held down, is a
@@ -928,6 +958,7 @@ class ZPLDesignerWindow(QMainWindow):
         self.canvas._sync_size()
         self.canvas.update()
         self._update_undo_actions()
+        self.update_title()
 
     def _reset_history(self):
         """Start a fresh history, so it never spans a file load."""
@@ -1336,7 +1367,11 @@ class ZPLDesignerWindow(QMainWindow):
     # --- files ---------------------------------------------------------------
 
     def check_unsaved_changes(self) -> bool:
-        """Ask what to do with unsaved work. True means it is safe to continue."""
+        """Ask what to do with unsaved work. True means it is safe to continue.
+        The document handler answers first, if it will."""
+        answer = self._document_handler.check_unsaved()
+        if answer is not None:
+            return bool(answer)
         return workflow.unsaved_changes_gate(
             self.unsaved_changes,
             lambda: qt_dialogs.ask_unsaved_changes(self),
@@ -1351,9 +1386,11 @@ class ZPLDesignerWindow(QMainWindow):
         self.canvas.set_document(document)
         self.current_filepath = None
         self.unsaved_changes = False
-        self._update_title()
+        self.update_title()
         self._reset_history()
         self.update_status("Ready")
+        self._document_handler.opened(None)
+        self.update_title()
 
     def on_load(self):
         if not self.check_unsaved_changes():
@@ -1523,9 +1560,11 @@ class ZPLDesignerWindow(QMainWindow):
             return False
         self.current_filepath = filepath
         self.unsaved_changes = False
-        self._update_title()
+        self.update_title()
         self.update_status(f"Saved: {os.path.basename(filepath)}")
         self._remember_recent(filepath)
+        self._document_handler.saved(filepath)
+        self.update_title()
         return True
 
     def load_zpl_file(self, filepath: str):
@@ -1535,7 +1574,7 @@ class ZPLDesignerWindow(QMainWindow):
             document.font_device = self.printer_font_device
             self.canvas.set_document(document)
             self.current_filepath = filepath
-            self._update_title()
+            self.update_title()
             self._remember_recent(filepath)
             rescaled = self._offer_dpi_rescale(loaded_dpi)
             self._register_label_fonts()
@@ -1552,6 +1591,8 @@ class ZPLDesignerWindow(QMainWindow):
             # went on recording the resolution it was drawn for.
             self.unsaved_changes = bool(rescaled)
             self._reset_history()
+            self._document_handler.opened(filepath)
+            self.update_title()
             if code_page:
                 qt_dialogs.notify_decoded(self, code_page)
             workflow.warn_unsupported(

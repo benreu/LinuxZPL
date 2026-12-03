@@ -30,6 +30,7 @@ from zplcore import parser as zpl_parser
 from zplcore import view as zpl_view
 from zplcore import workflow
 from zplcore.connection import Connection, PortProblem
+from zplcore.embedding import DocumentHandler
 from zplcore import graphic_symbols
 from zplcore.model import STORED_GRAPHIC_DEVICES, Document
 from zplcore.print_settings import AsWritten, PrintSettings
@@ -889,7 +890,12 @@ def _make_dialog_scrollable(dialog, parent):
 
 class ZPLViewerWindow(Gtk.Window):
     """Main GTK window for the ZPL Viewer application."""
-    
+
+    # What an embedding program hears and answers (zplcore/embedding.py). The
+    # bare one changes nothing, so there is always one to call.
+    _document_handler = DocumentHandler()
+    _unsaved_changes = False
+
     def __init__(self):
         super().__init__(title=workflow.window_title(None))
         self.set_border_width(10)
@@ -948,7 +954,7 @@ class ZPLViewerWindow(Gtk.Window):
         # user reads and the window's is what the task switcher reads. Both are
         # set together, from here on.
         self.header_bar = header
-        self._update_title()
+        self.update_title()
 
         menu_bar = Gtk.MenuBar()
         header.pack_start(menu_bar)
@@ -1805,7 +1811,12 @@ class ZPLViewerWindow(Gtk.Window):
       return True
 
     def check_unsaved_changes(self):
-      """Ask what to do with unsaved work. True means it is safe to continue."""
+      """Ask what to do with unsaved work. True means it is safe to continue.
+      The document handler answers first, if it will."""
+      answer = self._document_handler.check_unsaved()
+      if answer is not None:
+        return bool(answer)
+
       def ask():
         dialog = Gtk.MessageDialog(
           parent=self, flags=0, message_type=Gtk.MessageType.QUESTION,
@@ -1838,9 +1849,11 @@ class ZPLViewerWindow(Gtk.Window):
         self.current_filepath = None
         self.current_zpl_content = None
         self.unsaved_changes = False
-        self._update_title()
+        self.update_title()
         self._reset_history()
         self.update_status("Ready")
+        self._document_handler.opened(None)
+        self.update_title()
 
     def on_load_file_clicked(self, widget):
         """Handle load file button click."""
@@ -2080,7 +2093,7 @@ class ZPLViewerWindow(Gtk.Window):
           f.write(content)
         
         self.current_filepath = filepath
-        self._update_title()
+        self.update_title()
         filename = os.path.basename(filepath)
         self.update_status(f"Saved: {filename}")
         self.unsaved_changes = False
@@ -2089,6 +2102,8 @@ class ZPLViewerWindow(Gtk.Window):
         self.update_status("Save failed")
         return False
       self._remember_recent(filepath)
+      self._document_handler.saved(filepath)
+      self.update_title()
       return True
     
     def load_zpl_file(self, filepath: str):
@@ -2101,7 +2116,7 @@ class ZPLViewerWindow(Gtk.Window):
             self.design_canvas.set_document(document)
             self.current_zpl_content = content
             self.current_filepath = filepath
-            self._update_title()
+            self.update_title()
             self._remember_recent(filepath)
             self.label_width = document.label_width
             self.label_height = document.label_height
@@ -2123,6 +2138,8 @@ class ZPLViewerWindow(Gtk.Window):
             # went on recording the resolution it was drawn for.
             self.unsaved_changes = bool(rescaled)
             self._reset_history()
+            self._document_handler.opened(filepath)
+            self.update_title()
             if code_page:
                 self._notify_decoded(code_page)
             workflow.warn_unsupported(content, self._warn_unsupported,
@@ -4385,6 +4402,7 @@ class ZPLViewerWindow(Gtk.Window):
         self._redo_stack.clear()
         self._current_snapshot = self.design_canvas.snapshot()
         self._update_undo_actions()
+        self.update_title()
 
     def on_undo(self, widget=None):
         """Step back to the state before the last change."""
@@ -4421,6 +4439,7 @@ class ZPLViewerWindow(Gtk.Window):
         self.design_canvas.sync_size()
         self.unsaved_changes = True
         self._update_undo_actions()
+        self.update_title()
 
     def _reset_history(self):
         """Start a fresh history, so it never spans a file load."""
@@ -4860,11 +4879,34 @@ class ZPLViewerWindow(Gtk.Window):
         form.after_show()
         return dialog
 
-    def _update_title(self):
-        """Name the file being edited in the titlebar."""
-        title = workflow.window_title(self.current_filepath)
+    def update_title(self):
+        """Name the label being edited in the titlebar: as the document
+        handler names it, or by its file."""
+        title = (self._document_handler.title()
+                 or workflow.window_title(self.current_filepath))
         self.set_title(title)
         self.header_bar.set_title(title)
+
+    def set_document_handler(self, handler):
+        """Have `handler` (a zplcore.embedding.DocumentHandler) hear about
+        the label and answer for the title and unsaved work; None goes back
+        to the window's own ways."""
+        self._document_handler = handler if handler is not None else DocumentHandler()
+        self.update_title()
+
+    @property
+    def unsaved_changes(self) -> bool:
+        """Whether the label has changes not yet saved."""
+        return self._unsaved_changes
+
+    @unsaved_changes.setter
+    def unsaved_changes(self, value):
+        value = bool(value)
+        if value == self._unsaved_changes:
+            return
+        self._unsaved_changes = value
+        self._document_handler.dirty_changed(value)
+        self.update_title()
 
     def update_status(self, message: str):
         """Update status bar message."""
