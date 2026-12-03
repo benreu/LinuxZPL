@@ -314,6 +314,12 @@ class DesignElement:
         return (self.x <= x <= self.x + self.width and
                 self.y <= y <= self.y + self.height)
 
+    def blank_reason(self) -> Optional[str]:
+        """Why the canvas draws a placeholder where this element's content
+        goes, for the Properties panel and the canvas's tooltip to say; None
+        when it draws. Only a barcode has a reason (BarcodeElement)."""
+        return None
+
 
 class TextCell(NamedTuple):
     """The character cell a text field is laid out in, in printed dots.
@@ -1617,9 +1623,10 @@ class BarcodeElement(DesignElement):
         An encoder that cannot produce a symbol - data too long for any
         version, or its package not installed on this machine - leaves the
         element its footprint and draws nothing, with the reason on
-        `symbol_error` for the frontends to show. A printer prints no symbol
-        in the same case; refusing to open the label instead would lose
-        every other field on it.
+        `symbol_error`: the canvases draw a placeholder there, and the
+        Properties panel and the canvas's tooltip say why (blank_reason). A
+        printer prints no symbol in the same case; refusing to open the
+        label instead would lose every other field on it.
         """
         self.symbol_error = None
         kind = self._kind()
@@ -1653,6 +1660,14 @@ class BarcodeElement(DesignElement):
             self.symbol_error = (
                 f"{symbologies.SYMBOLOGIES[self.symbology]}: {exc}")
         return (kind, [])
+
+    def blank_reason(self) -> Optional[str]:
+        """Why there is no symbol to draw - symbol_error, from a build made
+        here rather than whichever one last ran, so the answer does not
+        depend on a paint having come first. A series is built whole, so
+        more pieces than origins is a reason too. None when it draws."""
+        self.symbol()
+        return self.symbol_error
 
     def _kind(self) -> str:
         """Which kind of symbol this symbology is drawn as (symbol())."""

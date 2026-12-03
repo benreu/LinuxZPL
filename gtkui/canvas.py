@@ -191,6 +191,10 @@ class DesignCanvas(Gtk.DrawingArea):
         self.connect("key-press-event", self.on_key_press)
         self.connect("key-release-event", self.on_key_release)
         self.connect("focus-out-event", lambda *_: self.finish_nudge())
+        # Only a placeholder explains itself; the rest of the canvas has no
+        # tooltip (_on_query_tooltip).
+        self.set_has_tooltip(True)
+        self.connect("query-tooltip", self._on_query_tooltip)
         # Arrow keys nudge only while the canvas has the focus, so they go on
         # moving the cursor in an entry; a click on the canvas gives it.
         self.set_can_focus(True)
@@ -1609,6 +1613,19 @@ class DesignCanvas(Gtk.DrawingArea):
             self._nudge_changed = False
             if self.on_change_callback:
                 self.on_change_callback()
+
+    def blank_reason_at(self, x: float, y: float) -> Optional[str]:
+        """Why the element under this point of the canvas draws a
+        placeholder, or None - nothing there, or nothing wrong with it."""
+        element = self.document.element_at(*self._screen_to_label(x, y))
+        return element.blank_reason() if element is not None else None
+
+    def _on_query_tooltip(self, _widget, x, y, _keyboard, tooltip):
+        reason = self.blank_reason_at(x, y)
+        if not reason:
+            return False
+        tooltip.set_text(reason)
+        return True
 
     def on_motion(self, widget, event):
         """Handle mouse motion for dragging elements or resizing."""

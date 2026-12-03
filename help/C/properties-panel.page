@@ -31,6 +31,9 @@
       <item><p>For one element, all of its own settings: the pages under
       <link xref="index#elements">What goes on a label</link> describe
       each kind's.</p></item>
+      <item><p>For a barcode that can't be drawn, a warning under the title
+      that says why, such as data too long for the symbol. It goes away as
+      soon as a change makes the barcode drawable.</p></item>
       <item><p>For several elements, only the settings they all have, such
       as <gui>Thickness</gui> for frames and circles or <gui>Font
       Height</gui> for text. A value they do not share reads

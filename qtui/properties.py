@@ -30,7 +30,7 @@ from PySide2.QtWidgets import (QAbstractSpinBox, QApplication, QCheckBox,
                                QComboBox, QDockWidget, QFormLayout, QFrame,
                                QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
                                QPushButton, QScrollArea, QSizePolicy, QSpinBox,
-                               QVBoxLayout, QWidget)
+                               QStyle, QVBoxLayout, QWidget)
 
 from zplcore import geometry, helpdocs
 from zplcore import properties as zpl_props
@@ -117,6 +117,23 @@ class PropertiesPanel(QDockWidget):
         self._help.clicked.connect(self.open_help)
         top.addWidget(self._help)
         layout.addLayout(top)
+        # Why the one selected element draws a placeholder - a barcode whose
+        # data does not fit, or whose encoder is missing - hidden otherwise.
+        # It has no tooltip: it is already the explanation.
+        self._problem_row = QWidget()
+        problem = QHBoxLayout(self._problem_row)
+        problem.setContentsMargins(0, 0, 0, 0)
+        icon = QLabel()
+        icon.setPixmap(self.style().standardIcon(
+            QStyle.SP_MessageBoxWarning).pixmap(16, 16))
+        icon.setAlignment(Qt.AlignTop)
+        problem.addWidget(icon)
+        self._problem = QLabel()
+        self._problem.setObjectName("properties_problem")
+        self._problem.setWordWrap(True)
+        problem.addWidget(self._problem, 1)
+        self._problem_row.hide()
+        layout.addWidget(self._problem_row)
         self._area = QVBoxLayout()
         layout.addLayout(self._area)
         layout.addStretch(1)
@@ -165,6 +182,16 @@ class PropertiesPanel(QDockWidget):
             self._rebuild(selection)
         else:
             self._refresh_rows()
+        self._show_problem(selection)
+
+    def _show_problem(self, selection):
+        """Say why the one selected element draws a placeholder, or hide the
+        line. Read on every sync, which follows every paint: an edit that
+        makes the data too long shows it, and one that fixes it hides it."""
+        reason = selection[0].blank_reason() if len(selection) == 1 else None
+        if reason:
+            self._problem.setText(reason)
+        self._problem_row.setVisible(bool(reason))
 
     def request(self):
         """Show the panel, on the selection, with the focus in its first row."""

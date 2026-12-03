@@ -119,7 +119,8 @@ def encode(data: str, ecc: str = DEFAULT_ERROR_CORRECTION,
 
     Raises ValueError when the data will not fit any version at this error
     correction level - 2953 bytes at L, far less at H - which is what a
-    printer does with it too: no symbol prints.
+    printer does with it too: no symbol prints. Its message says so in
+    words the user can act on (too_long), whatever `qrcode` itself said.
     """
     import qrcode                     # noqa: PLC0415 - see module docstring
     from qrcode import util as qr_util
@@ -143,8 +144,30 @@ def encode(data: str, ecc: str = DEFAULT_ERROR_CORRECTION,
         # one from no data at all.
         code.add_data('')
 
-    code.make(fit=True)
+    try:
+        code.make(fit=True)
+    except qrcode.exceptions.DataOverflowError as exc:
+        raise ValueError(too_long(ecc)) from exc
+    except ValueError as exc:
+        # From 7.4 on, `qrcode` sets the version it fitted before checking
+        # it, and the setter refuses 41 first: "Invalid version (was 41,
+        # expected 1 to 40)", which says nothing of the data. 7.0 to 7.3
+        # reach their own DataOverflowError instead, above.
+        if not str(exc).startswith("Invalid version"):
+            raise
+        raise ValueError(too_long(ecc)) from exc
     return [[bool(cell) for cell in row] for row in code.get_matrix()]
+
+
+def too_long(ecc: str) -> str:
+    """Why data that fits no version draws nothing, for the frontends to
+    show after the symbology's name: how big a symbol was tried, and the
+    one setting that buys more room."""
+    message = (f"the data is too long for the largest symbol, version 40, "
+               f"at error correction {ecc}")
+    if ecc != ERROR_CORRECTION[0]:
+        message += "; a lower level holds more"
+    return message
 
 
 def _segment(qr_util, mode: str, text: str):

@@ -148,6 +148,23 @@ class PropertiesPanel(Gtk.Box):
         self._title = Gtk.Label(xalign=0)
         self._title.set_name("properties_title")
         self._content.pack_start(self._title, False, False, 0)
+        # Why the one selected element draws a placeholder - a barcode whose
+        # data does not fit, or whose encoder is missing - hidden otherwise.
+        # It has no tooltip: it is already the explanation. No show_all()
+        # reaches it (_show_all), so only _show_problem shows it.
+        self._problem_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL,
+                                    spacing=6)
+        icon = Gtk.Image.new_from_icon_name("dialog-warning", Gtk.IconSize.MENU)
+        icon.set_valign(Gtk.Align.START)
+        self._problem_row.pack_start(icon, False, False, 0)
+        self._problem = Gtk.Label(xalign=0)
+        self._problem.set_name("properties_problem")
+        self._problem.set_line_wrap(True)
+        self._problem_row.pack_start(self._problem, True, True, 0)
+        icon.show()
+        self._problem.show()
+        self._problem_row.set_no_show_all(True)
+        self._content.pack_start(self._problem_row, False, False, 0)
         self._area = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self._content.pack_start(self._area, False, False, 0)
         scroller = Gtk.ScrolledWindow()
@@ -309,6 +326,16 @@ class PropertiesPanel(Gtk.Box):
             self._rebuild(selection)
         else:
             self._refresh_rows()
+        self._show_problem(selection)
+
+    def _show_problem(self, selection):
+        """Say why the one selected element draws a placeholder, or hide the
+        line. Read on every sync, which follows every draw: an edit that
+        makes the data too long shows it, and one that fixes it hides it."""
+        reason = selection[0].blank_reason() if len(selection) == 1 else None
+        if reason:
+            self._problem.set_text(reason)
+        self._problem_row.set_visible(bool(reason))
 
     def request(self):
         """Show the panel, on the selection, with the focus in its first row."""

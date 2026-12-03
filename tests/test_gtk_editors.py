@@ -937,6 +937,60 @@ check("an image shows Replace Image, which asks for the file of that image",
       pp._title.get_text() == "Image" and _p_replaced == [p_image],
       pp._title.get_text())
 
+# A barcode that draws a placeholder says why under the title, and stops
+# saying so as soon as an edit makes it drawable - both ways by themselves.
+# The Qt half is in test_core.
+p_qr = pdoc.add_barcode_element()
+p_qr.symbology, p_qr.barcode_value = 'qr', 'HA,' + 'x' * 5000
+p_qr.sync_box()
+pw.on_canvas_changed()
+pdoc.select(p_qr)
+pp.sync()
+check("GTK: a barcode that cannot be drawn says why under the panel's title",
+      pp._problem_row.get_visible()
+      and pp._problem.get_text() == p_qr.blank_reason()
+      and pp._problem.get_text().startswith("QR Code: the data is too long"),
+      pp._problem.get_text())
+_p_value = next(e for e in _pall(Gtk.Entry) if not isinstance(e, Gtk.SpinButton))
+_p_value.set_text('HA,12345')
+pp.sync()
+check("GTK: ...and an edit that makes it fit hides the line",
+      not pp._problem_row.get_visible() and p_qr.barcode_value == 'HA,12345')
+# show_all() shows every widget under it: floated and docked again, the panel
+# must not bring back a line that has nothing to say
+# (no sync after, which would hide it again whatever show_all did)
+pp.set_floating(True)
+pp.set_floating(False)
+check("GTK: floating and docking the panel leaves the line hidden",
+      not pp._problem_row.get_visible())
+_p_value = next(e for e in _pall(Gtk.Entry) if not isinstance(e, Gtk.SpinButton))
+_p_value.set_text('HA,' + 'x' * 5000)
+pp.sync()
+check("GTK: ...which an edit that makes it too long again brings back",
+      pp._problem_row.get_visible())
+pp.finish_edit()
+pdoc.select_many([p_qr, p_oval])
+pp.sync()
+check("GTK: a multi-selection holding it has no such line",
+      not pp._problem_row.get_visible())
+pdoc.select(p_text)
+pp.sync()
+check("GTK: ...nor does a text element", not pp._problem_row.get_visible())
+# Resting the pointer on the placeholder says the same
+_p_scale = pw.design_canvas._scale()
+_p_qr_mid = ((p_qr.x + p_qr.width / 2) * _p_scale,
+             (p_qr.y + p_qr.height / 2) * _p_scale)
+check("GTK: the canvas's tooltip over the placeholder says why, and nothing "
+      "elsewhere",
+      pw.design_canvas.blank_reason_at(*_p_qr_mid) == p_qr.blank_reason()
+      and pw.design_canvas.blank_reason_at(2, 1200 * _p_scale) is None
+      and pw.design_canvas.get_has_tooltip()
+      and not pw.design_canvas.get_tooltip_text(),
+      pw.design_canvas.blank_reason_at(*_p_qr_mid))
+pdoc.select(p_qr)
+pw.on_delete_clicked(None)
+pp.sync()
+
 pdoc.select(p_text)
 pw.on_delete_clicked(None)
 pp.sync()

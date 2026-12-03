@@ -850,6 +850,10 @@ their marks from the core, so they number the same ones.
 - Images are drawn as the dithered bitmap with **white treated as
   transparent**, so elements underneath remain visible, exactly as they will
   still print.
+- **A barcode whose symbol cannot be built** is drawn as a placeholder: the
+  symbol's area pale red, crossed corner to corner in red (§18). Resting the
+  pointer on it shows why in a tooltip, in the same words as the Properties
+  panel (§7.1). Nothing else on the canvas has a tooltip.
 
 ### Selection and manipulation
 
@@ -1532,7 +1536,12 @@ back where it was left: its size, and whether it floats (§13).
     Element is half-ticked while only some of the selection prints.
   - For **one element**, its own rows — the table at the end of this section.
     An image has one, its file, with **Replace Image…**, which opens the file
-    chooser; a replaced image is one history entry.
+    chooser; a replaced image is one history entry. A barcode whose symbol
+    cannot be built has a warning line under the title that says why — "QR
+    Code needs a Python package this machine does not have: qrcode.", or that
+    the data is too long — read again after every edit, so it goes as soon
+    as an edit makes the symbol fit and comes back if another makes it too
+    long. A multi-selection shows none.
   - For **several**, the rows every one of them has (§7.2), and a line saying
     that text, data and symbology settings are each element's own: Ctrl-click
     one to edit it (§5).
@@ -3488,7 +3497,11 @@ rather than requirements:
   area pale red, crossed corner to corner in red, rather than blank label;
   an interpretation line is still drawn. Red is never ink, so the placeholder
   cannot be taken for something that prints. The preview leaves the symbol
-  out.
+  out. The reason is shown, not only kept: under the Properties panel's
+  title (§7.1) and in a tooltip on the placeholder (§5). Data too long for
+  any QR version names the level it was tried at, and adds that a lower one
+  holds more, rather than `qrcode`'s own "Invalid version (was 41, expected
+  1 to 40)".
 - **`^BR` draws six of its twelve types.** Types 7 to 10 are UPC-A, UPC-E,
   EAN-13 and EAN-8, and 11 and 12 are GS1-128 - Code 128 with an FNC1 in
   front, which is what makes a reader take the digits as application

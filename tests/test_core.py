@@ -4016,6 +4016,63 @@ check("Qt: a symbol that is there has no placeholder",
       not any(_is_placeholder_line(_pl_image.pixelColor(x, y))
               for x in range(0, 200) for y in range(0, 200)))
 
+# The Properties panel and the canvas's tooltip say why, from blank_reason():
+# a fresh build, so the answer never waits on a paint.
+check("blank_reason says why a symbol is missing, and nothing otherwise",
+      _qr_huge.blank_reason() == _qr_huge.symbol_error
+      and _qr_huge.blank_reason()
+      and _fm_short.blank_reason() and 'origins' in _fm_short.blank_reason()
+      and _qr_ok.blank_reason() is None
+      and TextElement(0, 0, 'A').blank_reason() is None,
+      (_qr_huge.blank_reason(), _fm_short.blank_reason()))
+# Data no version holds is said in words the user can act on, rather than
+# `qrcode`'s own "Invalid version (was 41, expected 1 to 40)".
+check("data too long for any QR version says so, at the level it was tried at",
+      _qr_huge.blank_reason() == "QR Code: the data is too long for the "
+      "largest symbol, version 40, at error correction H; a lower level "
+      "holds more"
+      and BarcodeElement(0, 0, barcode_value='LA,' + 'x' * 5000,
+                         symbology='qr').blank_reason()
+      == "QR Code: the data is too long for the largest symbol, version 40, "
+      "at error correction L", _qr_huge.blank_reason())
+import qrcode as _bl_qrcode
+_bl_make = _bl_qrcode.QRCode.make
+
+
+def _bl_raise(exc):
+    def make(self, fit=True):
+        raise exc
+    return make
+
+
+try:
+    # qrcode 7.0 to 7.3 reach their own DataOverflowError instead
+    _bl_qrcode.QRCode.make = _bl_raise(_bl_qrcode.exceptions.DataOverflowError())
+    _bl_old = BarcodeElement(0, 0, barcode_value='QA,x', symbology='qr').blank_reason()
+    # ...and a ValueError that is not about the version is not taken for one
+    _bl_qrcode.QRCode.make = _bl_raise(ValueError("something else"))
+    _bl_other = BarcodeElement(0, 0, barcode_value='QA,x', symbology='qr').blank_reason()
+finally:
+    _bl_qrcode.QRCode.make = _bl_make
+check("an older qrcode's overflow says the same, and another error its own",
+      _bl_old == "QR Code: the data is too long for the largest symbol, "
+      "version 40, at error correction Q; a lower level holds more"
+      and _bl_other == "QR Code: something else", (_bl_old, _bl_other))
+# The ChoreBoy before 6.3.0: no qrcode at all. zplcore.qr imports it only
+# when a QR code is built, so hiding it from sys.modules is the machine
+# without it.
+_bl_saved = {name: module for name, module in sys.modules.items()
+             if name == 'qrcode' or name.startswith('qrcode.')}
+sys.modules['qrcode'] = None
+try:
+    _bl_missing = BarcodeElement(0, 0, barcode_value='QA,x', symbology='qr').blank_reason()
+finally:
+    del sys.modules['qrcode']
+    sys.modules.update(_bl_saved)
+check("a machine without qrcode says that is why a QR code is not drawn",
+      _bl_missing == "QR Code needs a Python package this machine does not "
+      "have: qrcode.", _bl_missing)
+
 # --- every symbology reaches the canvas as plain rectangles ------------------
 
 # The preview and both canvases draw `rects` and nothing else, so a symbology
@@ -4554,6 +4611,53 @@ finally:
 check("an image shows Replace Image, which swaps the file as one undo entry",
       pp._title.text() == "Image" and p_image.image_path == _p_png
       and _pdepth() == _pd + 1, (pp._title.text(), p_image.image_path))
+
+# A barcode that draws a placeholder says why under the title, and stops
+# saying so as soon as an edit makes it drawable - both ways by themselves.
+from PySide2.QtWidgets import QLineEdit as _PLine
+p_qr = pdoc.add_barcode_element()
+p_qr.symbology, p_qr.barcode_value = 'qr', 'HA,' + 'x' * 5000
+p_qr.sync_box()
+pw.canvas.commit()
+pdoc.select(p_qr)
+pp.sync()
+check("a barcode that cannot be drawn says why under the panel's title",
+      not pp._problem_row.isHidden()
+      and pp._problem.text() == p_qr.blank_reason()
+      and pp._problem.text().startswith("QR Code: the data is too long"),
+      pp._problem.text())
+_prow(_PLine, 'value').setText('HA,12345')
+pp.sync()
+check("...and an edit that makes it fit hides the line",
+      pp._problem_row.isHidden() and p_qr.barcode_value == 'HA,12345')
+_prow(_PLine, 'value').setText('HA,' + 'x' * 5000)
+pp.sync()
+check("...which one that makes it too long again brings back",
+      not pp._problem_row.isHidden())
+pp.finish_edit()
+pdoc.select_many([p_qr, p_oval])
+pp.sync()
+check("a multi-selection holding it has no such line",
+      pp._problem_row.isHidden())
+pdoc.select(p_text)
+pp.sync()
+check("...nor does a text element", pp._problem_row.isHidden())
+# Resting the pointer on the placeholder says the same
+_p_qr_mid = (p_qr.x + p_qr.width // 2, p_qr.y + p_qr.height // 2)
+check("the canvas's tooltip over the placeholder says why, and nothing elsewhere",
+      pw.canvas.blank_reason_at(*_p_qr_mid) == p_qr.blank_reason()
+      and pw.canvas.blank_reason_at(5, 1200) is None,
+      pw.canvas.blank_reason_at(*_p_qr_mid))
+from PySide2.QtGui import QHelpEvent
+from PySide2.QtWidgets import QToolTip
+_p_tip = QHelpEvent(QEvent.ToolTip, QPoint(*_p_qr_mid),
+                    pw.canvas.mapToGlobal(QPoint(*_p_qr_mid)))
+check("...which a tooltip event over it shows",
+      pw.canvas.event(_p_tip) and "too long" in QToolTip.text(), QToolTip.text())
+QToolTip.hideText()
+pdoc.select(p_qr)
+pw.on_delete()
+pp.sync()
 
 pdoc.select(p_text)
 pw.on_delete()

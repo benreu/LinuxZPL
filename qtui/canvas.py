@@ -14,6 +14,7 @@ The geometry of editing and the text raster live in zplcore, so this file is
 only the Qt half: painting, events and cursors.
 """
 
+import html
 import math
 import time
 from typing import Optional
@@ -21,7 +22,7 @@ from typing import Optional
 from PySide2.QtCore import QEvent, QLineF, QPointF, QRectF, QSize, Qt, Signal
 from PySide2.QtGui import (QColor, QFont, QFontMetricsF, QImage, QPainter,
                            QPainterPath, QPen, QPixmap, QPolygonF)
-from PySide2.QtWidgets import QMenu, QWidget
+from PySide2.QtWidgets import QMenu, QToolTip, QWidget
 
 from zplcore import geometry, graphic_store, graphic_symbols, snap, textraster, view
 from zplcore.model import DesignElement, Document
@@ -1119,7 +1120,25 @@ class DesignCanvas(QWidget):
                 and event.key() == Qt.Key_Alt):
             event.accept()
             return True
+        if event.type() == QEvent.ToolTip:
+            # Only a placeholder explains itself; the rest of the canvas has
+            # no tooltip. A paragraph, so Qt word-wraps it (tip_markup).
+            reason = self.blank_reason_at(event.x(), event.y())
+            if reason:
+                QToolTip.showText(event.globalPos(),
+                                  "<p>" + html.escape(reason, quote=False) + "</p>",
+                                  self)
+            else:
+                QToolTip.hideText()
+                event.ignore()
+            return True
         return super().event(event)
+
+    def blank_reason_at(self, x: float, y: float) -> Optional[str]:
+        """Why the element under this point of the canvas draws a
+        placeholder, or None - nothing there, or nothing wrong with it."""
+        element = self.document.element_at(*self._screen_to_label(x, y))
+        return element.blank_reason() if element is not None else None
 
     def _redrag(self, event):
         """Shift or Alt went down or up mid-drag: redo the drag with the keys
