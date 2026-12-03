@@ -817,6 +817,19 @@ windows to it.
   return whether the label loaded, and neither asks about unsaved work.
 - `recent_files()` gives Open Recent as the settings file holds it, the latest
   first; `forget_recent(path)` takes one file off it.
+- `properties.add_form_hook(hook)` has `hook(element, form)` called each time
+  the Properties panel builds one element's editor form, once its rows are
+  in and, in GTK, before they are shown. `form.body` is the widget the rows
+  are in, and the ID box there is named `element_id`.
+  `properties.remove_form_hook(hook)` stops it; adding or removing one builds
+  the panel again at once, so what a hook adds appears and goes with it.
+  `properties.refresh()` builds the panel again.
+- `image_start_dir`, `None` unless set, is the folder + Image and Replace
+  Image open in; `None` leaves the folder to the file chooser.
+- `zplcore.helpdocs.set_help_handler(handler)` gives `handler(parent, topic)`
+  every help request first: each Help button, F1, and Help > Contents. A
+  true answer means it showed the help; a false one, or no handler, opens
+  LinuxZPL's help as described in §6.8.
 
 ---
 

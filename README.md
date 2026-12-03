@@ -229,6 +229,39 @@ window.update_title()                    # after the program's own state changes
   `forget_recent(path)` takes a file off it.
 - `set_document_handler(None)` goes back to the window's own ways.
 
+Three more places let the program step in:
+
+```python
+def add_completer(element, form):        # the panel built an element's form
+    box = form.body.findChild(QLineEdit, "element_id")  # GTK: the Gtk.Entry
+    ...                                                 # named element_id
+window.properties.add_form_hook(add_completer)
+window.properties.refresh()              # build the panel again
+
+window.image_start_dir = images_folder   # where + Image opens
+
+from zplcore import helpdocs
+helpdocs.set_help_handler(show_my_help)  # show_my_help(parent, topic) -> bool
+```
+
+- A form hook is called as `hook(element, form)` each time the Properties
+  panel builds one element's editor form, with the rows already in it. The
+  panel builds again when the selection changes, after any change made
+  outside the panel, and on `refresh()`; adding or removing a hook builds it
+  again by itself. Several elements selected, or an image, build no form.
+- `form.body` holds the rows: in Qt a `QWidget`, with `form.rows` its
+  `QFormLayout`; in GTK a vertical `Gtk.Box`, filled before it is shown, so
+  what a hook adds is shown with the rows. An element that carries data has
+  its ID box there, named `element_id`. `form.on_change(fn)` hears each edit.
+- `image_start_dir` is the folder + Image and the panel's Replace Image open
+  in. `None`, the default, leaves it to the file chooser.
+- The help handler is given every help request (each Help button, F1, and
+  Help > Contents) as the window asking and a topic: a page of `help/C`,
+  perhaps with `#section`, or `index` for the contents. A true answer means
+  it showed the help; a false one leaves it to LinuxZPL's own viewer. There
+  is one for the whole program, not one per window, and
+  `set_help_handler(None)` takes it away.
+
 These names stay: `tests/test_embedding.py` runs them against both windows.
 
 ### Quick Start
