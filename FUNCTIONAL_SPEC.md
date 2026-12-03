@@ -3479,12 +3479,16 @@ rather than requirements:
   symbology's value is validated against its own character set or length - EAN-13 and the extension fit whatever they are
   given rather than rejecting it (§3.3), and Code 39 draws an out-of-set
   character as a blank rather than refusing the barcode.
-- **A symbol that cannot be built draws nothing and keeps its footprint.**
-  Data too long for any QR version, or the `qrcode` package missing from the
-  machine, leaves the element where it is at the size of the smallest symbol
-  its symbology has, with the reason on `symbol_error`. A printer prints no
-  symbol in the same case. Refusing to open the label instead would lose
-  every other field on it.
+- **A symbol that cannot be built draws a placeholder and keeps its
+  footprint.** Data too long for any QR version, or the `qrcode` package
+  missing from the machine, leaves the element where it is at the size of the
+  smallest symbol its symbology has, with the reason on `symbol_error`. A
+  printer prints no symbol in the same case. Refusing to open the label
+  instead would lose every other field on it. The canvas draws the symbol's
+  area pale red, crossed corner to corner in red, rather than blank label;
+  an interpretation line is still drawn. Red is never ink, so the placeholder
+  cannot be taken for something that prints. The preview leaves the symbol
+  out.
 - **`^BR` draws six of its twelve types.** Types 7 to 10 are UPC-A, UPC-E,
   EAN-13 and EAN-8, and 11 and 12 are GS1-128 - Code 128 with an FNC1 in
   front, which is what makes a reader take the digits as application

@@ -3959,6 +3959,63 @@ check("data too long for any version draws nothing and keeps a footprint",
       and _qr_huge.width > 0 and geometry.barcode_layout(_qr_huge)['rects'] == [],
       _qr_huge.symbol_error)
 
+# ...and the canvas draws a placeholder over the symbol's area instead, pale
+# red crossed corner to corner in red, so it does not read as blank label.
+# It keys on the layout's error, which an empty symbol always carries; an
+# ^FM series with more pieces than origins carries one too.
+_qr_ok = BarcodeElement(20, 20, barcode_value='HA,12345', symbology='qr')
+check("the layout says why the symbol is missing, and nothing when it is there",
+      geometry.barcode_layout(_qr_huge)['error'] == _qr_huge.symbol_error
+      and geometry.barcode_layout(_qr_ok)['error'] is None
+      and geometry.barcode_layout(_fm_short)['error'] == _fm_short.symbol_error
+      and geometry.barcode_layout(_fm_short)['rects'] == [],
+      (geometry.barcode_layout(_qr_ok)['error'],
+       geometry.barcode_layout(_fm_short)['error']))
+
+
+def _qt_barcode_image(element):
+    """`element` as the Qt canvas draws it at zoom 1, on white."""
+    pl_canvas = qt_canvas.DesignCanvas(Document(400, 400, dpi=203))
+    pl_canvas.set_zoom(1.0)
+    image = QImage(400, 400, QImage.Format_ARGB32)
+    image.fill(Qt.white)
+    painter = QPainter(image)
+    pl_canvas._draw_barcode_element(painter, element, False)
+    painter.end()
+    return image
+
+
+def _is_placeholder_line(colour):
+    return colour.red() > 150 and colour.green() < 80 and colour.blue() < 80
+
+
+def _placeholder_pixels(image, element):
+    """(a red pixel where the diagonals cross, the colour halfway between the
+    left edge and the crossing) - which lies on neither diagonal."""
+    _x, _y, w, h = geometry.barcode_layout(element)['bars']
+    cx, cy = element.x + w // 2, element.y + h // 2
+    crossed = any(_is_placeholder_line(image.pixelColor(cx + i, cy + j))
+                  for i in (-1, 0, 1) for j in (-1, 0, 1))
+    fill = image.pixelColor(element.x + w // 4, cy)
+    return crossed, (fill.red(), fill.green(), fill.blue())
+
+
+_pl_huge = BarcodeElement(20, 20, barcode_value='HA,' + 'x' * 5000,
+                          symbology='qr')
+_pl_crossed, _pl_fill = _placeholder_pixels(_qt_barcode_image(_pl_huge), _pl_huge)
+check("Qt: a symbol that cannot be built is drawn pale red, crossed in red",
+      _pl_crossed and _pl_fill == geometry.PLACEHOLDER_FILL,
+      (_pl_crossed, _pl_fill))
+_pl_huge.reverse_print = True
+_pl_crossed, _pl_fill = _placeholder_pixels(_qt_barcode_image(_pl_huge), _pl_huge)
+check("Qt: reversed too, since the placeholder is not ink to invert",
+      _pl_crossed and _pl_fill == geometry.PLACEHOLDER_FILL,
+      (_pl_crossed, _pl_fill))
+_pl_image = _qt_barcode_image(_qr_ok)
+check("Qt: a symbol that is there has no placeholder",
+      not any(_is_placeholder_line(_pl_image.pixelColor(x, y))
+              for x in range(0, 200) for y in range(0, 200)))
+
 # --- every symbology reaches the canvas as plain rectangles ------------------
 
 # The preview and both canvases draw `rects` and nothing else, so a symbology

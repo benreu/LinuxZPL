@@ -1182,6 +1182,15 @@ def symbol_rects(element, kind: str, payload) -> list:
     raise ValueError(f"unknown symbol kind {kind!r}")
 
 
+# What a canvas draws over a barcode's symbol when there is none to draw
+# (barcode_layout's `error`): a pale red box crossed in red, as RGB. Red is
+# never ink on a label, so the placeholder cannot be read as something that
+# prints. Only the canvases draw it: the preview stands for the printed
+# label, and leaves the symbol out.
+PLACEHOLDER_FILL = (255, 228, 228)
+PLACEHOLDER_LINE = (204, 0, 0)
+
+
 def barcode_layout(element) -> dict:
     """Where a barcode's parts go, in its own unrotated frame.
 
@@ -1197,6 +1206,12 @@ def barcode_layout(element) -> dict:
     `rects` is the symbol itself, already offset to sit where the
     interpretation line leaves room for it - the one thing a canvas has to
     draw, whatever the symbology.
+
+    `error` is why there is no symbol to draw - data it cannot carry, or an
+    encoder's package missing from this machine (BarcodeElement.symbol) -
+    and None when there is one. A canvas draws a placeholder over `bars`
+    when it is set (PLACEHOLDER_FILL, PLACEHOLDER_LINE), so a symbol that
+    will not print is not mistaken for blank label.
     """
     if element.in_series():
         return _series_layout(element)
@@ -1210,6 +1225,8 @@ def barcode_layout(element) -> dict:
     # to make room when it is above.
     bars_y = text_h if (element.show_text and element.text_above) else 0
     text_y = 0 if (element.show_text and element.text_above) else stack + TEXT_BASELINE_GAP
+    # Built before the error is read, so the error is this build's
+    rects = [(x, y + bars_y, w, h) for x, y, w, h in barcode_rects(element)]
 
     return {
         'angle': angle,
@@ -1217,7 +1234,8 @@ def barcode_layout(element) -> dict:
         'run': run,
         'stack': stack,
         'bars': (0, bars_y, run, stack),
-        'rects': [(x, y + bars_y, w, h) for x, y, w, h in barcode_rects(element)],
+        'rects': rects,
+        'error': element.symbol_error,
         'text': element.encoded_value() if element.show_text else None,
         'text_y': text_y,
         'font': element.font or element.DEFAULT_FONT,
@@ -1254,6 +1272,9 @@ def _series_layout(element) -> dict:
         'stack': element.height,
         'bars': (0, 0, element.width, element.height),
         'rects': rects,
+        # series() has just built every piece, and said so if any failed or
+        # there were more of them than origins
+        'error': element.symbol_error,
         'text': None,
         'text_y': 0,
         'font': element.font or element.DEFAULT_FONT,

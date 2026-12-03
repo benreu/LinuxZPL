@@ -854,6 +854,9 @@ class DesignCanvas(QWidget):
             painter.drawRect(QRectF(rx, ry, rw, rh))
         painter.setBrush(Qt.NoBrush)
 
+        scale = self._scale()
+        if layout['error']:
+            self._draw_barcode_placeholder(painter, layout, scale)
         if layout['text']:
             self._draw_barcode_text(painter, layout, reverse)
         if reverse:
@@ -862,13 +865,28 @@ class DesignCanvas(QWidget):
 
         # The selection border follows the footprint, which is axis-aligned at
         # every quarter turn, so it is drawn outside the rotation.
-        scale = self._scale()
         pen = QPen(QColor(0, 179, 0) if selected else QColor(102, 102, 102))
         pen.setWidthF((2 if selected else 1) / max(1e-6, scale))
         painter.setPen(pen)
         painter.setBrush(Qt.NoBrush)
         painter.drawRect(QRectF(element.x, element.y, element.width, element.height))
 
+
+    def _draw_barcode_placeholder(self, painter, layout, scale):
+        """A symbol that could not be built: its area pale red and crossed
+        corner to corner, as the GTK canvas draws it, rather than blank
+        white that reads as nothing being there. Drawn plainly even on a
+        reversed field - it is not ink, so there is nothing to invert."""
+        painter.save()
+        painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
+        x, y, w, h = layout['bars']
+        painter.fillRect(QRectF(x, y, w, h), QColor(*geometry.PLACEHOLDER_FILL))
+        pen = QPen(QColor(*geometry.PLACEHOLDER_LINE))
+        pen.setWidthF(1 / max(1e-6, scale))
+        painter.setPen(pen)
+        painter.drawLine(QLineF(x, y, x + w, y + h))
+        painter.drawLine(QLineF(x + w, y, x, y + h))
+        painter.restore()
 
     def _draw_barcode_text(self, painter, layout, reverse=False):
         """The interpretation line, in dots - not at a constant screen size.

@@ -1131,6 +1131,9 @@ class DesignCanvas(Gtk.DrawingArea):
             context.rectangle(rx, ry, rw, rh)
             context.fill()
 
+        scale = self._scale()
+        if layout['error']:
+            self._draw_barcode_placeholder(context, layout, scale)
         if layout['text']:
             self._draw_barcode_text(context, layout, reverse)
         if reverse:
@@ -1139,7 +1142,6 @@ class DesignCanvas(Gtk.DrawingArea):
 
         # The selection border follows the footprint, which is axis-aligned at
         # every quarter turn, so it is drawn outside the rotation.
-        scale = self._scale()
         if selected:
             context.set_source_rgb(0, 0.7, 0)
             context.set_line_width(2 / scale)
@@ -1149,6 +1151,26 @@ class DesignCanvas(Gtk.DrawingArea):
         context.rectangle(element.x, element.y, element.width, element.height)
         context.stroke()
 
+
+    def _draw_barcode_placeholder(self, context, layout, scale):
+        """A symbol that could not be built: its area pale red and crossed
+        corner to corner, as the Qt canvas draws it, rather than blank
+        white that reads as nothing being there. Drawn plainly even on a
+        reversed field - it is not ink, so there is nothing to invert."""
+        context.save()
+        context.set_operator(cairo.OPERATOR_OVER)
+        x, y, w, h = layout['bars']
+        context.set_source_rgb(*(c / 255 for c in geometry.PLACEHOLDER_FILL))
+        context.rectangle(x, y, w, h)
+        context.fill()
+        context.set_source_rgb(*(c / 255 for c in geometry.PLACEHOLDER_LINE))
+        context.set_line_width(1 / max(1e-6, scale))
+        context.move_to(x, y)
+        context.line_to(x + w, y + h)
+        context.move_to(x + w, y)
+        context.line_to(x, y + h)
+        context.stroke()
+        context.restore()
 
     def _draw_barcode_text(self, context, layout, reverse=False):
         """The interpretation line, in dots - not at a constant screen size.

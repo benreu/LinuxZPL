@@ -190,8 +190,8 @@
   </section>
 
   <p>A barcode whose value cannot be encoded, such as data too long for a QR
-  Code, keeps its place on the canvas but draws nothing, as the printer
-  would print nothing.</p>
+  Code, keeps its place on the canvas as a pale red box with a red cross
+  where the symbol would be. The printer would print nothing there.</p>
 
   <p>On a printer of another resolution, a barcode can't keep its size
   exactly: a module of 2 dots becomes 3, not 2.96. See

@@ -1111,6 +1111,59 @@ check("and fills the lines it wraps into, rather than drawing one of them",
 
 document.elements.remove(block_el)
 
+# --- a symbol that cannot be built is drawn as a placeholder ------------------
+# The Qt half is in test_core: the symbol's area pale red, crossed corner to
+# corner in red, rather than blank label - on a reversed field too.
+from gtkui import canvas as gtk_canvas
+from zplcore.model import BarcodeElement as _PlBarcode, Document as _PlDocument
+
+
+def _gtk_barcode_surface(element):
+    """`element` as the GTK canvas draws it at zoom 1, on white."""
+    pl_canvas = gtk_canvas.DesignCanvas(document=_PlDocument(400, 400, dpi=203))
+    pl_canvas.set_zoom(1.0)
+    pl_surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 400, 400)
+    pl_context = cairo.Context(pl_surface)
+    pl_context.set_source_rgb(1, 1, 1)
+    pl_context.paint()
+    pl_canvas._draw_barcode_element(pl_context, element, False)
+    pl_surface.flush()
+    return pl_surface
+
+
+def _gtk_pixel(surface, x, y):
+    """(r, g, b) at x, y; cairo keeps ARGB32 as BGRA bytes here."""
+    data, stride = surface.get_data(), surface.get_stride()
+    offset = y * stride + 4 * x
+    return data[offset + 2], data[offset + 1], data[offset]
+
+
+def _gtk_is_line(rgb):
+    return rgb[0] > 150 and rgb[1] < 80 and rgb[2] < 80
+
+
+def _gtk_placeholder_pixels(surface, element):
+    _x, _y, w, h = geometry.barcode_layout(element)['bars']
+    cx, cy = element.x + w // 2, element.y + h // 2
+    crossed = any(_gtk_is_line(_gtk_pixel(surface, cx + i, cy + j))
+                  for i in (-1, 0, 1) for j in (-1, 0, 1))
+    return crossed, _gtk_pixel(surface, element.x + w // 4, cy)
+
+
+pl_huge = _PlBarcode(20, 20, barcode_value='HA,' + 'x' * 5000, symbology='qr')
+pl_crossed, pl_fill = _gtk_placeholder_pixels(_gtk_barcode_surface(pl_huge), pl_huge)
+check("GTK: a symbol that cannot be built is drawn pale red, crossed in red",
+      pl_crossed and pl_fill == geometry.PLACEHOLDER_FILL, (pl_crossed, pl_fill))
+pl_huge.reverse_print = True
+pl_crossed, pl_fill = _gtk_placeholder_pixels(_gtk_barcode_surface(pl_huge), pl_huge)
+check("GTK: reversed too, since the placeholder is not ink to invert",
+      pl_crossed and pl_fill == geometry.PLACEHOLDER_FILL, (pl_crossed, pl_fill))
+pl_ok = _PlBarcode(20, 20, barcode_value='HA,12345', symbology='qr')
+pl_ok_surface = _gtk_barcode_surface(pl_ok)
+check("GTK: a symbol that is there has no placeholder",
+      not any(_gtk_is_line(_gtk_pixel(pl_ok_surface, x, y))
+              for x in range(0, 200) for y in range(0, 200)))
+
 # --- a rotated fallback field still honours font_width -----------------------
 # The toy-font fallback (^AF, i.e. no downloaded font) used to scale a field
 # by its on-screen footprint width, which sync_text_width transposes with
