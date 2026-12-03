@@ -711,6 +711,11 @@ class TextElement(DesignElement):
         if self.direction not in self.DIRECTIONS:
             self.direction = 'H'
         self.char_gap = max(0, min(int(char_gap or 0), self.MAX_CHAR_GAP))
+        # Lock Ratio: the width is whatever "the standard matrix for that
+        # font" gives the height (^A), so the characters keep the font's own
+        # shape through every change of size. ZPL says it by leaving the
+        # width out of the ^A, which is how it is written and read back.
+        self.ratio_locked = False
         # The first and last characters' advances, in dots, which is what a
         # right to left field's ^FO is measured from (geometry.field_anchor).
         # Kept by Document.sync_text_width alongside the box, for the same
@@ -765,6 +770,50 @@ class TextElement(DesignElement):
         return TextCell(bitmap.height, bitmap.width,
                         self.char_gap + bitmap.gap, self.char_gap,
                         bitmap.baseline)
+
+    def _matrix_code(self, default_font_path: Optional[str]) -> Optional[str]:
+        """The font whose standard matrix decides one size from the other:
+        this field's resident font, or None for a scalable one - any field
+        drawn in a face - by the same test cell() makes."""
+        return None if self.face(default_font_path) else self.font_code
+
+    def natural_width(self, height: Optional[int] = None,
+                      default_font_path: Optional[str] = None,
+                      dpi: int = zpl_fonts.DEFAULT_DPI) -> int:
+        """The width an ^A that gives only `height` (this field's own when
+        None) prints at: the font's cell at the same magnification as the
+        height for a bitmap font, the height itself for a scalable one."""
+        if height is None:
+            height = self.font_height
+        return zpl_fonts.other_size(self._matrix_code(default_font_path),
+                                    height=height, dpi=dpi)[1]
+
+    def natural_height(self, width: int,
+                       default_font_path: Optional[str] = None,
+                       dpi: int = zpl_fonts.DEFAULT_DPI) -> int:
+        """The height whose natural_width is `width`, or for a bitmap font
+        the magnification nearest it."""
+        return zpl_fonts.other_size(self._matrix_code(default_font_path),
+                                    width=width, dpi=dpi)[0]
+
+    def set_font_size(self, height: int, width: int, by: str = 'height',
+                      default_font_path: Optional[str] = None,
+                      dpi: int = zpl_fonts.DEFAULT_DPI) -> None:
+        """Take a Font Height and Font Width as an editor gives them.
+
+        Unlocked, both are taken as they are. Locked, the one `by` names -
+        'height' or 'width', whichever the user changed - decides the other,
+        and the width is then the height's natural one: a bitmap font only
+        prints whole magnifications, so a width typed between two is the
+        nearest of them.
+        """
+        if not self.ratio_locked:
+            self.font_height, self.font_width = height, width
+            return
+        if by == 'width':
+            height = self.natural_height(width, default_font_path, dpi)
+        self.font_height = height
+        self.font_width = self.natural_width(height, default_font_path, dpi)
 
     def by_character(self, default_font_path: Optional[str] = None,
                      dpi: int = zpl_fonts.DEFAULT_DPI) -> bool:
@@ -961,6 +1010,12 @@ class TextElement(DesignElement):
         effective_font = self.printer_font_name or printer_font_name
         turn = self.orientation or 'N'
         zpl = self.origin_zpl(offset)
+        # Locked, the width is left for the font's standard matrix to give
+        # the height: "If you specify only the height or width value, the
+        # standard matrix for that font automatically determines the other
+        # value." That is the width the element holds (natural_width), and
+        # reading it back is what locks the field again.
+        width = "" if self.ratio_locked else self.font_width
         if effective_font:
             # The path the file named, when it named one. Only the font name
             # used to be read back, so a font on another drive, or a .FNT or
@@ -972,7 +1027,9 @@ class TextElement(DesignElement):
             # setting).
             path = (self.printer_font_spec if self.printer_font_name
                     else None) or f"{font_device}:{effective_font}.TTF"
-            zpl += f"^A@{turn},{self.font_height},{self.font_width},{path}\n"
+            zpl += f"^A@{turn},{self.font_height},{width},{path}\n"
+        elif self.ratio_locked:
+            zpl += f"^A{self.font_code}{turn},{self.font_height}\n"
         else:
             zpl += f"^A{self.font_code}{turn},{self.font_height},{self.font_width}\n"
         if self.block is not None:

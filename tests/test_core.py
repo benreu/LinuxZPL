@@ -14708,6 +14708,56 @@ check("and takes every notice without complaint",
       _bare.opened(None) is None and _bare.opened('/tmp/a.zpl') is None
       and _bare.saved('/tmp/a.zpl') is None and _bare.dirty_changed(True) is None)
 
+# --- Lock Ratio: a text field kept at its font's own proportions -----------
+# The width is the one "the standard matrix for that font" gives the height,
+# which ZPL says by leaving the width out of the ^A (fonts.other_size).
+_lr_f = TextElement(0, 0, 'AB')                     # font F, 26 x 13 cells
+_lr_d = TextElement(0, 0, 'AB', font_code='D')      # 18 x 10
+_lr_e = TextElement(0, 0, 'AB', font_code='E')      # 28 x 15, 42 x 20 at 300
+_lr_0 = TextElement(0, 0, 'AB', font_code='0')
+_lr_tt = TextElement(0, 0, 'AB'); _lr_tt.font_path = FONT
+check("a bitmap font's natural width is its cell at the height's magnification",
+      (_lr_f.natural_width(26), _lr_f.natural_width(36), _lr_f.natural_width(52),
+       _lr_d.natural_width(36), _lr_e.natural_width(56))
+      == (13, 13, 26, 20, 30))
+check("and its 300 dpi cell where it has one",
+      _lr_e.natural_width(84, dpi=300) == 40, _lr_e.natural_width(84, dpi=300))
+check("a scalable font's natural width is its height, font 0's and a face's",
+      (_lr_0.natural_width(40), _lr_tt.natural_width(40),
+       _lr_f.natural_width(40, FONT)) == (40, 40, 40))
+check("natural_height goes back the other way, to the nearest magnification",
+      (_lr_f.natural_height(13), _lr_f.natural_height(30),
+       _lr_d.natural_height(20), _lr_0.natural_height(33),
+       _lr_tt.natural_height(33)) == (26, 52, 36, 33, 33))
+check("natural_width defaults to the field's own height",
+      _lr_d.natural_width() == 10 and (_lr_d.font_height, _lr_d.font_width) == (26, 26))
+
+_lr_s = TextElement(0, 0, 'AB', font_code='0')
+_lr_s.set_font_size(40, 20, by='width')
+check("unlocked, set_font_size takes both sizes as given",
+      (_lr_s.font_height, _lr_s.font_width) == (40, 20))
+_lr_s.ratio_locked = True
+_lr_s.set_font_size(50, 20, by='height')
+check("locked, a height edit makes the width follow it",
+      (_lr_s.font_height, _lr_s.font_width) == (50, 50))
+_lr_s.set_font_size(50, 32, by='width')
+check("and a width edit makes the height follow it",
+      (_lr_s.font_height, _lr_s.font_width) == (32, 32))
+_lr_fb = TextElement(0, 0, 'AB'); _lr_fb.ratio_locked = True
+_lr_fb.set_font_size(26, 30, by='width')
+check("a bitmap width between magnifications goes to the nearest",
+      (_lr_fb.font_height, _lr_fb.font_width) == (52, 26),
+      (_lr_fb.font_height, _lr_fb.font_width))
+
+_lr_w = TextElement(10, 20, 'AB', font_height=40, font_width=40, font_code='0')
+check("an unlocked field writes both sizes", '^A0N,40,40\n' in _lr_w.to_zpl())
+_lr_w.ratio_locked = True
+check("a locked one writes only the height",
+      '^A0N,40\n' in _lr_w.to_zpl(), _lr_w.to_zpl())
+check("and through ^A@ leaves the width empty before the path",
+      '^A@N,40,,E:DEJAVUSA.TTF\n' in _lr_w.to_zpl('DEJAVUSA'),
+      _lr_w.to_zpl('DEJAVUSA'))
+
 print()
 print(("ALL CHECKS PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
 sys.exit(1 if fails else 0)
