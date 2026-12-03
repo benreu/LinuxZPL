@@ -1567,21 +1567,37 @@ class ZPLDesignerWindow(QMainWindow):
         self.update_title()
         return True
 
-    def load_zpl_file(self, filepath: str):
+    def load_zpl_file(self, filepath: str) -> bool:
+        """Open the .zpl file at `filepath` and put it in Open Recent. True
+        if it loaded. Does not ask about unsaved work: check_unsaved_changes()
+        is the caller's."""
+        return self._load_label(lambda: zpl_parser.read_file(filepath), filepath)
+
+    def load_text(self, text: str) -> bool:
+        """Open a label given as ZPL text: a label with no file, so File >
+        Save asks for a name and Open Recent is left as it is. True if it
+        loaded. Does not ask about unsaved work, as load_zpl_file does not."""
+        return self._load_label(lambda: (text, None), None)
+
+    def _load_label(self, read, filepath):
+        """Put the ZPL `read()` gives (text, and the code page it was decoded
+        from or None) on the canvas, as the file `filepath` or as no file."""
+        what = "file" if filepath else "label"
         try:
-            content, code_page = zpl_parser.read_file(filepath)
+            content, code_page = read()
             document, loaded_dpi = zpl_parser.parse_zpl(content, self.renderer)
             document.font_device = self.printer_font_device
             self.canvas.set_document(document)
             self.current_filepath = filepath
             self.update_title()
-            self._remember_recent(filepath)
+            if filepath:
+                self._remember_recent(filepath)
             rescaled = self._offer_dpi_rescale(loaded_dpi)
             self._register_label_fonts()
             self.canvas.update()
             # Both facts are worth reporting, and the load message would
             # otherwise overwrite the rescale one the instant it appeared.
-            loaded = f"Loaded: {os.path.basename(filepath)}"
+            loaded = f"Loaded: {os.path.basename(filepath)}" if filepath else "Loaded"
             self.update_status(f"{loaded} - {rescaled}" if rescaled else loaded)
             # Building elements while parsing does not count as an edit, but a
             # rescale does: the user was asked and answered, and the elements no
@@ -1598,9 +1614,11 @@ class ZPLDesignerWindow(QMainWindow):
             workflow.warn_unsupported(
                 content, lambda cmds: qt_dialogs.warn_unsupported(self, cmds),
                 lambda found: qt_dialogs.warn_control_redefined(self, found))
+            return True
         except Exception as e:
-            self.show_error(f"Failed to load file: {e}")
-            self.update_status("Error loading file")
+            self.show_error(f"Failed to load {what}: {e}")
+            self.update_status(f"Error loading {what}")
+            return False
 
     def _offer_dpi_rescale(self, loaded_dpi=workflow._FROM_DOCUMENT):
         """Settle the design against the printer's resolution.

@@ -2106,10 +2106,24 @@ class ZPLViewerWindow(Gtk.Window):
       self.update_title()
       return True
     
-    def load_zpl_file(self, filepath: str):
-        """Load a ZPL file and update the views."""
+    def load_zpl_file(self, filepath: str) -> bool:
+        """Open the .zpl file at `filepath` and put it in Open Recent. True
+        if it loaded. Does not ask about unsaved work: check_unsaved_changes()
+        is the caller's."""
+        return self._load_label(lambda: zpl_parser.read_file(filepath), filepath)
+
+    def load_text(self, text: str) -> bool:
+        """Open a label given as ZPL text: a label with no file, so File >
+        Save asks for a name and Open Recent is left as it is. True if it
+        loaded. Does not ask about unsaved work, as load_zpl_file does not."""
+        return self._load_label(lambda: (text, None), None)
+
+    def _load_label(self, read, filepath):
+        """Put the ZPL `read()` gives (text, and the code page it was decoded
+        from or None) on the canvas, as the file `filepath` or as no file."""
+        what = "file" if filepath else "label"
         try:
-            content, code_page = zpl_parser.read_file(filepath)
+            content, code_page = read()
 
             document, loaded_dpi = zpl_parser.parse_zpl(content, self.renderer)
             document.font_device = self.printer_font_device
@@ -2117,7 +2131,8 @@ class ZPLViewerWindow(Gtk.Window):
             self.current_zpl_content = content
             self.current_filepath = filepath
             self.update_title()
-            self._remember_recent(filepath)
+            if filepath:
+                self._remember_recent(filepath)
             self.label_width = document.label_width
             self.label_height = document.label_height
 
@@ -2128,7 +2143,7 @@ class ZPLViewerWindow(Gtk.Window):
 
             # Both facts are worth reporting, and the load message would
             # otherwise overwrite the rescale one the instant it appeared.
-            loaded = f"Loaded: {os.path.basename(filepath)}"
+            loaded = f"Loaded: {os.path.basename(filepath)}" if filepath else "Loaded"
             self.update_status(f"{loaded} - {rescaled}" if rescaled else loaded)
             # Building elements while parsing does not count as an edit, but a
             # rescale does: the user was asked and answered, and the elements no
@@ -2144,10 +2159,12 @@ class ZPLViewerWindow(Gtk.Window):
                 self._notify_decoded(code_page)
             workflow.warn_unsupported(content, self._warn_unsupported,
                                       self._warn_control_redefined)
+            return True
 
         except Exception as e:
-            self.show_error_dialog(f"Failed to load file: {e}")
-            self.update_status("Error loading file")
+            self.show_error_dialog(f"Failed to load {what}: {e}")
+            self.update_status(f"Error loading {what}")
+            return False
 
     def _warn_unsupported(self, commands):
         """Say which commands opening this file has left behind."""
