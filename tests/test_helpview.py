@@ -665,5 +665,117 @@ else:
     check("Qt: --show-help with a topic that does not exist says so and exits 1",
           run.returncode == 1 and "no section 'nowhere'" in run.stderr, run.stderr)
 
+    # --- inside the designer, where no viewer can be started apart from it --------
+    from PySide2.QtCore import QObject, QTimer
+    from PySide2.QtWidgets import QDialog, QMainWindow, QMessageBox
+
+    class Blocking(QObject):
+        """Every WindowBlocked and WindowUnblocked Qt sends, by receiver:
+        Qt sends them as a modal window comes and goes, and drops the
+        window system's input to a window while it is blocked."""
+        def __init__(self):
+            super().__init__()
+            self.events = []
+
+        def eventFilter(self, obj, event):
+            if event.type() in (QEvent.WindowBlocked, QEvent.WindowUnblocked):
+                self.events.append((obj, event.type() == QEvent.WindowBlocked))
+            return False
+
+    blocking = Blocking()
+    app.installEventFilter(blocking)
+
+    def blocked(window):
+        """Whether the last word Qt sent `window` was that it is blocked."""
+        said = [b for obj, b in blocking.events if obj is window]
+        return bool(said) and said[-1]
+
+    def in_modal(dialog, steps):
+        """Run `dialog` modally, as the designer's windows run, and `steps`
+        from inside it; gives up after a few seconds rather than hang."""
+        QTimer.singleShot(50, steps)
+        QTimer.singleShot(8000, dialog.reject)
+        return dialog.exec_()
+
+    designer = QMainWindow()
+    designer.show()
+    here = qviewer.open_here("fonts#manager")
+    check("Qt: open_here shows the help at the topic",
+          here.isVisible() and here.here and here.history.current.topic == "fonts#manager",
+          here.history.current)
+    check("Qt: and it does not keep the program running once the designer has closed",
+          not here.testAttribute(Qt.WA_QuitOnClose))
+    check("Qt: a second topic goes to the same window",
+          qviewer.open_here("printing#usb") is here
+          and here.history.current.topic == "printing#usb")
+    here.close()
+    hidden = not here.isVisible()
+    check("Qt: closing it only hides it, and the next topic shows it again, Back and all",
+          hidden and qviewer.open_here("view#grid") is here and here.isVisible()
+          and here.history.current.topic == "view#grid"
+          and here.buttons["back"].isEnabled(), (hidden, here.history.current))
+
+    label_settings = QDialog(designer)
+    inside = {}
+
+    def steps():
+        handle = here.windowHandle()
+        settle(lambda: handle.transientParent() == label_settings.windowHandle()
+               and not blocked(here))
+        inside["adopted"] = handle.transientParent() == label_settings.windowHandle()
+        inside["unblocked"] = not blocked(here)
+        qviewer.open_here("resolution#label-size")
+        inside["topic"] = here.history.current.topic
+        inside["still"] = not blocked(here)
+        own = QMessageBox(here)
+        own.setText("Print")
+
+        def in_own():
+            app.processEvents()
+            inside["own_blocks"] = blocked(here)
+            inside["kept"] = handle.transientParent() == label_settings.windowHandle()
+            own.done(0)
+
+        QTimer.singleShot(50, in_own)
+        QTimer.singleShot(8000, lambda: own.done(1))
+        own.exec_()
+        app.processEvents()
+        inside["own_gone"] = not blocked(here)
+        label_settings.accept()
+
+    answer = in_modal(label_settings, steps)
+    check("Qt: help already open is made the transient of a modal window that opens, "
+          "and Qt stops blocking it",
+          answer == QDialog.Accepted and inside.get("adopted") and inside.get("unblocked"),
+          inside)
+    check("Qt: a topic asked for from the modal window opens in the help, still unblocked",
+          inside.get("topic") == "resolution#label-size" and inside.get("still"), inside)
+    check("Qt: the help's own message blocks it, and is not made its transient parent",
+          inside.get("own_blocks") and inside.get("kept") and inside.get("own_gone"), inside)
+
+    here.close()
+    qviewer._here = None    # as though the designer had not opened it yet
+    choose_printer = QDialog(designer)
+    fresh = {}
+
+    def first_from_modal():
+        window = qviewer.open_here("printing#choose-printer")
+        app.processEvents()
+        fresh["window"] = window
+        fresh["adopted"] = window.windowHandle().transientParent() == choose_printer.windowHandle()
+        fresh["unblocked"] = not blocked(window)
+        fresh["topic"] = window.history.current.topic
+        choose_printer.accept()
+
+    answer = in_modal(choose_printer, first_from_modal)
+    check("Qt: the help first opened from a modal window is its transient from the start",
+          answer == QDialog.Accepted and fresh.get("adopted") and fresh.get("unblocked")
+          and fresh.get("topic") == "printing#choose-printer"
+          and fresh.get("window") is not here, fresh)
+    app.removeEventFilter(blocking)
+    qviewer._here.close()
+    here.deleteLater()
+    designer.close()
+
 print("ALL HELP VIEWER CHECKS PASSED" if not failures else f"{failures} FAILED")
 sys.exit(1 if failures else 0)

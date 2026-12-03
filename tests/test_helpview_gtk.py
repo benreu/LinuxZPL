@@ -15,7 +15,7 @@ import _isolate  # noqa: F401
 import gi  # noqa: E402
 gi.require_version('Gtk', '3.0')
 gi.require_version('Gdk', '3.0')
-from gi.repository import Gdk, Gtk  # noqa: E402
+from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 from zplcore import helpdocs, helpview  # noqa: E402
 from gtkui import helpviewer as gviewer  # noqa: E402
@@ -298,6 +298,90 @@ run = subprocess.run([sys.executable, str(helpdocs.PAGES.parent.parent / "linuxz
                      capture_output=True, text=True, timeout=60)
 check("GTK: --show-help with a page that does not exist says so and exits 1",
       run.returncode == 1 and "no help page 'nowhere'" in run.stderr, run.stderr)
+
+# --- inside the designer, where no viewer can be started apart from it ------------
+
+
+def press_through_grabs(window, keyval, state=0):
+    """A key as the window system hands it to GTK: through gtk_main_do_event,
+    which sends it to a window only when no grab holds that window's group.
+    The hardware keycode is the one accelerators match by."""
+    event = Gdk.Event.new(Gdk.EventType.KEY_PRESS)
+    event.key.window = window.get_window()
+    event.key.keyval = keyval
+    event.key.state = state
+    event.key.time = Gtk.get_current_event_time()
+    found, keys = Gdk.Keymap.get_for_display(window.get_display()).get_entries_for_keyval(keyval)
+    if found:
+        event.key.hardware_keycode = keys[0].keycode
+    event.set_device(window.get_display().get_default_seat().get_keyboard())
+    Gtk.main_do_event(event)
+
+
+designer = Gtk.Window(title="designer")
+designer.show_all()
+here = gviewer.open_here("fonts#manager")
+check("GTK: open_here shows the help at the topic",
+      pump(lambda: here.placed) and here.get_visible()
+      and here.history.current.topic == "fonts#manager", here.history.current)
+check("GTK: in a window group of its own, apart from the designer's",
+      here.has_group() and here.get_group() != designer.get_group())
+check("GTK: a second topic goes to the same window",
+      gviewer.open_here("printing#usb") is here
+      and here.history.current.topic == "printing#usb")
+here.close()
+pump(seconds=0.2)
+hidden = not here.get_visible()
+again = gviewer.open_here("view#grid")
+check("GTK: closing it only hides it, and the next topic shows it again, Back and all",
+      hidden and again is here and pump(lambda: here.get_visible())
+      and here.history.current.topic == "view#grid"
+      and here.buttons["back"].get_sensitive(), (hidden, here.history.current))
+
+modal = Gtk.Dialog(title="Label Settings", transient_for=designer, modal=True)
+inside = {}
+
+
+def in_modal():
+    inside["grab"] = Gtk.grab_get_current() is modal
+    inside["help_grab"] = here.get_group().get_current_grab()
+    press_through_grabs(here, Gdk.KEY_Home, Gdk.ModifierType.MOD1_MASK)
+    pump(seconds=0.2)
+    inside["key"] = here.history.current.topic
+    gviewer.open_here("resolution#label-size")
+    pump(seconds=0.2)
+    inside["topic"] = here.history.current.topic
+    # Print's message, as say() makes it: transient for the help.
+    own = Gtk.MessageDialog(transient_for=here, modal=True, text="Print")
+    own.show()
+    pump(seconds=0.2)
+    inside["own_group"] = own.get_group() == here.get_group()
+    inside["own_grab"] = here.get_group().get_current_grab() is own
+    inside["modal_still"] = Gtk.grab_get_current() is modal
+    own.destroy()
+    pump(seconds=0.1)
+    inside["freed"] = here.get_group().get_current_grab() is None
+    modal.response(Gtk.ResponseType.OK)
+    return False
+
+
+GLib.timeout_add(100, in_modal)
+give_up = GLib.timeout_add(8000, lambda: modal.response(Gtk.ResponseType.CANCEL) or False)
+answer = modal.run()
+if answer == Gtk.ResponseType.OK:
+    GLib.source_remove(give_up)
+modal.destroy()
+check("GTK: while a modal window runs its grab holds the designer, not the help",
+      answer == Gtk.ResponseType.OK and inside.get("grab")
+      and inside.get("help_grab") is None, inside)
+check("GTK: and a key pressed in the help reaches it (Alt+Home, the contents)",
+      inside.get("key") == helpdocs.CONTENTS, inside)
+check("GTK: a topic asked for from the modal window opens in the help",
+      inside.get("topic") == "resolution#label-size", inside)
+check("GTK: the help's own message joins its group and blocks the help alone",
+      inside.get("own_group") and inside.get("own_grab") and inside.get("modal_still")
+      and inside.get("freed"), inside)
+designer.destroy()
 
 print("ALL GTK HELP VIEWER CHECKS PASSED" if not failures else f"{failures} FAILED")
 sys.exit(1 if failures else 0)

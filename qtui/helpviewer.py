@@ -9,6 +9,12 @@ stays open after the designer closes. Topics asked for later arrive one per
 line on standard input, and the window goes to each and comes to the front,
 so there is one help window, as there is one Yelp window.
 
+Where no program may be started apart from the designer, the same window
+opens inside it instead, through open_here(): still one window, which a
+later topic goes to. A modal window would block it there, so it makes
+itself the transient of whichever modal window is open, which Qt lets
+past, and it goes when the designer does.
+
 zplcore/helpview.py makes each page into runs and blocks; this draws them
 into a QTextDocument with a QTextCursor - no HTML - and shows that in a
 QTextBrowser. The header bar is Yelp's: Back and Forward at the left, the
@@ -20,12 +26,12 @@ import sys
 import time
 from typing import List, Optional
 
-from PySide2.QtCore import QSocketNotifier, QSize, Qt, QTimer, QUrl
+from PySide2.QtCore import QEvent, QSocketNotifier, QSize, Qt, QTimer, QUrl
 from PySide2.QtGui import (QBrush, QColor, QDesktopServices, QFont, QFontDatabase,
-                           QFontInfo, QIcon, QImage, QKeySequence, QTextBlockFormat,
-                           QTextCharFormat, QTextCursor, QTextDocument,
+                           QFontInfo, QGuiApplication, QIcon, QImage, QKeySequence,
+                           QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument,
                            QTextFrameFormat, QTextImageFormat, QTextLength,
-                           QTextListFormat, QTextTableFormat)
+                           QTextListFormat, QTextTableFormat, QWindow)
 from PySide2.QtWidgets import (QAction, QApplication, QHBoxLayout, QLabel, QLineEdit,
                                QMainWindow, QMenu, QMessageBox, QShortcut, QSizePolicy,
                                QStyle, QTextBrowser, QTextEdit, QToolBar, QToolButton,
@@ -578,6 +584,7 @@ class HelpWindow(QMainWindow):
         self._notifier = None
         self._buffer = b""
         self._qdoc: Optional[QTextDocument] = None
+        self.here = False       # opened inside the designer, by open_here()
         self.setWindowTitle(helpview.WINDOW_TITLE)
         self.setWindowIcon(QIcon.fromTheme("help-browser"))
         self.resize(900, 720)
@@ -1000,6 +1007,55 @@ class HelpWindow(QMainWindow):
         self.show()
         self.raise_()
         self.activateWindow()
+
+    # inside the designer ----------------------------------------------------------------
+
+    def event(self, event):
+        # A modal window the designer opens blocks this one too, until this
+        # one is made its transient - after Qt has finished blocking it.
+        if self.here and event.type() == QEvent.WindowBlocked:
+            QTimer.singleShot(0, self.adopt_modal)
+        return super().event(event)
+
+    def adopt_modal(self):
+        """Become the transient of the modal window open now, if any. A
+        modal window blocks every window of the program but itself and
+        those whose transient parents lead to it, so this one stays usable
+        from Label Settings or any other modal window. Not one of this
+        window's own, such as Print's message, which is meant to block it,
+        and which would make each the other's ancestor."""
+        handle = self.windowHandle()
+        modal = QGuiApplication.modalWindow()
+        if (handle is None or modal is None or modal == handle
+                or handle.isAncestorOf(modal, QWindow.IncludeTransients)):
+            return
+        handle.setTransientParent(modal)
+
+
+# The help window open_here() shows: one while the designer runs.
+_here: Optional[HelpWindow] = None
+
+
+def open_here(topic: str = helpdocs.CONTENTS) -> HelpWindow:
+    """Show `topic` in a help window inside the designer's own process, for
+    when no viewer can be started apart from it (helpdocs.HERE). There is
+    one such window: a later topic goes to it and brings it to the front,
+    and closing it only hides it. It stays usable while a modal window is
+    open, and goes when the designer does."""
+    global _here
+    if _here is None:
+        _here = HelpWindow()
+        _here.here = True
+        # Not a window that keeps the program running once the designer's
+        # own has closed.
+        _here.setAttribute(Qt.WA_QuitOnClose, False)
+        _here.winId()           # the QWindow a transient parent is given to
+    _here.adopt_modal()
+    if not _here.isVisible():
+        # Shown before a page is drawn, which is laid out to its width.
+        _here.show()
+    _here.receive(topic)
+    return _here
 
 
 def main(topic: str = helpdocs.CONTENTS, listen: Optional[bool] = None) -> int:

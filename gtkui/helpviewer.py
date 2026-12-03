@@ -9,6 +9,12 @@ modal window, which would block a window of the designer's own, and the help
 stays open after the designer closes. Topics asked for later arrive one per
 line on standard input, and the window goes to each and comes to the front.
 
+Where no program may be started apart from the designer, the same window
+opens inside it instead, through open_here(): still one window, which a
+later topic goes to. A modal window grabs only the windows in its own
+window group, so this one is given a group of its own and stays usable
+while one is open; it goes when the designer does.
+
 zplcore/helpview.py makes each page into runs and blocks; this writes them
 into a Gtk.TextBuffer with tags, every word in the buffer - tables too, laid
 out on tab stops - so Find and copying reach all of it. A TextView has no
@@ -1096,6 +1102,31 @@ class HelpWindow(Gtk.Window):
             print(f"linuxzpl help: {e}", file=sys.stderr)
             return
         self.present()
+
+
+# The help window open_here() shows: one while the designer runs.
+_here: Optional[HelpWindow] = None
+
+
+def open_here(topic: str = helpdocs.CONTENTS) -> HelpWindow:
+    """Show `topic` in a help window inside the designer's own process, for
+    when no viewer can be started apart from it (helpdocs.HERE). There is
+    one such window: a later topic goes to it and brings it to the front,
+    and closing it only hides it. It stays usable while a modal window is
+    open, and goes when the designer does."""
+    global _here
+    if _here is None:
+        _here = HelpWindow()
+        # A modal window's grab holds every window in its group, and each
+        # window is in the default group unless it is put in another; one
+        # of its own leaves this window out of the designer's. Its own Print
+        # message, transient for it, joins it there and blocks it alone.
+        Gtk.WindowGroup().add_window(_here)
+        _here.connect("delete-event", lambda window, _event: window.hide() or True)
+        # Shown before a page is written, which is laid out to its width.
+        _here.show_all()
+    _here.receive(topic)
+    return _here
 
 
 def main(topic: str = helpdocs.CONTENTS, listen: Optional[bool] = None) -> int:
