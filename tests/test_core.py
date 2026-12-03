@@ -14807,6 +14807,74 @@ check("text that overflows a locked block shrinks it with the shape kept",
       and _lr_grow.font_width == _lr_grow.font_height,
       (_lr_grow.font_height, _lr_grow.font_width))
 
+# Dragging a locked field's handles keeps its shape: a side handle sizes from
+# the width, and a top, bottom or corner handle from the height
+def _lr_drag(orientation='N', code='0', handle='mr', dx=0, dy=0, zpl=None):
+    doc = _tb(zpl or f"^FO100,100^A{code}{orientation},40^FDLocked^FS")
+    el = doc.elements[0]
+    el.ratio_locked = True
+    if code == '0':
+        el.font_path = FONT
+    doc.sync_text_width(el)
+    before = (el.font_height, el.width, el.height)
+    geometry.resize_by_handle(doc, el, handle, dx, dy)
+    return doc, el, before
+
+_lr_doc, _lr_el, (_lr_h, _lr_w0, _lr_h0) = _lr_drag(handle='mr', dx=0)
+_lr_doc, _lr_el, (_lr_h, _lr_w0, _lr_h0) = _lr_drag(handle='mr', dx=_lr_w0)
+check("a locked field dragged twice as long by a side handle doubles both sizes",
+      abs(_lr_el.font_height - 80) <= 2 and _lr_el.font_width == _lr_el.font_height
+      and abs(_lr_el.width - 2 * _lr_w0) <= 4,
+      (_lr_el.font_height, _lr_el.font_width, _lr_el.width, _lr_w0))
+_lr_doc, _lr_el, _lr_before = _lr_drag(handle='bm', dy=20)
+check("by the bottom handle, from the height",
+      (_lr_el.font_height, _lr_el.font_width) == (60, 60))
+_lr_doc, _lr_el, _lr_before = _lr_drag(handle='br', dx=400, dy=10)
+check("by a corner, from the height however far it goes across",
+      (_lr_el.font_height, _lr_el.font_width) == (50, 50))
+_lr_doc, _lr_el, _lr_before = _lr_drag(handle='tl', dx=-5, dy=-20)
+check("from the top-left corner too",
+      (_lr_el.font_height, _lr_el.font_width) == (60, 60))
+_lr_doc, _lr_el, (_lr_h, _lr_w0, _lr_h0) = _lr_drag('R', handle='mr', dx=20)
+check("turned 90 degrees, a side handle moves the stack, so the height",
+      (_lr_el.font_height, _lr_el.font_width) == (60, 60))
+_lr_doc, _lr_el, (_lr_h, _lr_w0, _lr_h0) = _lr_drag('R', handle='bm', dy=_lr_h0)
+check("and the bottom handle the run, so the width",
+      abs(_lr_el.font_height - 80) <= 2 and _lr_el.font_width == _lr_el.font_height,
+      (_lr_el.font_height, _lr_el.font_width))
+_lr_doc, _lr_el, (_lr_h, _lr_w0, _lr_h0) = _lr_drag(
+    zpl="^FO100,100^AFN,26^FDLocked^FS", code='F', handle='mr', dx=0)
+_lr_doc, _lr_el, _lr_before = _lr_drag(
+    zpl="^FO100,100^AFN,26^FDLocked^FS", code='F', handle='mr', dx=_lr_w0)
+check("a bitmap font dragged twice as long goes to the next magnification both ways",
+      (_lr_el.font_height, _lr_el.font_width) == (52, 26),
+      (_lr_el.font_height, _lr_el.font_width))
+_lr_doc, _lr_el, _lr_before = _lr_drag(
+    zpl="^FO100,100^A0N,40^FPV^FDTall^FS", handle='bm', dy=40)
+check("top to bottom, the bottom handle sizes each row and the width follows",
+      _lr_el.font_height == 50 and _lr_el.font_width == 50,
+      (_lr_el.font_height, _lr_el.font_width))
+
+_lr_doc, _lr_el, (_lr_h, _lr_w0, _lr_h0) = _lr_drag(
+    zpl="^FO100,100^A0N,30^FB300,3^FDone two three four five six seven^FS",
+    handle='mr', dx=0)
+_lr_lines = _printed_lines(_lr_doc, _lr_el)
+_lr_doc, _lr_el, (_lr_h, _lr_w0, _lr_h0) = _lr_drag(
+    zpl="^FO100,100^A0N,30^FB300,3^FDone two three four five six seven^FS",
+    handle='mr', dx=_lr_w0 // 2)
+check("a locked block dragged wider by a side handle scales by that one factor",
+      abs(_lr_el.font_height - 45) <= 2 and _lr_el.font_width == _lr_el.font_height
+      and _printed_lines(_lr_doc, _lr_el) == _lr_lines,
+      (_lr_el.font_height, _lr_el.font_width, _printed_lines(_lr_doc, _lr_el),
+       _lr_lines))
+_lr_doc, _lr_el, (_lr_h, _lr_w0, _lr_h0) = _lr_drag(
+    zpl="^FO100,100^A0N,30^FB300,3^FDone two three four five six seven^FS",
+    handle='bm', dy=_lr_h0 // 2)
+check("and by the bottom handle, by the stack's",
+      abs(_lr_el.font_height - 45) <= 2 and _lr_el.font_width == _lr_el.font_height
+      and _printed_lines(_lr_doc, _lr_el) == _lr_lines,
+      (_lr_el.font_height, _lr_el.font_width, _lr_h0))
+
 print()
 print(("ALL CHECKS PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
 sys.exit(1 if fails else 0)

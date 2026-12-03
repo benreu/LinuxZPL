@@ -875,6 +875,14 @@ def resize_by_handle(document, element, handle: str, dx: int, dy: int,
             across, down = handle[1] in 'lr', handle[0] in 'tb'
             sx = element.width / max(1, box['width']) if across else 1.0
             sy = element.height / max(1, box['height']) if down else 1.0
+            if element.ratio_locked:
+                # One factor for both, so the block scales with the font and
+                # its lines still break where they did: the stack's when the
+                # handle moves it - top, bottom or a corner, turned with the
+                # text - and the run's from a side handle.
+                run, stack = (sy, sx) if element.rotated() else (sx, sy)
+                moves_stack = across if element.rotated() else down
+                sx = sy = stack if moves_stack else run
             restore_state(element, state)
             lines = document.block_lines(element)
             scale_element(document, element, box['x'], box['y'], sx, sy)
@@ -891,7 +899,23 @@ def resize_by_handle(document, element, handle: str, dx: int, dy: int,
             # the string as soon as a rotated element was dragged.
             run, stack = ((element.height, element.width) if element.rotated()
                           else (element.width, element.height))
-            if element.direction == 'V':
+            # Which of the two the handle moves, along the text and across it
+            across, down = handle[1] in 'lr', handle[0] in 'tb'
+            if element.rotated():
+                across, down = down, across
+            if element.ratio_locked and not down:
+                # Locked, a side handle asks for a width, and the size is
+                # the height whose natural width that is: the run's own for
+                # a scalable font, the nearest magnification for a bitmap
+                # one. Any handle that moves the stack sizes from the height
+                # below, and sync_text_width gives the width.
+                shown = (document.display_text(element)
+                         if element.direction == 'V' else None)
+                element.font_height = element.natural_height(
+                    element.font_width_for(run, document.font_path, shown,
+                                           document.dpi),
+                    document.font_path, document.dpi)
+            elif element.direction == 'V':
                 # Top to bottom the stack is every row, and the gaps between
                 # them, so the font is the height of one row; the run is the
                 # column, as wide as its widest character. Only the side the
@@ -901,9 +925,6 @@ def resize_by_handle(document, element, handle: str, dx: int, dy: int,
                 from . import textraster
                 shown = document.display_text(element)
                 rows = max(1, len(textraster.clusters(shown)))
-                across, down = handle[1] in 'lr', handle[0] in 'tb'
-                if element.rotated():
-                    across, down = down, across
                 if down:
                     element.font_height = max(1, int(round(
                         (stack - (rows - 1) * element.char_gap) / rows)))
