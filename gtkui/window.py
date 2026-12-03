@@ -895,6 +895,9 @@ class ZPLViewerWindow(Gtk.Window):
     # bare one changes nothing, so there is always one to call.
     _document_handler = DocumentHandler()
     _unsaved_changes = False
+    # The folder + Image and Replace Image open in, for a program embedding
+    # the window to set; None leaves it to the file chooser.
+    image_start_dir = None
 
     def __init__(self):
         super().__init__(title=workflow.window_title(None))
@@ -4591,10 +4594,11 @@ class ZPLViewerWindow(Gtk.Window):
         """Handle add barcode element button click."""
         self.design_canvas.add_barcode_element(at=at)
     
-    def on_add_image_clicked(self, widget, at=None):
-        """Handle add image element button click."""
+    def _choose_image_file(self, title):
+        """An image file to open, starting in image_start_dir if it is set,
+        or None."""
         dialog = Gtk.FileChooserDialog(
-            title="Load Image",
+            title=title,
             parent=self,
             action=Gtk.FileChooserAction.OPEN
         )
@@ -4612,13 +4616,19 @@ class ZPLViewerWindow(Gtk.Window):
         filter_all.add_pattern("*")
         dialog.add_filter(filter_all)
 
+        if self.image_start_dir:
+            dialog.set_current_folder(self.image_start_dir)
+
         response = dialog.run()
-        if response == Gtk.ResponseType.OK:
-            filepath = dialog.get_filename()
-            dialog.destroy()
+        filepath = dialog.get_filename() if response == Gtk.ResponseType.OK else None
+        dialog.destroy()
+        return filepath
+
+    def on_add_image_clicked(self, widget, at=None):
+        """Handle add image element button click."""
+        filepath = self._choose_image_file("Load Image")
+        if filepath:
             self.design_canvas.add_image_element(filepath, at=at)
-        else:
-            dialog.destroy()
 
     def on_add_stored_graphic_clicked(self, widget, at=None):
         """Handle add stored graphic element button click."""
@@ -4829,34 +4839,12 @@ class ZPLViewerWindow(Gtk.Window):
     def replace_image(self, element):
         """Choose a new file for an image, as one undo entry - the Properties
         panel's Replace Image."""
-        dialog = Gtk.FileChooserDialog(
-            title="Replace Image",
-            parent=self,
-            action=Gtk.FileChooserAction.OPEN
-        )
-        dialog.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL,
-                           Gtk.STOCK_OPEN, Gtk.ResponseType.OK)
-
-        filter_img = Gtk.FileFilter()
-        filter_img.set_name("Image files (*.jpg, *.jpeg, *.png)")
-        for pat in ("*.jpg", "*.jpeg", "*.JPG", "*.JPEG", "*.png", "*.PNG"):
-            filter_img.add_pattern(pat)
-        dialog.add_filter(filter_img)
-
-        filter_all = Gtk.FileFilter()
-        filter_all.set_name("All files")
-        filter_all.add_pattern("*")
-        dialog.add_filter(filter_all)
-
-        response = dialog.run()
-        if response == Gtk.ResponseType.OK:
-            element.image_path = dialog.get_filename()
-            dialog.destroy()
+        filepath = self._choose_image_file("Replace Image")
+        if filepath:
+            element.image_path = filepath
             element.reload()
             self.design_canvas.queue_draw()
             self.on_canvas_changed()
-        else:
-            dialog.destroy()
 
     def open_editor_window(self, element):
         """An element's rows in a window of their own, applying on OK - the

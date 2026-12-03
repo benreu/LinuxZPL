@@ -411,7 +411,8 @@ class PropertiesPanel(QDockWidget):
 
     def _replace_image(self, element):
         self.finish_edit()
-        path = qt_dialogs.choose_image_file(self.window(), "Replace Image")
+        path = qt_dialogs.choose_image_file(self.window(), "Replace Image",
+                                            self._window.image_start_dir)
         if path:
             element.image_path = path
             element.reload()

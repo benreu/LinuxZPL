@@ -2214,8 +2214,9 @@ def editor_form(element, document: Document) -> Optional[EditorForm]:
     return builder(element)
 
 
-def choose_image_file(parent, title="Select Image") -> Optional[str]:
-    path, _ = QFileDialog.getOpenFileName(parent, title, "", IMAGE_FILTER)
+def choose_image_file(parent, title="Select Image", start_dir=None) -> Optional[str]:
+    """An image file to open, starting in `start_dir` if given, or None."""
+    path, _ = QFileDialog.getOpenFileName(parent, title, start_dir or "", IMAGE_FILTER)
     return path or None
 
 

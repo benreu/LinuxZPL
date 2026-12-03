@@ -104,6 +104,9 @@ class ZPLDesignerWindow(QMainWindow):
     # bare one changes nothing, so there is always one to call.
     _document_handler = DocumentHandler()
     _unsaved_changes = False
+    # The folder + Image and Replace Image open in, for a program embedding
+    # the window to set; None leaves it to the file chooser.
+    image_start_dir = None
 
     def __init__(self):
         super().__init__()
@@ -1016,7 +1019,7 @@ class ZPLDesignerWindow(QMainWindow):
         self.canvas.commit()
 
     def on_add_image(self, _checked=False, at=None):
-        path = qt_dialogs.choose_image_file(self, "Load Image")
+        path = qt_dialogs.choose_image_file(self, "Load Image", self.image_start_dir)
         if not path:
             return
         self.document.add_image_element(path, at=at)
