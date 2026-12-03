@@ -14613,6 +14613,18 @@ check("every tip in the table is shown somewhere in the Qt frontend",
 check("and none of them is empty",
       all(text.strip() for text in zpl_tips.TIPS.values()))
 
+# --- a program embedding the window: the handler's defaults -----------------
+# A bare DocumentHandler must leave the window doing what it does with none,
+# so every answer is None and every notice is ignored. The windows' own use
+# of it is checked against both frontends in test_embedding.py.
+from zplcore.embedding import DocumentHandler
+_bare = DocumentHandler()
+check("a bare document handler leaves the title and the question to the window",
+      _bare.title() is None and _bare.check_unsaved() is None)
+check("and takes every notice without complaint",
+      _bare.opened(None) is None and _bare.opened('/tmp/a.zpl') is None
+      and _bare.saved('/tmp/a.zpl') is None and _bare.dirty_changed(True) is None)
+
 print()
 print(("ALL CHECKS PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
 sys.exit(1 if fails else 0)
