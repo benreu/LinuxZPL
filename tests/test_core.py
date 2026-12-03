@@ -6246,6 +6246,9 @@ check("so ^A0N,40 and ^A0N,40,40 are the same element",
 # came out an H every 24 as ^A0N,40,40 did, ^ADN,36,0 and ^ADN,0,20 the same
 # as ^ADN,36,20, and ^A0N,0,0 and ^ADN,0,0 at ^CF's 60,60 - 140 x 45 with an
 # H every 37, and 275 wide with an H every 72.
+# Each one that leaves a size to the matrix opens ratio-locked, and a locked
+# field is written with the height alone - which the printed labels above
+# show prints as the sizes spelled out (TextElement.ratio_locked).
 def _font_of(zpl):
     """(height, width) of the first field `zpl` holds, and the ^A it saves."""
     _doc = zpl_parser.parse_zpl("^XA^PW812^LL1218" + zpl + "^XZ")[0]
@@ -6254,35 +6257,35 @@ def _font_of(zpl):
             next(l for l in _doc.to_zpl().splitlines() if l.startswith('^A')))
 
 for zpl, want, written, why in (
-        ("^FO50,50^ADN,36^FDHHHH^FS", (36, 20), "^ADN,36,20",
+        ("^FO50,50^ADN,36^FDHHHH^FS", (36, 20), "^ADN,36",
          "a bitmap height alone magnifies the width as much - printed 90.7 wide"),
-        ("^CFD,36,20^FO50,150^ADN,54^FDHHHH^FS", (54, 30), "^ADN,54,30",
+        ("^CFD,36,20^FO50,150^ADN,54^FDHHHH^FS", (54, 30), "^ADN,54",
          "and ^CF's width takes no part - printed 136 wide, not 91"),
-        ("^CF0,89^FO50,300^FDHHHH^FS", (89, 89), "^A0N,89,89",
+        ("^CF0,89^FO50,300^FDHHHH^FS", (89, 89), "^A0N,89",
          "a ^CF naming only a height is square in font 0 - printed as ^A0N,89,89"),
-        ("^CFD,36,20^CF0,89^FO50,300^FDHHHH^FS", (89, 89), "^A0N,89,89",
+        ("^CFD,36,20^CF0,89^FO50,300^FDHHHH^FS", (89, 89), "^A0N,89",
          "even after a ^CF that set a width, as on the printed label"),
-        ("^FO50,50^AFN,18^FDHg^FS", (18, 13), "^AFN,18,13",
+        ("^FO50,50^AFN,18^FDHg^FS", (18, 13), "^AFN,18",
          "font F's 18 rounds to one cell, so the width is one cell's 13"),
-        ("^CFD,36^FO50,50^FDHg^FS", (36, 20), "^ADN,36,20",
+        ("^CFD,36^FO50,50^FDHg^FS", (36, 20), "^ADN,36",
          "^CF follows the same rule for a bitmap font"),
-        ("^CF0,40,20^FO50,50^A0N,40^FDHg^FS", (40, 40), "^A0N,40,40",
+        ("^CF0,40,20^FO50,50^A0N,40^FDHg^FS", (40, 40), "^A0N,40",
          "an ^A height alone after a ^CF width is square in font 0"),
-        ("^FO50,50^ADN,,20^FDHg^FS", (36, 20), "^ADN,36,20",
+        ("^FO50,50^ADN,,20^FDHg^FS", (36, 20), "^ADN,36",
          "a width alone decides the height the same way"),
-        ("^FO50,50^A0N,,89^FDHg^FS", (89, 89), "^A0N,89,89",
+        ("^FO50,50^A0N,,89^FDHg^FS", (89, 89), "^A0N,89",
          "and a scalable font given a width alone is square"),
         ("^CF0,30,30^FO50,50^A0N^FDHg^FS", (30, 30), "^A0N,30,30",
          "^A naming no size at all still takes both from ^CF"),
         ("^CFD,36,20^CFE^FO50,50^FDHg^FS", (36, 20), "^AEN,36,20",
          "a ^CF naming neither size keeps both, in its new font"),
-        ("^FO50,50^A0N,40,0^FDHHHH^FS", (40, 40), "^A0N,40,40",
+        ("^FO50,50^A0N,40,0^FDHHHH^FS", (40, 40), "^A0N,40",
          "a width of 0 is one left out - printed as ^A0N,40,40"),
-        ("^FO50,50^A0N,0,40^FDHHHH^FS", (40, 40), "^A0N,40,40",
+        ("^FO50,50^A0N,0,40^FDHHHH^FS", (40, 40), "^A0N,40",
          "and so is a height of 0"),
-        ("^FO50,50^ADN,36,0^FDHHHH^FS", (36, 20), "^ADN,36,20",
+        ("^FO50,50^ADN,36,0^FDHHHH^FS", (36, 20), "^ADN,36",
          "in a bitmap font too - printed as ^ADN,36,20"),
-        ("^FO50,50^ADN,0,20^FDHHHH^FS", (36, 20), "^ADN,36,20",
+        ("^FO50,50^ADN,0,20^FDHHHH^FS", (36, 20), "^ADN,36",
          "whichever of its sizes is 0"),
         ("^CF0,60,60^FO50,50^A0N,0,0^FDHHHH^FS", (60, 60), "^A0N,60,60",
          "both 0 are both ^CF's - printed as ^A0N,60,60"),
@@ -6305,8 +6308,8 @@ for _given, _spelled in (("^A0N,0,40", "^A0N,40,40"), ("^ADN,36,0", "^ADN,36,20"
     _want = _ink_of(f"^FO50,50{_spelled}^FDHHHH^FS")
     check(f"the preview draws {_given} as {_spelled}", _got == _want, (_got, _want))
 
-# The width a file leaves out is written back resolved, so it has to print
-# the same: the magnification it names is the one the height gave.
+# The width a file leaves out is the one the height gives, which is the one
+# a locked field holds: the magnification it names is the height's.
 for code, height in (('D', 36), ('D', 54), ('F', 18), ('E', 56), ('A', 30)):
     _h, _w = zpl_fonts.other_size(code, height=height)
     _given = zpl_fonts.bitmap_cell(code, height, _w)
@@ -6317,13 +6320,21 @@ for code, height in (('D', 36), ('D', 54), ('F', 18), ('E', 56), ('A', 30)):
           _given)
 # At 300 dpi font E's cell is bigger, so the same height is a smaller
 # magnification - the resolution the file records has to reach the reader.
-_e300 = zpl_parser.parse_zpl("^XA^PW812^LL1218^FXDESIGNER_DPI:300\n"
-                             "^FO50,50^AEN,56^FDHg^FS^XZ")[0].elements[0]
+# Such a field is ratio-locked, so its width is its height's at the
+# document's resolution, which the window gives it from the file before the
+# label is shown (workflow, then sync_to_dpi) - as here.
+def _opened_at_300(zpl):
+    _doc, _dpi = zpl_parser.parse_zpl(zpl)
+    _doc.dpi = _dpi
+    _doc.sync_to_dpi()
+    return _doc.elements[0]
+_e300 = _opened_at_300("^XA^PW812^LL1218^FXDESIGNER_DPI:300\n"
+                       "^FO50,50^AEN,56^FDHg^FS^XZ")
 check("a 300 dpi label resolves font E against its 300 dpi cell",
       (_e300.font_height, _e300.font_width) == (56, 20),
       (_e300.font_height, _e300.font_width))
-_cf300 = zpl_parser.parse_zpl("^XA^PW812^LL1218^FXDESIGNER_DPI:300\n"
-                              "^CFE,56^FO50,50^FDHg^FS^XZ")[0].elements[0]
+_cf300 = _opened_at_300("^XA^PW812^LL1218^FXDESIGNER_DPI:300\n"
+                        "^CFE,56^FO50,50^FDHg^FS^XZ")
 check("and so does a ^CF naming only a height",
       (_cf300.font_height, _cf300.font_width) == (56, 20),
       (_cf300.font_height, _cf300.font_width))
@@ -14874,6 +14885,41 @@ check("and by the bottom handle, by the stack's",
       abs(_lr_el.font_height - 45) <= 2 and _lr_el.font_width == _lr_el.font_height
       and _printed_lines(_lr_doc, _lr_el) == _lr_lines,
       (_lr_el.font_height, _lr_el.font_width, _lr_h0))
+
+# A size left for the standard matrix reads back locked, and is written back
+# the same way
+def _lr_read(fields):
+    doc = _tb(fields)
+    return doc, doc.elements[0]
+
+for _lr_zpl, _lr_locked, _lr_written in (
+        ("^FO10,10^A0N,40^FDx^FS", True, '^A0N,40'),
+        ("^FO10,10^A0N,40,40^FDx^FS", False, '^A0N,40,40'),
+        ("^FO10,10^A0N,40,0^FDx^FS", True, '^A0N,40'),
+        ("^FO10,10^A0N,,40^FDx^FS", True, '^A0N,40'),
+        ("^FO10,10^ADN,,20^FDx^FS", True, '^ADN,36'),
+        ("^FO10,10^ADN,36^FDx^FS", True, '^ADN,36'),
+        ("^CF0,30^FO10,10^FDx^FS", True, '^A0N,30'),
+        ("^CF0,30,30^FO10,10^FDx^FS", False, '^A0N,30,30'),
+        ("^CF0,30^FO10,10^A0N^FDx^FS", True, '^A0N,30'),
+        ("^CF0,40^FO10,10^ADN^FDx^FS", False, '^ADN,40,40'),
+        ("^FO10,10^A@N,40,,E:DEJAVUSA.TTF^FDx^FS", True,
+         '^A@N,40,,E:DEJAVUSA.TTF'),
+        ("^FO10,10^A@N,40,40,E:DEJAVUSA.TTF^FDx^FS", False,
+         '^A@N,40,40,E:DEJAVUSA.TTF')):
+    _lr_doc, _lr_el = _lr_read(_lr_zpl)
+    check(f"{_lr_zpl} reads back {'locked' if _lr_locked else 'unlocked'}"
+          f" and writes {_lr_written}",
+          _lr_el.ratio_locked == _lr_locked
+          and _font_written(_lr_doc) == _lr_written,
+          (_lr_el.ratio_locked, _font_written(_lr_doc),
+           _lr_el.font_height, _lr_el.font_width))
+_lr_doc, _lr_el = _lr_read("^FO10,10^A0N,40^FDx^FS")
+_lr_again = zpl_parser.parse_zpl(_lr_doc.to_zpl())[0]
+check("a locked field round-trips locked, at its size",
+      _lr_again.elements[0].ratio_locked
+      and (_lr_again.elements[0].font_height,
+           _lr_again.elements[0].font_width) == (40, 40))
 
 print()
 print(("ALL CHECKS PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))

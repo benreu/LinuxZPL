@@ -124,7 +124,7 @@ def read_file(path: str) -> Tuple[str, Optional[str]]:
 # of its own nor a ^CF before it. No orientation: ^CF has no such parameter,
 # and a field relying on it turns with ^FW alone.
 DEFAULT_FONT = {'code': 'A', 'height': 9, 'width': 5, 'name': None,
-                'spec': None}
+                'spec': None, 'matrix': False}
 
 # ^FW's power-up value: the orientation of every field that has an orientation
 # parameter and leaves it out - an ^A with no letter, a field with no ^A at
@@ -1095,20 +1095,30 @@ def _read_default_font(params: str, current: dict,
                 given[key] = int(parts[index])
             except ValueError:
                 pass
-    font['height'], font['width'] = _sizes(font['code'], given.get('height'),
-                                           given.get('width'), current, dpi)
+    font['height'], font['width'], font['matrix'] = _sizes(
+        font['code'], given.get('height'), given.get('width'), current, dpi)
     return font
 
 
 def _sizes(code: str, height, width, current: dict, dpi) -> tuple:
-    """The (height, width) an ^A or ^CF means by the sizes it gave, either of
-    which may be None: both given are taken as they are, neither is `current`'s
-    - ^CF's - and one alone decides the other through the font's own cell."""
+    """The (height, width, matrix) an ^A or ^CF means by the sizes it gave,
+    either of which may be None: both given are taken as they are, neither is
+    `current`'s - ^CF's - and one alone decides the other through the font's
+    own cell.
+
+    `matrix` is whether the font's standard matrix decided one of them, which
+    is what a ratio-locked text field is (TextElement.ratio_locked) and how
+    one is written. Sizes taken from `current` are its, so long as they are
+    still the matrix's in this font: ^CF0,40 followed by ^ADN is font D at 40
+    by 40, which is not D's shape."""
     if height is not None and width is not None:
-        return height, width
+        return height, width, False
     if height is None and width is None:
-        return current['height'], current['width']
-    return zpl_fonts.other_size(code, height, width, dpi)
+        height, width = current['height'], current['width']
+        matrix = (bool(current.get('matrix'))
+                  and zpl_fonts.other_size(code, height=height, dpi=dpi)[1] == width)
+        return height, width, matrix
+    return zpl_fonts.other_size(code, height, width, dpi) + (True,)
 
 
 def read_encoding(params: str):
@@ -1301,7 +1311,7 @@ def read_font(code: str, params: str, default_font=None,
 
     letter = re.match(r'\s*([A-Za-z])', parts[0]) if parts else None
     height, width = number(1, None) or None, number(2, None) or None
-    height, width = _sizes(code, height, width, current, dpi)
+    height, width, matrix = _sizes(code, height, width, current, dpi)
 
     name, spec = None, None
     if code == '@':
@@ -1325,7 +1335,7 @@ def read_font(code: str, params: str, default_font=None,
             bare = spec.split(':', 1)[1] if ':' in spec else spec
             name = bare.rsplit('.', 1)[0].upper() or None
     return {'code': code, 'height': height, 'width': width,
-            'name': name, 'spec': spec,
+            'name': name, 'spec': spec, 'matrix': matrix,
             'orientation': (letter.group(1).upper() if letter
                             else default_orientation)}
 
@@ -1822,6 +1832,10 @@ def _build_text(x, y, field, doc, renderer):
     if field['block_turn']:
         element.orientation = field['block_turn']
     element.height = font['height']
+    # One size left for the font's standard matrix to decide is the font's
+    # own shape, which is what a ratio-locked field writes - so it reads
+    # back locked, and keeps that shape through every change of size.
+    element.ratio_locked = bool(font.get('matrix'))
     element.printer_font_name = font['name']
     element.printer_font_spec = font['spec']
     element.block = field['block']
