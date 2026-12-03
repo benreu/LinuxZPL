@@ -184,6 +184,53 @@ any prompts set with `set_prompt`. Bad input raises `ValueError`, `KeyError` or
 `IndexError`; an unreadable file raises `OSError`. `label.dropped` lists what
 a save would not keep.
 
+### Embedding the designer window
+
+A program can open the designer as one of its own windows -
+`qtui.window.ZPLDesignerWindow` or `gtkui.window.ZPLViewerWindow` - and keep
+its labels somewhere other than in files. Both windows take the same calls,
+and with none of them made the window behaves as it does on its own.
+
+```python
+from zplcore.embedding import DocumentHandler
+
+class StoredLabel(DocumentHandler):     # override only what you need
+    def __init__(self, window):
+        self.window, self.name = window, None
+    def opened(self, filepath):          # New, a file, or load_text (None)
+        ...
+    def saved(self, filepath):           # File > Save or Save As wrote it
+        ...
+    def dirty_changed(self, dirty):      # window.unsaved_changes turned
+        ...
+    def title(self):                     # None: the window's own title
+        if self.name:
+            return self.name + (" *" if self.window.unsaved_changes else "")
+    def check_unsaved(self):             # before New, Open, Open Recent, close:
+        return None                      # True go on, False stop, None ask as usual
+
+window.set_document_handler(StoredLabel(window))
+window.load_text(zpl)                    # a label with no file
+window.update_title()                    # after the program's own state changes
+```
+
+- `opened` comes once the label is in place, its undo history started and
+  `unsaved_changes` settled; the title is read again after it, and after
+  `saved`.
+- `title()` is asked after every load, save, New, change, undo and redo, and
+  whenever `unsaved_changes` turns.
+- `check_unsaved()` is asked every time, even with nothing unsaved: the
+  program may have unsaved state of its own.
+- `load_zpl_file(path)` and `load_text(text)` return whether the label
+  loaded. Neither asks about unsaved work; call `check_unsaved_changes()`
+  first. A label from `load_text` has no file, so File > Save asks for a
+  name, and it is not added to Open Recent.
+- `recent_files()` lists Open Recent, the latest first, and
+  `forget_recent(path)` takes a file off it.
+- `set_document_handler(None)` goes back to the window's own ways.
+
+These names stay: `tests/test_embedding.py` runs them against both windows.
+
 ### Quick Start
 
 1. Add elements with the **+ Text**, **+ Frame**, **+ Circle**, **+ Ellipse**,
@@ -308,8 +355,9 @@ the behaviour they implement.
 `test_core.py` and `test_deviations.py` run offscreen and need no display.
 `test_conformance.py` drives **both** frontends through the same scripted
 editing session and diffs the ZPL after every step, and `test_gtk_editors.py`
-covers the GTK element editors, which nothing else reaches. Those two need a
-display: they run under `xvfb-run` (`apt install xvfb`), so their windows stay
+covers the GTK element editors, which nothing else reaches.
+`test_embedding.py` runs the calls a program embedding the window is given
+against both frontends. Those three need a display: they run under `xvfb-run` (`apt install xvfb`), so their windows stay
 off your screen, and use `$DISPLAY` when there is no xvfb.
 `LINUXZPL_TEST_DISPLAY=real ./tests/run.sh` puts them on `$DISPLAY` to watch.
 

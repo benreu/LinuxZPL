@@ -146,6 +146,14 @@ and again.
 Bad input raises ValueError, KeyError or IndexError; a file that cannot be
 read raises OSError.
 README.md, beside linuxzpl.py, has the whole of it.
+.PP
+A program can also open the designer window as one of its own and keep its
+labels somewhere other than in files.
+\fBset_document_handler\fR(\fIhandler\fR) has a
+\fBzplcore.embedding.DocumentHandler\fR hear when a label is opened,
+saved or edited, name it in the title bar, and answer before unsaved work
+is lost; \fBload_text\fR(\fItext\fR) opens ZPL with no file.
+README.md lists the calls, under "Embedding the designer window".
 .SH FILES
 .TP
 .I ~/.config/linuxzpl/settings.ini

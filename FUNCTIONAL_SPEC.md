@@ -752,7 +752,8 @@ again wherever the current file changes: New, Open, and a save that adopts a new
 path. A failed save leaves it naming the file still being edited. Neither the
 toolkit nor any other name for the program appears in it, in either frontend;
 where the titlebar is a header bar the window's own title is set to match, so
-the task switcher says the same thing.
+the task switcher says the same thing. A program embedding the window may name
+the label instead (below).
 
 **Opening size.** The window opens onto the monitor the pointer is on — not
 whichever is primary — at a comfortable fraction of that monitor's *work area*,
@@ -790,6 +791,32 @@ takes them, not a carpenter's sixteenths. The left ruler's numbers read up it.
 A red mark on each follows the pointer. Showing or hiding them takes their
 room from the view or gives it back, and a fit follows. Both frontends take
 their marks from the core, so they number the same ones.
+
+**For a program that embeds the window.** Either window may be opened by
+another program, which keeps its labels somewhere other than in files. Both
+offer it the same calls, by the same names, and with none of them made the
+window behaves exactly as described everywhere else in this spec. The
+behaviour is in `zplcore/embedding.py`; `tests/test_embedding.py` holds both
+windows to it.
+
+- `set_document_handler(handler)` takes a `DocumentHandler`, or `None` for
+  the window's own ways. The window tells it when a label is `opened` (New,
+  a file, or text - with no path for New and text), once the label is in
+  place, its history started and its unsaved flag settled; when the label is
+  `saved` to a file; and when the unsaved flag turns (`dirty_changed`), but
+  not on every edit.
+- The handler's `title()` names the label in the titlebar, or gives `None`
+  for the window's own title. It is asked after every load, save, New,
+  recorded change, undo and redo, whenever the unsaved flag turns, and again
+  after `opened` and `saved`. `update_title()` asks again.
+- The handler's `check_unsaved()` is asked before New, Open, Open Recent and
+  closing, every time: `True` goes on, `False` stops there, `None` leaves it
+  to the window's own question, asked only when there are unsaved changes.
+- `load_text(text)` opens ZPL given as text, as a label with no file: Save
+  asks for a name and Open Recent is not touched. It and `load_zpl_file(path)`
+  return whether the label loaded, and neither asks about unsaved work.
+- `recent_files()` gives Open Recent as the settings file holds it, the latest
+  first; `forget_recent(path)` takes one file off it.
 
 ---
 
