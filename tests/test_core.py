@@ -593,7 +593,7 @@ check("a frame dropped on the Qt canvas is centred where it was let go, in dots"
 check("a drop is one undo entry", len(w._undo_stack) == 1, len(w._undo_stack))
 
 real_choose_image = qt_dialogs.choose_image_file
-qt_dialogs.choose_image_file = lambda parent, title: 'unused.png'
+qt_dialogs.choose_image_file = lambda parent, title, start_dir=None: 'unused.png'
 try:
     drop_on_canvas('image', 100, 100)
 finally:
@@ -4603,7 +4603,7 @@ pdoc.select(p_image)
 pp.sync()
 _pd = _pdepth()
 _p_real_choose = qt_dialogs.choose_image_file
-qt_dialogs.choose_image_file = lambda parent, title: _p_png
+qt_dialogs.choose_image_file = lambda parent, title, start_dir=None: _p_png
 try:
     _prow(_PButton, 'replace_image').click()
 finally:
