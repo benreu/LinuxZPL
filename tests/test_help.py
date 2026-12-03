@@ -460,5 +460,23 @@ if shutil.which("groff"):
 else:
     print("SKIPPED: groff is not installed, so the man page is not set")
 
+# --- a program embedding the window shows help its own way ----------------
+# The frontends ask handled_elsewhere() before they launch anything; that
+# both do is checked in test_embedding.py.
+check("with no help handler, nothing is handled elsewhere",
+      helpdocs.handled_elsewhere(None, helpdocs.CONTENTS) is False)
+_asked = []
+helpdocs.set_help_handler(lambda parent, topic: _asked.append((parent, topic)) or True)
+check("a handler is given the window asking and the topic, and its true "
+      "answer means it showed the help",
+      helpdocs.handled_elsewhere("window", "fonts#manager") is True
+      and _asked == [("window", "fonts#manager")], _asked)
+helpdocs.set_help_handler(lambda parent, topic: None)
+check("a false answer leaves it to LinuxZPL's own viewer",
+      helpdocs.handled_elsewhere("window", helpdocs.CONTENTS) is False)
+helpdocs.set_help_handler(None)
+check("and None takes the handler away",
+      helpdocs.handled_elsewhere("window", helpdocs.CONTENTS) is False)
+
 print("ALL HELP CHECKS PASSED" if not failures else f"{failures} FAILED")
 sys.exit(1 if failures else 0)

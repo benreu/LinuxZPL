@@ -114,7 +114,10 @@ def show_error(parent, message: str):
 
 def show_help(parent, topic: str = helpdocs.CONTENTS):
     """Open the help page `topic` in a viewer of its own (zplcore/helpdocs.py),
-    or say why none could be started."""
+    or say why none could be started - unless a program embedding the window
+    showed it its own way (helpdocs.set_help_handler)."""
+    if helpdocs.handled_elsewhere(parent, topic):
+        return
     _follow_help(parent, helpdocs.launch(topic, frontend="qt"))
 
 

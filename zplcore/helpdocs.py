@@ -26,6 +26,10 @@ A viewer that cannot do it usually says so at once, by exiting with an error
 the one started for its first WATCH_SECONDS, asking follow() every POLL_MS,
 and a failure hands over to the next way down the list.
 
+A program embedding the designer window may show the help its own way:
+set_help_handler() gives it each request first, and the frontends ask
+handled_elsewhere() before they launch anything.
+
 open_pdf() opens a page's PDF on its own, with the PDF viewers alone: the
 built-in help viewer's Print, which prints from the PDF viewer. It is
 watched and handed over the same way, down its own list.
@@ -227,6 +231,26 @@ def open_pdf(topic: str, pages: Path = PAGES, cache: Optional[Path] = None,
 # The built-in viewer started last, and its toolkit, while it may still run.
 _viewer: Optional[subprocess.Popen] = None
 _viewer_frontend = ""
+# What a program embedding the designer asked to be given help requests
+_help_handler = None
+
+
+def set_help_handler(handler) -> None:
+    """For a program embedding the designer window: handler(parent, topic)
+    is asked first whenever the designer is to show help - every Help
+    button, F1, and Help > Contents. `parent` is the window asking, in the
+    frontend's toolkit; `topic` is a page id, perhaps with "#section", or
+    CONTENTS. A true answer means the handler showed it, and nothing is
+    launched here; a false one leaves it to launch(). None takes the
+    handler away."""
+    global _help_handler
+    _help_handler = handler
+
+
+def handled_elsewhere(parent, topic: str) -> bool:
+    """Whether the handler set_help_handler() was given showed `topic`
+    itself. False when there is none."""
+    return _help_handler is not None and bool(_help_handler(parent, topic))
 
 
 def _frontend(frontend: Optional[str]) -> str:
