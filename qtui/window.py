@@ -1411,7 +1411,16 @@ class ZPLDesignerWindow(QMainWindow):
 
     def _refresh_recent(self):
         """Rebuild Open Recent from what the settings file holds now."""
-        self._rebuild_recent_menu(workflow.load_recent(self._recent_candidates()))
+        self._rebuild_recent_menu(self.recent_files())
+
+    def recent_files(self):
+        """The files in Open Recent, the latest first, as the settings file
+        holds them now."""
+        return workflow.load_recent(self._recent_candidates())
+
+    def forget_recent(self, filepath):
+        """Take `filepath` out of Open Recent; one not listed is no error."""
+        self._store_recent(workflow.forget_recent(self.recent_files(), filepath))
 
     def _store_recent(self, recent):
         """Write the list and show it - the one place either happens."""
@@ -1421,8 +1430,7 @@ class ZPLDesignerWindow(QMainWindow):
     def _remember_recent(self, filepath):
         """Put a file just opened or saved at the top of Open Recent."""
         # Re-read first, so a file another window added since is kept.
-        self._store_recent(workflow.remember_recent(
-            workflow.load_recent(self._recent_candidates()), filepath))
+        self._store_recent(workflow.remember_recent(self.recent_files(), filepath))
 
     def _rebuild_recent_menu(self, recent):
         # Taken off now, deleted once control is back in the event loop: when
@@ -1450,8 +1458,7 @@ class ZPLDesignerWindow(QMainWindow):
         # Checked before asking about unsaved work: nobody should be made to
         # save or discard for the sake of a file that is not there to open.
         if not os.path.isfile(filepath):
-            self._store_recent(workflow.forget_recent(
-                workflow.load_recent(self._recent_candidates()), filepath))
+            self.forget_recent(filepath)
             self.show_error(workflow.recent_gone_message(filepath))
             return
         if self.check_unsaved_changes():
