@@ -13383,9 +13383,10 @@ check("shared rows: a frame and a circle share only what both have",
       _pkeys([_pf1, _pcircle]))
 check("shared rows: a frame and a text share Reverse alone",
       _pkeys([_pf1, _ptext]) == ['reverse_print'], _pkeys([_pf1, _ptext]))
-check("shared rows: plain and serial text share the font and its turn",
-      _pkeys([_ptext, _pserial]) == ['font_height', 'font_width', 'orientation',
-                                     'reverse_print'], _pkeys([_ptext, _pserial]))
+check("shared rows: plain and serial text share the font, its lock and its turn",
+      _pkeys([_ptext, _pserial]) == ['font_height', 'font_width', 'ratio_locked',
+                                     'orientation', 'reverse_print'],
+      _pkeys([_ptext, _pserial]))
 check("shared rows: a stored graphic has no Reverse, so it shares nothing",
       _pkeys([_pf1, _PStored()]) == [], _pkeys([_pf1, _PStored()]))
 _pqr = BarcodeElement(symbology='qr')
@@ -13450,6 +13451,36 @@ zpl_props.find('orientation').write(_pd, [_ptext], 'R')
 check("a shared turn swaps a text box's sides",
       (_ptext.width, _ptext.height) == (_pwide[1], _pwide[0]),
       ((_ptext.width, _ptext.height), _pwide))
+
+# Lock Ratio for several text fields at once
+_plk = Document(812, 1218)
+_plk_a, _plk_b = _plk.add_text_element("a"), _plk.add_text_element("b")
+for _plk_el in (_plk_a, _plk_b):
+    _plk_el.font_code, _plk_el.font_height, _plk_el.font_width = '0', 40, 20
+_plk_a.ratio_locked = True
+_plk_lock = zpl_props.find('ratio_locked')
+check("Lock Ratio is MIXED where only some are locked",
+      _plk_lock.value(_plk, [_plk_a, _plk_b]) is zpl_props.MIXED)
+_plk_lock.write(_plk, [_plk_a, _plk_b], True)
+check("and writing it locks them all, each at its height's own width",
+      (_plk_a.ratio_locked, _plk_b.ratio_locked) == (True, True)
+      and (_plk_b.font_height, _plk_b.font_width) == (40, 40))
+zpl_props.find('font_width').write(_plk, [_plk_a, _plk_b], 30)
+check("a shared Font Width moves a locked field's height with it",
+      [(e.font_height, e.font_width) for e in (_plk_a, _plk_b)]
+      == [(30, 30), (30, 30)],
+      [(e.font_height, e.font_width) for e in (_plk_a, _plk_b)])
+_plk_lock.write(_plk, [_plk_b], False)
+zpl_props.find('font_width').write(_plk, [_plk_a, _plk_b], 50)
+check("and leaves an unlocked one's height alone",
+      [(e.font_height, e.font_width) for e in (_plk_a, _plk_b)]
+      == [(50, 50), (30, 50)],
+      [(e.font_height, e.font_width) for e in (_plk_a, _plk_b)])
+zpl_props.find('font_height').write(_plk, [_plk_a, _plk_b], 60)
+check("a shared Font Height takes a locked field's width along",
+      [(e.font_height, e.font_width) for e in (_plk_a, _plk_b)]
+      == [(60, 60), (60, 50)],
+      [(e.font_height, e.font_width) for e in (_plk_a, _plk_b)])
 
 # X and Y move the selection as one box, by the move a drag makes.
 _pg = Document(812, 1218)

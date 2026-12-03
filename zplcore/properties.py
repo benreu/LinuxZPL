@@ -213,6 +213,22 @@ def _put_settled(attribute):
     return put
 
 
+def _put_font_size(by):
+    """A put for Font Height or Font Width: through set_font_size, so a
+    ratio-locked field's other size follows the one written, as it does in
+    the field's own editor, rather than the width being snapped back."""
+    def put(document, element, value):
+        height, width = element.font_height, element.font_width
+        if by == 'height':
+            height = value
+        else:
+            width = value
+        element.set_font_size(height, width, by, document.font_path,
+                              document.dpi)
+        _settle(document, element)
+    return put
+
+
 class _ModuleWidth(Property):
     """Module Width, under the name the barcodes' own editor gives it when
     they agree on one - a matrix code calls it a size or a magnification."""
@@ -263,12 +279,17 @@ SHARED = (
              limits=lambda element: (element.MIN_SIZE, element.MAX_SIZE)),
     Property('font_height', "Font Height:", INT, applies=_is(TextElement),
              get=lambda element: element.font_height,
-             put=_put_settled('font_height'),
+             put=_put_font_size('height'),
              limits=lambda element: (element.MIN_FONT_SIZE, element.MAX_FONT_SIZE)),
     Property('font_width', "Font Width:", INT, applies=_is(TextElement),
              get=lambda element: element.font_width,
-             put=_put_settled('font_width'),
+             put=_put_font_size('width'),
              limits=lambda element: (element.MIN_FONT_SIZE, element.MAX_FONT_SIZE)),
+    # Locking puts the width back to the height's (sync_text_width);
+    # unlocking changes no size.
+    Property('ratio_locked', "Lock Ratio", BOOL, applies=_is(TextElement),
+             get=lambda element: element.ratio_locked,
+             put=_put_settled('ratio_locked')),
     Property('bar_height', "Bar Height:", INT,
              applies=lambda element: (isinstance(element, BarcodeElement)
                                       and _features(element)['height'] is not None),
