@@ -49,7 +49,12 @@ TIPS = {
     # --- text, in every one of its editors
     'font_width':
         "The characters' width in dots. With a scalable font, a width unlike "
-        "the height stretches or narrows them.",
+        "the height stretches or narrows them. Lock Ratio keeps it at the "
+        "font's own.",
+    'ratio_locked':
+        "Pressed, the width follows the height at the font's own "
+        "proportions, through any change of size, and the label gives only "
+        "the height (^A), so the printer works out the width.",
     'direction':
         "Which way the characters run: left to right, stacked top to bottom, "
         "or right to left (^FP). Greyed out while Wrap is ticked, because a "
