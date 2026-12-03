@@ -14440,7 +14440,8 @@ _tip_elements = {
 _tip_text_rows = {'reverse_print', 'direction', 'char_gap', 'font', 'wrap',
                   'block_kind', 'block_width', 'block_height', 'max_lines',
                   'line_spacing', 'justification', 'text_justification',
-                  'indent', 'font_width', 'orientation', 'element_id'}
+                  'indent', 'font_width', 'ratio_locked', 'orientation',
+                  'element_id'}
 _tip_fn_rows = {'variable', 'field_number', 'field_prompt'}
 _tip_shape_rows = {'reverse_print', 'thickness', 'colour'}
 _tip_expected = {
@@ -14951,6 +14952,93 @@ check("a locked field round-trips locked, at its size",
       _lr_again.elements[0].ratio_locked
       and (_lr_again.elements[0].font_height,
            _lr_again.elements[0].font_width) == (40, 40))
+
+# The Lock Ratio button in the Qt editors: pressing it makes the width the
+# height's, and while it is pressed either size moves the other
+from PySide2.QtWidgets import QPushButton as _LqButton, QSpinBox as _LqSpin
+_lq_doc = Document(812, 1218)
+_lq_text = _lq_doc.add_text_element("Lock")          # font F, 26 x 26
+_lq_form = qt_dialogs.text_form(_lq_text, _lq_doc)
+_lq_form.on_change(_lq_form.apply)                   # live, as the panel is
+_lq_lock = _lq_form.body.findChild(_LqButton, 'ratio_locked')
+_lq_height = _qt_row(_lq_form, "Font Height:")
+_lq_width = _lq_form.body.findChild(_LqSpin, 'font_width')
+check("Qt: Edit Text has a Lock Ratio button, up for a field that isn't locked",
+      _lq_lock is not None and _lq_lock.isCheckable()
+      and not _lq_lock.isChecked() and _lq_lock.text() == "Lock Ratio")
+_lq_lock.click()
+check("Qt: pressing it locks the field and makes the width the height's - "
+      "font F at 26 is 13 wide",
+      _lq_text.ratio_locked
+      and (_lq_text.font_height, _lq_text.font_width) == (26, 13)
+      and _lq_width.value() == 13,
+      (_lq_text.font_height, _lq_text.font_width, _lq_width.value()))
+_lq_height.setValue(52)
+check("Qt: a height typed while it is pressed takes the width along",
+      (_lq_text.font_height, _lq_text.font_width) == (52, 26)
+      and _lq_width.value() == 26,
+      (_lq_text.font_height, _lq_text.font_width, _lq_width.value()))
+_lq_width.setValue(39)
+check("Qt: and a width typed takes the height along",
+      (_lq_text.font_height, _lq_text.font_width) == (78, 39)
+      and _lq_height.value() == 78,
+      (_lq_text.font_height, _lq_text.font_width, _lq_height.value()))
+_lq_width.setValue(30)
+check("Qt: a bitmap width between magnifications goes to the nearest, and the "
+      "box typed into keeps what was typed",
+      (_lq_text.font_height, _lq_text.font_width) == (52, 26)
+      and (_lq_height.value(), _lq_width.value()) == (52, 30),
+      (_lq_text.font_height, _lq_text.font_width,
+       _lq_height.value(), _lq_width.value()))
+_lq_form.body.findChild(_FText, 'text').setPlainText("Locked")
+check("Qt: another edit leaves the size where it is",
+      (_lq_text.font_height, _lq_text.font_width) == (52, 26),
+      (_lq_text.font_height, _lq_text.font_width))
+_lq_lock.click()
+_lq_width.setValue(52)
+check("Qt: released, it changes no size, and a width typed is only the width",
+      not _lq_text.ratio_locked
+      and (_lq_text.font_height, _lq_text.font_width) == (52, 52),
+      (_lq_text.font_height, _lq_text.font_width))
+_lq_lock.click()
+check("Qt: pressed again, the height stays and the width is its own",
+      (_lq_text.font_height, _lq_text.font_width) == (52, 26),
+      (_lq_text.font_height, _lq_text.font_width))
+_lq_d0 = _lq_doc.add_text_element("zero")
+_lq_d0.font_code, _lq_d0.ratio_locked = '0', True
+_lq_doc.sync_text_width(_lq_d0)
+for _lq_builder, _lq_kind in ((qt_dialogs.text_form, 'text'),
+                              (qt_dialogs.time_form, 'time'),
+                              (qt_dialogs.serial_form, 'serial'),
+                              (qt_dialogs.numbered_form, 'numbered')):
+    _lq_f = _lq_builder(_lq_d0, _lq_doc)
+    _lq_b = _lq_f.body.findChild(_LqButton, 'ratio_locked')
+    check(f"Qt: the {_lq_kind} editor's Lock Ratio shows a locked field pressed",
+          _lq_b is not None and _lq_b.isChecked())
+
+# In the panel, pressing it is an edit like any other: live, and one entry
+_lq_win = qt_main.ZPLDesignerWindow()
+_lq_panel, _lq_wdoc = _lq_win.properties, _lq_win.document
+_lq_pt = _lq_wdoc.add_text_element("Panel")
+_lq_win.canvas.commit()
+_lq_wdoc.select(_lq_pt)
+_lq_panel.sync()
+_lq_depth = len(_lq_win._undo_stack)
+_lq_panel._content.findChild(_LqButton, 'ratio_locked').click()
+check("Qt panel: pressing Lock Ratio locks the field at once",
+      _lq_pt.ratio_locked and (_lq_pt.font_height, _lq_pt.font_width) == (26, 13)
+      and _lq_panel.pending)
+_lq_panel.finish_edit()
+check("Qt panel: as one undo entry", len(_lq_win._undo_stack) == _lq_depth + 1,
+      len(_lq_win._undo_stack) - _lq_depth)
+_lq_win.on_undo()
+_lq_panel.sync()
+check("Qt panel: undo puts the width back, and the button up",
+      not _lq_wdoc.elements[0].ratio_locked
+      and _lq_wdoc.elements[0].font_width == 26
+      and not _lq_panel._content.findChild(_LqButton, 'ratio_locked').isChecked())
+_lq_win.unsaved_changes = False
+_lq_win.close()
 
 print()
 print(("ALL CHECKS PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))

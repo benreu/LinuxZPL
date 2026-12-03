@@ -26,7 +26,7 @@ from PySide2.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QApplication
                                QLabel, QLineEdit, QListWidget, QMessageBox,
                                QPlainTextEdit, QProgressBar, QPushButton,
                                QRadioButton, QScrollArea, QShortcut,
-                               QSpinBox, QDoubleSpinBox, QTableWidget,
+                               QSizePolicy, QSpinBox, QDoubleSpinBox, QTableWidget,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
 
@@ -1025,6 +1025,73 @@ def _text_format_rows(editor, form, element: TextElement,
                            shrink_typed=shrink_typed)
 
 
+def _font_size_rows(editor: EditorForm, form, element: TextElement,
+                    document: Document) -> SimpleNamespace:
+    """Font Height, Font Width and Lock Ratio, the rows every text editor
+    has, and how they are written back.
+
+    Pressed, Lock Ratio keeps the width at the one the font's standard
+    matrix gives the height (TextElement.ratio_locked): pressing it makes
+    the width the height's, and while it stays pressed whichever size the
+    user changes decides the other. `apply()` writes them through
+    TextElement.set_font_size and `show()` then puts the size it decided in
+    the other box. Only the other one: the box being typed into keeps what
+    was typed, or each keystroke would be rewritten under the cursor - a
+    bitmap font's width typed between two magnifications shows the nearest
+    one only when the panel is next built.
+    """
+    height_spin = QSpinBox()
+    height_spin.setRange(TextElement.MIN_FONT_SIZE, TextElement.MAX_FONT_SIZE)
+    height_spin.setValue(element.font_height)
+    form.addRow("Font Height:", height_spin)
+
+    width_spin = QSpinBox()
+    width_spin.setObjectName("font_width")
+    width_spin.setRange(TextElement.MIN_FONT_SIZE, TextElement.MAX_FONT_SIZE)
+    width_spin.setValue(element.font_width)
+    form.addRow("Font Width:", width_spin)
+    set_tip(width_spin, 'font_width', form)
+
+    lock = QPushButton("Lock Ratio")
+    lock.setObjectName("ratio_locked")
+    lock.setCheckable(True)
+    lock.setChecked(element.ratio_locked)
+    lock.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+    form.addRow("", lock)
+    set_tip(lock, 'ratio_locked', form)
+
+    # Which box the user changed since the last apply. Connected before
+    # EditorForm.finish watches the boxes, so it is known when apply runs.
+    # Pressing the lock keeps the height, as a change that is not a size's
+    # does.
+    driven = {'by': 'height'}
+    height_spin.valueChanged.connect(lambda _value: driven.update(by='height'))
+    width_spin.valueChanged.connect(lambda _value: driven.update(by='width'))
+    lock.toggled.connect(lambda _on: driven.update(by='height'))
+    lock.toggled.connect(editor.changed)
+    applied = {'by': 'height'}
+
+    def apply():
+        applied['by'], driven['by'] = driven['by'], 'height'
+        element.ratio_locked = lock.isChecked()
+        element.set_font_size(height_spin.value(), width_spin.value(),
+                              applied['by'], document.font_path, document.dpi)
+
+    def show():
+        other, value = ((width_spin, element.font_width)
+                        if applied['by'] == 'height'
+                        else (height_spin, element.font_height))
+        if other.value() != value:
+            other.blockSignals(True)
+            try:
+                other.setValue(value)
+            finally:
+                other.blockSignals(False)
+
+    return SimpleNamespace(height=height_spin, width=width_spin, lock=lock,
+                           apply=apply, show=show)
+
+
 
 def text_form(element: TextElement, document: Document) -> EditorForm:
     """The rows that edit a text element."""
@@ -1041,17 +1108,8 @@ def text_form(element: TextElement, document: Document) -> EditorForm:
     text_edit.setMinimumHeight(4 * QFontMetrics(text_edit.font()).height())
     form.addRow("Text:", text_edit)
 
-    height_spin = QSpinBox()
-    height_spin.setRange(TextElement.MIN_FONT_SIZE, TextElement.MAX_FONT_SIZE)
-    height_spin.setValue(element.font_height)
-    form.addRow("Font Height:", height_spin)
-
-    width_spin = QSpinBox()
-    width_spin.setObjectName("font_width")
-    width_spin.setRange(TextElement.MIN_FONT_SIZE, TextElement.MAX_FONT_SIZE)
-    width_spin.setValue(element.font_width)
-    form.addRow("Font Width:", width_spin)
-    set_tip(width_spin, 'font_width', form)
+    sizes = _font_size_rows(editor, form, element, document)
+    height_spin, width_spin = sizes.height, sizes.width
 
     orientation_combo = QComboBox()
     orientation_combo.setObjectName("orientation")
@@ -1079,8 +1137,7 @@ def text_form(element: TextElement, document: Document) -> EditorForm:
         element.text = (textraster.from_editor_unbroken
                         if fmt.text_block_chosen()
                         else textraster.from_editor)(text_edit.toPlainText())
-        element.font_height = height_spin.value()
-        element.font_width = width_spin.value()
+        sizes.apply()
         element.orientation = orientation_combo.currentData()
         element.height = element.font_height
         fmt.apply()
@@ -1088,6 +1145,7 @@ def text_form(element: TextElement, document: Document) -> EditorForm:
         document.sync_text_width(element)
         # Narrowed to the text, or widened back up to the Wrap Width
         document.hug_block(element, before)
+        sizes.show()
 
     return editor.finish(_apply)
 
@@ -1119,17 +1177,8 @@ def time_form(element: TextElement, document: Document) -> EditorForm:
     form.addRow("Format:", text_edit)
     set_tip(text_edit, 'clock_text', form)
 
-    height_spin = QSpinBox()
-    height_spin.setRange(TextElement.MIN_FONT_SIZE, TextElement.MAX_FONT_SIZE)
-    height_spin.setValue(element.font_height)
-    form.addRow("Font Height:", height_spin)
-
-    width_spin = QSpinBox()
-    width_spin.setObjectName("font_width")
-    width_spin.setRange(TextElement.MIN_FONT_SIZE, TextElement.MAX_FONT_SIZE)
-    width_spin.setValue(element.font_width)
-    form.addRow("Font Width:", width_spin)
-    set_tip(width_spin, 'font_width', form)
+    sizes = _font_size_rows(editor, form, element, document)
+    height_spin, width_spin = sizes.height, sizes.width
 
     orientation_combo = QComboBox()
     orientation_combo.setObjectName("orientation")
@@ -1159,8 +1208,7 @@ def time_form(element: TextElement, document: Document) -> EditorForm:
         apply_name(element)
         old_text = element.text
         element.text = text_edit.text()
-        element.font_height = height_spin.value()
-        element.font_width = width_spin.value()
+        sizes.apply()
         element.orientation = orientation_combo.currentData()
         element.height = element.font_height
         fmt.apply()
@@ -1178,6 +1226,7 @@ def time_form(element: TextElement, document: Document) -> EditorForm:
         document.sync_text_width(element)
         # Narrowed to the text, or widened back up to the Wrap Width
         document.hug_block(element, before)
+        sizes.show()
 
     return editor.finish(_apply)
 
@@ -1223,17 +1272,8 @@ def serial_form(element: TextElement, document: Document) -> EditorForm:
     form.addRow("", leading_zero)
     set_tip(leading_zero, 'serial_leading_zero', form)
 
-    height_spin = QSpinBox()
-    height_spin.setRange(TextElement.MIN_FONT_SIZE, TextElement.MAX_FONT_SIZE)
-    height_spin.setValue(element.font_height)
-    form.addRow("Font Height:", height_spin)
-
-    width_spin = QSpinBox()
-    width_spin.setObjectName("font_width")
-    width_spin.setRange(TextElement.MIN_FONT_SIZE, TextElement.MAX_FONT_SIZE)
-    width_spin.setValue(element.font_width)
-    form.addRow("Font Width:", width_spin)
-    set_tip(width_spin, 'font_width', form)
+    sizes = _font_size_rows(editor, form, element, document)
+    height_spin, width_spin = sizes.height, sizes.width
 
     orientation_combo = QComboBox()
     orientation_combo.setObjectName("orientation")
@@ -1263,8 +1303,7 @@ def serial_form(element: TextElement, document: Document) -> EditorForm:
         apply_name(element)
         old_text = element.text
         element.text = text_edit.text()
-        element.font_height = height_spin.value()
-        element.font_width = width_spin.value()
+        sizes.apply()
         element.orientation = orientation_combo.currentData()
         element.height = element.font_height
         fmt.apply()
@@ -1285,6 +1324,7 @@ def serial_form(element: TextElement, document: Document) -> EditorForm:
         document.sync_text_width(element)
         # Narrowed to the text, or widened back up to the Wrap Width
         document.hug_block(element, before)
+        sizes.show()
 
     return editor.finish(_apply)
 
@@ -1333,17 +1373,8 @@ def numbered_form(element: TextElement, document: Document) -> EditorForm:
     form.addRow("Field Name:", prompt)
     set_tip(prompt, 'field_prompt', form)
 
-    height_spin = QSpinBox()
-    height_spin.setRange(TextElement.MIN_FONT_SIZE, TextElement.MAX_FONT_SIZE)
-    height_spin.setValue(element.font_height)
-    form.addRow("Font Height:", height_spin)
-
-    width_spin = QSpinBox()
-    width_spin.setObjectName("font_width")
-    width_spin.setRange(TextElement.MIN_FONT_SIZE, TextElement.MAX_FONT_SIZE)
-    width_spin.setValue(element.font_width)
-    form.addRow("Font Width:", width_spin)
-    set_tip(width_spin, 'font_width', form)
+    sizes = _font_size_rows(editor, form, element, document)
+    height_spin, width_spin = sizes.height, sizes.width
 
     orientation_combo = QComboBox()
     orientation_combo.setObjectName("orientation")
@@ -1373,8 +1404,7 @@ def numbered_form(element: TextElement, document: Document) -> EditorForm:
         apply_name(element)
         old_text = element.text
         element.text = text_edit.text()
-        element.font_height = height_spin.value()
-        element.font_width = width_spin.value()
+        sizes.apply()
         element.orientation = orientation_combo.currentData()
         element.height = element.font_height
         fmt.apply()
@@ -1391,6 +1421,7 @@ def numbered_form(element: TextElement, document: Document) -> EditorForm:
         document.sync_text_width(element)
         # Narrowed to the text, or widened back up to the Wrap Width
         document.hug_block(element, before)
+        sizes.show()
 
     return editor.finish(_apply)
 
