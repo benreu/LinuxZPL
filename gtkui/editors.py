@@ -620,6 +620,71 @@ def _text_format_rows(window, editor, content, element, show_text=None):
                            sync=lambda: on_wrap_toggled(wrap_check))
 
 
+def _font_size_rows(editor: EditorForm, content, element,
+                    document) -> SimpleNamespace:
+    """Font Height, Font Width and Lock Ratio, the rows every text editor
+    has, and how they are written back.
+
+    Pressed, Lock Ratio keeps the width at the one the font's standard
+    matrix gives the height (TextElement.ratio_locked): pressing it makes
+    the width the height's, and while it stays pressed whichever size the
+    user changes decides the other. `apply()` writes them through
+    TextElement.set_font_size and `show()` then puts the size it decided in
+    the other box. Only the other one: the box being typed into keeps what
+    was typed - a bitmap font's width typed between two magnifications
+    shows the nearest one only when the panel is next built.
+    """
+    height_spin = _make_spin(element.font_height, TextElement.MIN_FONT_SIZE,
+                             TextElement.MAX_FONT_SIZE)
+    _make_row(content, "Font Height:", height_spin)
+
+    width_spin = _make_spin(element.font_width, TextElement.MIN_FONT_SIZE,
+                            TextElement.MAX_FONT_SIZE)
+    width_spin.set_name("font_width")
+    _make_row(content, "Font Width:", width_spin, tip='font_width')
+
+    lock = Gtk.ToggleButton(label="Lock Ratio")
+    lock.set_name("ratio_locked")
+    lock.set_active(element.ratio_locked)
+    lock.set_halign(Gtk.Align.START)
+    _make_row(content, "", lock, tip='ratio_locked')
+
+    # Which box the user changed since the last apply. Connected before
+    # EditorForm.finish watches the rows, so it is known when apply runs;
+    # a row set while the form is muted is the form, not the user. Pressing
+    # the lock keeps the height, as a change that is not a size's does.
+    driven = {'by': 'height'}
+
+    def drove(by):
+        def note(*_args):
+            if not editor._muted:
+                driven['by'] = by
+        return note
+
+    height_spin.connect("value-changed", drove('height'))
+    width_spin.connect("value-changed", drove('width'))
+    lock.connect("toggled", drove('height'))
+    applied = {'by': 'height'}
+
+    def apply():
+        applied['by'], driven['by'] = driven['by'], 'height'
+        element.ratio_locked = lock.get_active()
+        element.set_font_size(int(height_spin.get_value()),
+                              int(width_spin.get_value()), applied['by'],
+                              document.font_path, document.dpi)
+
+    def show():
+        other, value = ((width_spin, element.font_width)
+                        if applied['by'] == 'height'
+                        else (height_spin, element.font_height))
+        if int(other.get_value()) != value:
+            with editor.muted():
+                other.set_value(value)
+
+    return SimpleNamespace(height=height_spin, width=width_spin, lock=lock,
+                           apply=apply, show=show)
+
+
 def time_form(window, content, element) -> EditorForm:
     """Edit Time Field's rows, built into `content`."""
     # A clock field (^FC). It takes the same font,
@@ -647,14 +712,9 @@ def time_form(window, content, element) -> EditorForm:
     text_entry.set_name("clock_text")
     make_row("Format:", text_entry, tip='clock_text')
 
-    height_spin = _make_spin(element.font_height, TextElement.MIN_FONT_SIZE,
-                             TextElement.MAX_FONT_SIZE)
-    make_row("Font Height:", height_spin)
-
-    width_spin = _make_spin(element.font_width, TextElement.MIN_FONT_SIZE,
-                            TextElement.MAX_FONT_SIZE)
-    width_spin.set_name("font_width")
-    make_row("Font Width:", width_spin, tip='font_width')
+    sizes = _font_size_rows(editor, content, element,
+                            window.design_canvas.document)
+    height_spin, width_spin = sizes.height, sizes.width
 
     orientation_combo, orientation_codes = _make_combo(
         ORIENTATIONS, element.orientation)
@@ -680,8 +740,7 @@ def time_form(window, content, element) -> EditorForm:
         apply_name(element)
         old_text = element.text
         element.text = text_entry.get_text()
-        element.font_height = int(height_spin.get_value())
-        element.font_width = int(width_spin.get_value())
+        sizes.apply()
         element.orientation = orientation_codes[
             orientation_combo.get_active()]
         element.height = element.font_height
@@ -700,6 +759,7 @@ def time_form(window, content, element) -> EditorForm:
         window.design_canvas.document.sync_text_width(element)
         # Narrowed to the text, or widened back up to the Wrap Width
         window.design_canvas.document.hug_block(element, before)
+        sizes.show()
 
     return editor.finish(apply, after_show=fmt.sync)
 
@@ -742,14 +802,9 @@ def serial_form(window, content, element) -> EditorForm:
     leading_zero_check.set_name("serial_leading_zero")
     make_row("", leading_zero_check, tip='serial_leading_zero')
 
-    height_spin = _make_spin(element.font_height, TextElement.MIN_FONT_SIZE,
-                             TextElement.MAX_FONT_SIZE)
-    make_row("Font Height:", height_spin)
-
-    width_spin = _make_spin(element.font_width, TextElement.MIN_FONT_SIZE,
-                            TextElement.MAX_FONT_SIZE)
-    width_spin.set_name("font_width")
-    make_row("Font Width:", width_spin, tip='font_width')
+    sizes = _font_size_rows(editor, content, element,
+                            window.design_canvas.document)
+    height_spin, width_spin = sizes.height, sizes.width
 
     orientation_combo, orientation_codes = _make_combo(
         ORIENTATIONS, element.orientation)
@@ -775,8 +830,7 @@ def serial_form(window, content, element) -> EditorForm:
         apply_name(element)
         old_text = element.text
         element.text = text_entry.get_text()
-        element.font_height = int(height_spin.get_value())
-        element.font_width = int(width_spin.get_value())
+        sizes.apply()
         element.orientation = orientation_codes[
             orientation_combo.get_active()]
         element.height = element.font_height
@@ -798,6 +852,7 @@ def serial_form(window, content, element) -> EditorForm:
         window.design_canvas.document.sync_text_width(element)
         # Narrowed to the text, or widened back up to the Wrap Width
         window.design_canvas.document.hug_block(element, before)
+        sizes.show()
 
     return editor.finish(apply, after_show=fmt.sync)
 
@@ -845,14 +900,9 @@ def numbered_form(window, content, element) -> EditorForm:
     prompt_entry.set_name("field_prompt")
     make_row("Field Name:", prompt_entry, tip='field_prompt')
 
-    height_spin = _make_spin(element.font_height, TextElement.MIN_FONT_SIZE,
-                             TextElement.MAX_FONT_SIZE)
-    make_row("Font Height:", height_spin)
-
-    width_spin = _make_spin(element.font_width, TextElement.MIN_FONT_SIZE,
-                            TextElement.MAX_FONT_SIZE)
-    width_spin.set_name("font_width")
-    make_row("Font Width:", width_spin, tip='font_width')
+    sizes = _font_size_rows(editor, content, element,
+                            window.design_canvas.document)
+    height_spin, width_spin = sizes.height, sizes.width
 
     orientation_combo, orientation_codes = _make_combo(
         ORIENTATIONS, element.orientation)
@@ -878,8 +928,7 @@ def numbered_form(window, content, element) -> EditorForm:
         apply_name(element)
         old_text = element.text
         element.text = text_entry.get_text()
-        element.font_height = int(height_spin.get_value())
-        element.font_width = int(width_spin.get_value())
+        sizes.apply()
         element.orientation = orientation_codes[
             orientation_combo.get_active()]
         element.height = element.font_height
@@ -897,6 +946,7 @@ def numbered_form(window, content, element) -> EditorForm:
         window.design_canvas.document.sync_text_width(element)
         # Narrowed to the text, or widened back up to the Wrap Width
         window.design_canvas.document.hug_block(element, before)
+        sizes.show()
 
     return editor.finish(apply, after_show=fmt.sync)
 
@@ -929,14 +979,9 @@ def text_form(window, content, element) -> EditorForm:
     text_scroll.add(text_view)
     make_row("Text:", text_scroll)
 
-    height_spin = _make_spin(element.font_height, TextElement.MIN_FONT_SIZE,
-                             TextElement.MAX_FONT_SIZE)
-    make_row("Font Height:", height_spin)
-
-    width_spin = _make_spin(element.font_width, TextElement.MIN_FONT_SIZE,
-                            TextElement.MAX_FONT_SIZE)
-    width_spin.set_name("font_width")
-    make_row("Font Width:", width_spin, tip='font_width')
+    sizes = _font_size_rows(editor, content, element,
+                            window.design_canvas.document)
+    height_spin, width_spin = sizes.height, sizes.width
 
     orientation_combo, orientation_codes = _make_combo(
         ORIENTATIONS, element.orientation)
@@ -962,8 +1007,7 @@ def text_form(window, content, element) -> EditorForm:
                         else textraster.from_editor)(
             buffer.get_text(buffer.get_start_iter(),
                             buffer.get_end_iter(), False))
-        element.font_height = int(height_spin.get_value())
-        element.font_width = int(width_spin.get_value())
+        sizes.apply()
         element.orientation = orientation_codes[
             orientation_combo.get_active()]
         fmt.apply()
@@ -972,6 +1016,7 @@ def text_form(window, content, element) -> EditorForm:
         window.design_canvas.document.sync_text_width(element)
         # Narrowed to the text, or widened back up to the Wrap Width
         window.design_canvas.document.hug_block(element, before)
+        sizes.show()
 
     # _open_editor's own show_all() would otherwise re-show every row
     # this just hid - so the wrap-dependent ones only get their first

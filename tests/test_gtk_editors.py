@@ -2661,6 +2661,102 @@ check("GTK: a font height typed into its row is the user's, overflow or not",
       sh_text.font_height == 40, sh_text.font_height)
 document.elements.remove(sh_text)
 
+# The Lock Ratio button: pressing it makes the width the height's, and while
+# it is pressed either size moves the other
+lq_text = document.add_text_element("Lock")          # font F, 26 x 26
+lq_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+lq_form = gtk_editors.text_form(window, lq_box, lq_text)
+lq_form.on_change(lq_form.apply)                     # live, as the panel is
+lq_lock = _named_button(lq_box, 'ratio_locked')
+lq_spins = _find_all(lq_box, Gtk.SpinButton)
+lq_height = lq_spins[0]                 # Font Height, the first of them
+lq_width = next(s for s in lq_spins if s.get_name() == 'font_width')
+check("GTK: Edit Text has a Lock Ratio button, up for a field that isn't locked",
+      isinstance(lq_lock, Gtk.ToggleButton) and not lq_lock.get_active()
+      and lq_lock.get_label() == "Lock Ratio")
+lq_lock.clicked()
+check("GTK: pressing it locks the field and makes the width the height's - "
+      "font F at 26 is 13 wide",
+      lq_text.ratio_locked and (lq_text.font_height, lq_text.font_width) == (26, 13)
+      and int(lq_width.get_value()) == 13,
+      (lq_text.font_height, lq_text.font_width, lq_width.get_value()))
+lq_height.set_value(52)
+check("GTK: a height typed while it is pressed takes the width along",
+      (lq_text.font_height, lq_text.font_width) == (52, 26)
+      and int(lq_width.get_value()) == 26,
+      (lq_text.font_height, lq_text.font_width, lq_width.get_value()))
+lq_width.set_value(39)
+check("GTK: and a width typed takes the height along",
+      (lq_text.font_height, lq_text.font_width) == (78, 39)
+      and int(lq_height.get_value()) == 78,
+      (lq_text.font_height, lq_text.font_width, lq_height.get_value()))
+lq_width.set_value(30)
+check("GTK: a bitmap width between magnifications goes to the nearest, and the "
+      "box typed into keeps what was typed",
+      (lq_text.font_height, lq_text.font_width) == (52, 26)
+      and (int(lq_height.get_value()), int(lq_width.get_value())) == (52, 30),
+      (lq_text.font_height, lq_text.font_width,
+       lq_height.get_value(), lq_width.get_value()))
+_find_all(lq_box, Gtk.TextView)[0].get_buffer().set_text("Locked")
+check("GTK: another edit leaves the size where it is",
+      (lq_text.font_height, lq_text.font_width) == (52, 26),
+      (lq_text.font_height, lq_text.font_width))
+lq_lock.clicked()
+lq_width.set_value(52)
+check("GTK: released, it changes no size, and a width typed is only the width",
+      not lq_text.ratio_locked
+      and (lq_text.font_height, lq_text.font_width) == (52, 52),
+      (lq_text.font_height, lq_text.font_width))
+lq_lock.clicked()
+check("GTK: pressed again, the height stays and the width is its own",
+      (lq_text.font_height, lq_text.font_width) == (52, 26),
+      (lq_text.font_height, lq_text.font_width))
+document.elements.remove(lq_text)
+lq_zero = document.add_text_element("zero")
+lq_zero.font_code, lq_zero.ratio_locked = '0', True
+document.sync_text_width(lq_zero)
+for lq_builder, lq_kind in ((gtk_editors.text_form, 'text'),
+                            (gtk_editors.time_form, 'time'),
+                            (gtk_editors.serial_form, 'serial'),
+                            (gtk_editors.numbered_form, 'numbered')):
+    lq_kbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    lq_builder(window, lq_kbox, lq_zero)
+    lq_b = _named_button(lq_kbox, 'ratio_locked')
+    check(f"GTK: the {lq_kind} editor's Lock Ratio shows a locked field pressed",
+          lq_b is not None and lq_b.get_active())
+document.elements.remove(lq_zero)
+
+# In the panel, pressing it is an edit like any other: live, and one entry
+lq_win = ZPLViewerWindow()
+lq_win._save_settings = lambda *a: None
+lq_panel, lq_doc = lq_win.properties, lq_win.design_canvas.document
+lq_pt = lq_doc.add_text_element("Panel")
+lq_win.on_canvas_changed()
+lq_doc.select(lq_pt)
+lq_panel.sync()
+
+
+def _lq_panel_lock():
+    return next(w for w in gtk_props._descendants(lq_panel._area)
+                if w.get_name() == 'ratio_locked')
+
+
+lq_depth = len(lq_win._undo_stack)
+_lq_panel_lock().clicked()
+check("GTK panel: pressing Lock Ratio locks the field at once",
+      lq_pt.ratio_locked and (lq_pt.font_height, lq_pt.font_width) == (26, 13)
+      and lq_panel.pending)
+lq_panel.finish_edit()
+check("GTK panel: as one undo entry", len(lq_win._undo_stack) == lq_depth + 1,
+      len(lq_win._undo_stack) - lq_depth)
+lq_win.on_undo()
+lq_panel.sync()
+check("GTK panel: undo puts the width back, and the button up",
+      not lq_doc.elements[0].ratio_locked and lq_doc.elements[0].font_width == 26
+      and not _lq_panel_lock().get_active())
+lq_win.unsaved_changes = False
+lq_win.destroy()
+
 # Clearing a wrapped text's font moves its wrap width, and the row shows it;
 # showing the old one, the next change built the block from it again
 cf_text = document.add_text_element("New Text\\&dsgdsfgsfd")
@@ -3579,7 +3675,8 @@ _tip_elements = {
 _tip_text_rows = {'reverse_print', 'direction', 'char_gap', 'font', 'wrap',
                   'block_kind', 'block_width', 'block_height', 'max_lines',
                   'line_spacing', 'justification', 'text_justification',
-                  'indent', 'font_width', 'orientation', 'element_id'}
+                  'indent', 'font_width', 'ratio_locked', 'orientation',
+                  'element_id'}
 _tip_fn_rows = {'variable', 'field_number', 'field_prompt'}
 _tip_shape_rows = {'reverse_print', 'thickness', 'colour'}
 _tip_expected = {
