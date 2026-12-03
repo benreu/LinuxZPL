@@ -106,6 +106,8 @@ class PropertiesPanel(Gtk.Box):
         self._pending = False
         self._quiet_source = None
         self._sync_queued = False
+        # What a program embedding the window asked to run on each form built
+        self._form_hooks = []
         # The window it floats in, while it floats
         self._floating = None
         self.floating_geometry = None
@@ -359,6 +361,31 @@ class PropertiesPanel(Gtk.Box):
         self._stale = True
         self.queue_sync()
 
+    # --- for a program embedding the window ---------------------------------
+
+    def refresh(self):
+        """Build the rows again from the document, on the next turn of the
+        event loop - or when the panel is next shown, if it is hidden."""
+        self._stale = True
+        self.queue_sync()
+
+    def add_form_hook(self, hook):
+        """Run hook(element, form) each time the panel builds one element's
+        editor form, after the rows are in it and before they are shown, so
+        a widget the hook adds is shown with them. form.body is the box the
+        rows are in; the ID row's entry is named "element_id". The panel is
+        built again so the hook sees the form showing now."""
+        if hook not in self._form_hooks:
+            self._form_hooks.append(hook)
+        self.refresh()
+
+    def remove_form_hook(self, hook):
+        """Stop running a hook, and build the panel again without whatever
+        it added. A hook that was not added is no error."""
+        if hook in self._form_hooks:
+            self._form_hooks.remove(hook)
+        self.refresh()
+
     # --- the burst ----------------------------------------------------------
 
     @property
@@ -436,11 +463,18 @@ class PropertiesPanel(Gtk.Box):
 
         if len(selection) == 1:
             self._build_single(selection[0])
+            self._run_form_hooks(selection[0])
         else:
             self._build_shared(selection)
         self._area.show_all()
         if self._form is not None:
             self._form.after_show()
+
+    def _run_form_hooks(self, element):
+        if self._form is None:
+            return
+        for hook in list(self._form_hooks):
+            hook(element, self._form)
 
     def _set_title(self, text):
         self._title.set_markup("<b>" + GLib.markup_escape_text(text) + "</b>")

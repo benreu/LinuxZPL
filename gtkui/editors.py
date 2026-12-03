@@ -60,6 +60,12 @@ class EditorForm:
         self._listeners = []
         self._muted = 0
 
+    @property
+    def body(self) -> Gtk.Box:
+        """`content`, under the name the Qt form gives the widget its rows
+        are in, so a program embedding either window finds them the same way."""
+        return self.content
+
     def on_change(self, callback) -> None:
         self._listeners.append(callback)
 
