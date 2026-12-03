@@ -80,6 +80,35 @@
       "justMyCode": true
     },
     {
+      "name": "Tests: embedding (GTK and Qt)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/tests/test_embedding.py",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "Embedding driver: GTK",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/tests/embedding_driver.py",
+      "args": ["--frontend", "gtk"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "Embedding driver: Qt",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/tests/embedding_driver.py",
+      "args": ["--frontend", "qt"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
       "name": "Current file",
       "type": "debugpy",
       "request": "launch",
