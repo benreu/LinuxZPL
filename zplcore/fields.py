@@ -254,6 +254,11 @@ class FieldTable:
         # Numbers whose value came from ^FV rather than ^FD, so a recall call
         # writes back the field the printer clears after printing.
         self._variable = set()
+        # The ^FH indicator of the pair that gave a number its value, so its
+        # escapes are read, drawn and written back under the one they were
+        # written under. Kept apart from the value: data set later keeps it,
+        # as an element keeps its own hex_indicator when its data changes.
+        self._indicators = {}
 
     def __bool__(self):
         return bool(self._values or self._prompts)
@@ -262,7 +267,8 @@ class FieldTable:
         return (isinstance(other, FieldTable)
                 and self._values == other._values
                 and self._prompts == other._prompts
-                and self._variable == other._variable)
+                and self._variable == other._variable
+                and self._indicators == other._indicators)
 
     def set_value(self, number, value, variable=False) -> None:
         """Record the data a ^FN#^FD (or ^FN#^FV) pair gives field `number`."""
@@ -274,6 +280,18 @@ class FieldTable:
         else:
             self._variable.discard(int(number))
 
+    def set_indicator(self, number, indicator) -> None:
+        """Record the ^FH indicator of the pair that gave field `number` its
+        value, or None for a pair with no ^FH."""
+        if indicator:
+            self._indicators[int(number)] = indicator
+        else:
+            self._indicators.pop(int(number), None)
+
+    def indicator(self, number):
+        """The ^FH indicator field `number`'s value was given under, or None."""
+        return self._indicators.get(int(number))
+
     def set_prompt(self, number, prompt) -> None:
         """Record the quoted name a ^FN#"a" gives field `number`."""
         if prompt is None:
@@ -284,21 +302,32 @@ class FieldTable:
         """The literal field `number` prints, or None if nothing gave one."""
         return self._values.get(int(number))
 
+    def text(self, number, indicator=None):
+        """What field `number`'s value prints: its escapes decoded under its
+        pair's ^FH, or under `indicator` - the field's own - when the pair had
+        none. None if nothing gave it a value."""
+        number = int(number)
+        value = self._values.get(number)
+        if value is None:
+            return None
+        return decode_hex(value, self._indicators.get(number) or indicator)
+
     def prompt(self, number):
         """Field `number`'s prompt, or None."""
         return self._prompts.get(int(number))
 
-    def display(self, number, prompt=None) -> str:
+    def display(self, number, prompt=None, indicator=None) -> str:
         """What a canvas draws for field `number`.
 
         The value when the file gave one, so the canvas resembles the label
         that will print; the prompt or the number when it did not, because the
         alternative is drawing nothing and leaving an invisible field on the
         design. `prompt` is the one the element itself carried, which wins over
-        the table's - a field names itself where it is written.
+        the table's - a field names itself where it is written. `indicator`
+        is the element's own ^FH, which a value given under none is read by.
         """
         number = int(number)
-        found = self._values.get(number)
+        found = self.text(number, indicator)
         if found:
             return found
         return placeholder(number, prompt or self._prompts.get(number))
@@ -321,11 +350,18 @@ class FieldTable:
 
         This is the whole body of a recall call - the geometry it fills lives on
         the printer - so it has to survive a load and a save intact or the file
-        is destroyed by opening it.
+        is destroyed by opening it. A pair's ^FH goes back with it, and a ^ or
+        ~ in a value is written as an escape, as data_zpl() writes an
+        element's, under a ^FH_ supplied for it if the pair had none.
         """
-        return ''.join(
-            f"^FN{n}^{'FV' if n in self._variable else 'FD'}{value}^FS\n"
-            for n, value in self.pairs())
+        lines = []
+        for n, value in self.pairs():
+            literal, indicator = escape_characters(
+                value, COMMAND_CHARACTERS, self._indicators.get(n))
+            escapes = f"^FH{indicator}" if indicator else ''
+            verb = 'FV' if n in self._variable else 'FD'
+            lines.append(f"^FN{n}{escapes}^{verb}{literal}^FS\n")
+        return ''.join(lines)
 
     def copy(self) -> 'FieldTable':
         """A copy no later edit can reach back through.
@@ -338,4 +374,5 @@ class FieldTable:
         clone._values = dict(self._values)
         clone._prompts = dict(self._prompts)
         clone._variable = set(self._variable)
+        clone._indicators = dict(self._indicators)
         return clone

@@ -157,6 +157,12 @@ check("a ~JR in the data is no command",
       not any(cmd == '~JR' for cmd, _ in parser.tokenise(reset_zpl))
       and '^FH_^FDSmith _5E Sons _7EJR^FS' in reset_zpl)
 check("and the label still renders", reset.render().getbbox() is not None)
+recall = Label.from_zpl("^XA^XFE:FMT.ZPL^FS^FN1^FDold^FS^FN2^FH^FDa_41^FS^XZ")
+recall.fill({1: "x^y", 2: "b~c"})
+recall_zpl = recall.to_zpl()
+check("a recall call's values are escaped too, under a pair's own ^FH if it has one",
+      '^FN1^FH_^FDx_5Ey^FS' in recall_zpl and '^FN2^FH_^FDb_7Ec^FS' in recall_zpl
+      and recall_zpl.count('^XA') == 1)
 
 print(f"\n{failures} failure(s)" if failures else "\nall passed")
 sys.exit(1 if failures else 0)

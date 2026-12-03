@@ -1704,9 +1704,10 @@ field's own indicator if it has a `^FH`, otherwise under `_` with `^FH_`
 written ahead of the `^FD` (and of any `^FN`), in which case any `_` already
 in the data is escaped as well (`_5F`): the manual wants two hex digits after
 the indicator, so a bare `_` would be malformed. This applies to every field
-with data, whatever put the characters there - an editor, `Label.fill`, the
-command line's `--field` - and data with neither character is written as it
-always was, with no `^FH`.
+with data, and to a recall call's `^FN` pairs (`^FN1^FH_^FDx_5Ey^FS`),
+whatever put the characters there - an editor, `Label.fill`, the command
+line's `--field` - and data with neither character is written as it always
+was, with no `^FH`.
 
 `^PQ<quantity>[,<pause count>,<replicates>,<override pause>,<cut on error>]` is
 written last, immediately before `^XZ`, and only when at least one of its five
@@ -2912,6 +2913,16 @@ which changed what the second label of a run printed - the manual's own `^FV`
 example depends on that clearing - and did so without a word, since `^FV` is a
 command the model holds. Each field, and each `^FN#` pair in a recall call,
 remembers which of the two it was given.
+
+**A pair's `^FH` stays with it.** A `^FH` ahead of the pair's `^FN`, or
+between it and the `^FD`, is the pair's own: the value is read as a field's
+data is (§8.3), drawn on the canvas and in the preview decoded under it, and
+written back with it, as `^FN1^FH_^FD…`. Dropping it saved `^FN1^FH^FDa_5Eb`
+as `^FN1^FDa_5Eb`, which prints the escape as the three characters `_5E`.
+Data set later - `Label.fill`, `--field` - keeps the pair's indicator, as a
+field keeps its own `^FH` when its text changes, and a field that a stored
+format fills from such a pair takes the pair's `^FH` along with the value,
+since the escapes mean nothing under another indicator or none.
 
 Requiring `^FD` before building an element discarded **every text field in a
 stored format**, and a `^FN` barcode field was handed the value `123456789` — a

@@ -251,7 +251,8 @@ class DesignElement:
         if literal or self.field_number is None:
             return literal
         if table is not None:
-            return table.display(self.field_number, self.field_prompt)
+            return table.display(self.field_number, self.field_prompt,
+                                 self.hex_indicator)
         return zpl_fields.placeholder(self.field_number, self.field_prompt)
 
     def data_zpl(self) -> str:

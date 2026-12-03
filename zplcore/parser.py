@@ -552,9 +552,13 @@ def read_field_table(tokens):
     geometry declared earlier - and because one value fills every field sharing
     the number. Gathering them field by field in the main loop could only ever
     see the ones already passed.
+
+    A ^FH in the pair, ahead of its ^FN or between it and the ^FD, is the
+    pair's own, and its data is read as a field's is (_field_data).
     """
     table = zpl_fields.FieldTable()
     pending = None
+    indicator = None
     for cmd, params in tokens:
         if cmd == '^FN':
             read = zpl_fields.read(params)
@@ -563,11 +567,16 @@ def read_field_table(tokens):
                 number, prompt = read
                 table.set_prompt(number, prompt)
                 pending = number
+        elif cmd == '^FH':
+            indicator = zpl_fields.read_hex_indicator(params)
         elif cmd in ('^FD', '^FV') and pending is not None:
-            table.set_value(pending, params, variable=(cmd == '^FV'))
+            table.set_value(pending, _field_data(params, indicator),
+                            variable=(cmd == '^FV'))
+            table.set_indicator(pending, indicator)
             pending = None
         elif cmd in ('^FS', '^FO', '^FT', '^FM', '^XA', '^XZ'):
             pending = None
+            indicator = None
     return table
 
 

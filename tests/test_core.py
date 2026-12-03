@@ -8226,6 +8226,58 @@ _udoc.restore(_usnap)
 check("an undo snapshot does not share the field table",
       _udoc.fields.value(7) == 'A-1000', _udoc.fields.value(7))
 
+# A recall call's pair keeps its own ^FH. Dropping it saved
+# ^FN1^FH^FDa_5Eb as ^FN1^FDa_5Eb, which prints the escape as "_5E".
+_hex_recall = zpl_parser.parse_zpl(
+    "^XA^XFE:FMT.ZPL^FS^FN1^FH^FDa_5Eb_41^FS^FN2^FDplain^FS^XZ")[0]
+check("a recall pair's ^FH is read with it, its caret's escape as a caret",
+      _hex_recall.fields.indicator(1) == '_'
+      and _hex_recall.fields.value(1) == 'a^b_41'
+      and _hex_recall.fields.text(1) == 'a^bA'
+      and _hex_recall.fields.indicator(2) is None,
+      (_hex_recall.fields.indicator(1), _hex_recall.fields.value(1),
+       _hex_recall.fields.text(1)))
+check("and written back with it, a pair without one as it was",
+      '^FN1^FH_^FDa_5Eb_41^FS' in _hex_recall.to_zpl()
+      and '^FN2^FDplain^FS' in _hex_recall.to_zpl(), _hex_recall.to_zpl())
+_hex_first = zpl_parser.parse_zpl(
+    "^XA^XFE:FMT.ZPL^FS^FH#^FN1^FV#41^FS^FN2^FDb^FS^XZ")[0]
+check("a ^FH ahead of the pair's ^FN is the pair's too, and ends with it",
+      _hex_first.fields.indicator(1) == '#'
+      and _hex_first.fields.indicator(2) is None
+      and '^FN1^FH#^FV#41^FS' in _hex_first.to_zpl(),
+      (_hex_first.fields.indicator(1), _hex_first.fields.indicator(2),
+       _hex_first.to_zpl()))
+_caret_pair = zpl_fields.FieldTable()
+_caret_pair.set_value(3, 'x^y~z')
+check("a pair whose value holds ^ or ~ is written with them escaped",
+      _caret_pair.to_zpl() == '^FN3^FH_^FDx_5Ey_7Ez^FS\n', _caret_pair.to_zpl())
+_hex_copy = _hex_recall.fields.copy()
+_hex_other = _hex_recall.fields.copy()
+_hex_other.set_indicator(1, '#')
+check("a copy keeps the indicators, and equality sees them",
+      _hex_copy == _hex_recall.fields and _hex_copy.indicator(1) == '_'
+      and _hex_other != _hex_recall.fields,
+      (_hex_copy.indicator(1), _hex_other.indicator(1)))
+# A field filled from a pair that has a ^FH of its own reads the value under
+# it: on the canvas, in the preview, and once fill_template has made it an
+# ordinary field.
+_hex_tmpl = ("^XA^PW300^LL200^FO20,20^A0N,30,30^FN1^FS"
+             "^FN1^FH^FD_41_5E^FS^XZ")
+_hex_tdoc = zpl_parser.parse_zpl(_hex_tmpl)[0]
+check("the canvas shows a pair's value decoded under the pair's ^FH",
+      _hex_tdoc.display_text(_hex_tdoc.elements[0]) == 'A^',
+      _hex_tdoc.display_text(_hex_tdoc.elements[0]))
+_hex_plain = "^XA^PW300^LL200^FO20,20^A0N,30,30^FH^FDA_5E^FS^XZ"
+check("and so does the preview",
+      ZPLRenderer(300, 200).render(_hex_tmpl).convert('L').tobytes()
+      == ZPLRenderer(300, 200).render(_hex_plain).convert('L').tobytes()
+      and _preview_ink(_hex_tmpl, 300, 200) is not None)
+workflow.fill_template(_hex_tdoc, [])
+check("fill_template hands the field the pair's ^FH along with its value",
+      _hex_tdoc.elements[0].hex_indicator == '_'
+      and '^FH_^FD_41_5E^FS' in _hex_tdoc.to_zpl(), _hex_tdoc.to_zpl())
+
 
 # --- stored graphics: ^IM, ^XG, ^IL, ^IS -------------------------------------
 # The graphic counterpart of the stored-format family above. ^DG's role -

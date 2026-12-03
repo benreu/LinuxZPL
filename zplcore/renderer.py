@@ -984,7 +984,8 @@ class ZPLRenderer:
             read = fields.read(params)
             if read is not None:
                 self.numbered = True
-                self.field_data = self.fields.value(read[0]) or ''
+                self.field_data = self.fields.text(read[0],
+                                                   self.hex_indicator) or ''
         elif command[0] == 'A':
             # ^A<font><orientation>,h,w - ^A0 is the scalable font most other
             # tools use, ^AF one of the bitmap fonts, ^A@ one downloaded to the

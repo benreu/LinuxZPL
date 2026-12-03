@@ -57,7 +57,9 @@ def fill_template(document, pairs) -> None:
     numbered field is made an ordinary one holding its data instead, and the
     ^DF is dropped, since a stored format is kept by the printer, not printed.
 
-    A field no pair or table entry reaches keeps whatever literal it had.
+    A field no pair or table entry reaches keeps whatever literal it had. A
+    value given under a ^FH of its own brings that ^FH with it, since its
+    escapes mean nothing under another indicator or none.
     """
     apply_field_data(document, pairs)
     for element in document.elements:
@@ -67,6 +69,9 @@ def fill_template(document, pairs) -> None:
         value = document.fields.value(number)
         if value is not None and element.data_attribute:
             setattr(element, element.data_attribute, value)
+            indicator = document.fields.indicator(number)
+            if indicator:
+                element.hex_indicator = indicator
         element.field_number = None
         element.field_prompt = None
     document.stored_format = None
