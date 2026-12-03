@@ -63,6 +63,9 @@ tpl.set_prompt(1, "who")
 out = tpl.to_zpl(template=True)
 check("template=True keeps ^FN and ^DF and writes prompts",
       '^FN1"who"' in out and '^DFFMT' in out)
+tpl.set_prompt(1, 'Lot^No "A"')
+check("a prompt's ^, ~ and \" are written as spaces, which ZPL can carry",
+      '^FN1"Lot No  A "^FS' in tpl.to_zpl(template=True))
 
 label.copies = 5
 check("copies writes ^PQ5", '^PQ5' in label.to_zpl())

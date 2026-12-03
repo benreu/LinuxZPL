@@ -49,6 +49,21 @@ def read(params: str):
     return number, match.group(2)
 
 
+# What a prompt cannot hold. ^FH serves field data only - ^FD, ^FV and ^SN -
+# so ZPL has no escape for a prompt, whose characters the manual gives as
+# alphanumeric: a ^ there ends the ^FN (Ship^To runs ^TO, Transfer Object), a
+# ~ starts a command and a " closes the quotes early.
+PROMPT_BREAKERS = ('^', '~', '"')
+
+
+def prompt_text(prompt: str) -> str:
+    """`prompt` as an ^FN prompt can carry it: each character it cannot
+    hold is a space, as an element ID's carets are."""
+    for ch in PROMPT_BREAKERS:
+        prompt = prompt.replace(ch, ' ')
+    return prompt
+
+
 def placeholder(number, prompt=None) -> str:
     """What to show for a field whose data the printer will supply.
 

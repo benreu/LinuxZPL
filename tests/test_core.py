@@ -8158,6 +8158,29 @@ check("the prompt round-trips in the quotes that make it a prompt",
       '^FN1"Customer"^FS' in _ndoc.to_zpl(),
       [l for l in _ndoc.to_zpl().split('\n') if '^FN1' in l])
 
+# ZPL has no escape for a prompt (^FH serves field data only), so a ^, ~ or "
+# in one is a space from the moment it is set. Written raw, Ship ^ To reopened
+# with no name, Ship^To ran ^TO, and Ship "A" To came back as Ship.
+_prompt_cases = (('Ship ^ To', 'Ship   To'), ('Ship^To', 'Ship To'),
+                 ('Ship "A" To', 'Ship  A  To'), ('a~b', 'a b'))
+_prompt_bad = []
+for _typed, _kept in _prompt_cases:
+    _named_el = TextElement(50, 50, '', field_number=1)
+    _named_el.field_prompt = _typed
+    _pdoc = Document(); _pdoc.elements.append(_named_el)
+    _pzpl = _pdoc.to_zpl()
+    _pback = zpl_parser.parse_zpl(_pzpl)[0]
+    if (_named_el.field_prompt != _kept
+            or [e.field_prompt for e in _pback.elements] != [_kept]
+            or f'^FN1"{_kept}"^FS' not in _pzpl
+            or '^TO' in [c for c, _ in zpl_parser.tokenise(_pzpl)]):
+        _prompt_bad.append((_typed, _named_el.field_prompt, _pzpl))
+check("a ^, ~ or \" set in a prompt is a space, which saves and reopens intact",
+      not _prompt_bad, _prompt_bad)
+check("no prompt stays no prompt, and an empty one empty",
+      TextElement(0, 0, '').field_prompt is None
+      and TextElement(0, 0, '', field_prompt='').field_prompt == '')
+
 # ^FV is ^FD for a field the printer clears after printing. Its text used to
 # disappear entirely, element and all.
 _fv = zpl_parser.parse_zpl(

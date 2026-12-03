@@ -168,7 +168,20 @@ class DesignElement:
     # here rather than being spelled twice and drifting.
     data_attribute = None
     field_number = None
-    field_prompt = None
+    _field_prompt = None
+
+    @property
+    def field_prompt(self):
+        """^FN's quoted prompt, or None for a field that names none."""
+        return self._field_prompt
+
+    @field_prompt.setter
+    def field_prompt(self, prompt):
+        # Spaced where it is set, as element_id is, so whatever sets it - an
+        # editor's Field Name, Label.set_prompt, a file - can only hold a
+        # prompt the ^FN can write back and read again.
+        self._field_prompt = (None if prompt is None
+                              else zpl_fields.prompt_text(prompt))
 
     @property
     def element_id(self) -> str:

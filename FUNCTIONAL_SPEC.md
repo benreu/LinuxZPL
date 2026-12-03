@@ -2911,6 +2911,15 @@ nothing but such declarations.
 | `^FN1"Ship to"^FDAcme^FS` | a field showing `Acme` | `^FN1"Ship to"^FDAcme^FS` |
 | `^FVtext^FS` | a field showing `text` | `^FVtext^FS` |
 
+**A prompt holds no `^`, `~` or `"`: setting one turns each into a space**,
+whatever sets it - an editor's Field Name, `Label.set_prompt`, a file - as
+setting an element's ID does its carets (§8.2). ZPL has no escape for a
+prompt: `^FH` serves field data only (`^FD`, `^FV`, `^SN`), and the manual
+gives the prompt's characters as alphanumeric. Written as typed, a `^` ended
+the `^FN` - `Ship ^ To` reopened with no name at all, and `Ship^To` ran `^TO`,
+Transfer Object - a `~` started a command, and a `"` closed the quotes, so
+`Ship "A" To` came back as `Ship `.
+
 **`^FV` is written back as `^FV`.** The manual: "`^FV` fields are always
 cleared after the label is printed. `^FD` fields are not cleared." Rewriting
 one as the other turned a field that clears itself into one that persists,
