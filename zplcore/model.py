@@ -3671,6 +3671,12 @@ class Document:
         if getattr(element, 'element_type', None) != 'text':
             return
         from . import textraster
+        if element.ratio_locked:
+            # Every change of size ends here - an editor's, a scale's, a new
+            # face's, a new resolution's - so this is where a locked field's
+            # width goes back to the one its height has in its font now.
+            element.font_width = element.natural_width(None, self.font_path,
+                                                       self.dpi)
         block = getattr(element, 'block', None)
         font_path = element.face(self.font_path)
         shown = self.display_text(element)
@@ -3750,8 +3756,12 @@ class Document:
 
         def fits(font_height):
             element.font_height = font_height
-            element.font_width = max(smallest, int(round(
-                width * font_height / max(1, height))))
+            # Locked, the width is the height's own rather than the old one
+            # scaled, which rounding would carry off the font's shape
+            element.font_width = (
+                element.natural_width(None, self.font_path, self.dpi)
+                if element.ratio_locked
+                else max(smallest, int(round(width * font_height / max(1, height)))))
             cell = element.cell(self.font_path, self.dpi)
             return textraster.fits_block(shown, face, cell.height, cell.width,
                                          block, depth, cell.row_gap)

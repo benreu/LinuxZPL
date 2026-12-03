@@ -14758,6 +14758,55 @@ check("and through ^A@ leaves the width empty before the path",
       '^A@N,40,,E:DEJAVUSA.TTF\n' in _lr_w.to_zpl('DEJAVUSA'),
       _lr_w.to_zpl('DEJAVUSA'))
 
+# Every change of size ends in sync_text_width, which holds the lock
+_lr_doc = Document()
+_lr_k = _lr_doc.add_text_element("Keep")
+_lr_k.font_code, _lr_k.font_height, _lr_k.font_width = '0', 40, 20
+_lr_k.ratio_locked = True
+_lr_doc.sync_text_width(_lr_k)
+check("a locked field's skewed width goes back to its height's",
+      (_lr_k.font_height, _lr_k.font_width) == (40, 40))
+_lr_box = (_lr_k.width, _lr_k.height)
+geometry.scale_element(_lr_doc, _lr_k, 0, 0, 2.0, 1.0)
+check("a scale wider than it is tall keeps the shape, and the height",
+      (_lr_k.font_height, _lr_k.font_width) == (40, 40)
+      and (_lr_k.width, _lr_k.height) == _lr_box,
+      (_lr_k.font_height, _lr_k.font_width))
+geometry.scale_element(_lr_doc, _lr_k, 0, 0, 1.0, 1.5)
+check("and a taller one follows the height",
+      (_lr_k.font_height, _lr_k.font_width) == (60, 60))
+_lr_k.font_code, _lr_k.font_height = 'F', 52
+_lr_doc.sync_text_width(_lr_k)
+check("a resident bitmap font takes its own cell's shape",
+      (_lr_k.font_height, _lr_k.font_width) == (52, 26))
+_lr_doc.set_element_font(_lr_k, FONT, 'DejaVu Sans', 'DEJAVUSA')
+check("a face chosen for it makes it as wide as it is tall",
+      (_lr_k.font_height, _lr_k.font_width) == (52, 52))
+_lr_doc.set_element_font(_lr_k, None, None, None)
+check("and cleared, back to the bitmap font's",
+      (_lr_k.font_height, _lr_k.font_width) == (52, 26))
+_lr_k.font_code, _lr_k.font_height = 'E', 56
+_lr_doc.sync_text_width(_lr_k)
+_lr_e_203 = _lr_k.font_width
+_lr_doc.dpi = 300
+_lr_doc.sync_to_dpi()
+check("at another resolution, that resolution's cell",
+      (_lr_e_203, _lr_k.font_width) == (30, 20), (_lr_e_203, _lr_k.font_width))
+_lr_free = _lr_doc.add_text_element("Free")
+_lr_free.font_code, _lr_free.font_height, _lr_free.font_width = '0', 40, 20
+_lr_doc.sync_text_width(_lr_free)
+check("an unlocked field keeps the width it was given",
+      (_lr_free.font_height, _lr_free.font_width) == (40, 20))
+
+_lr_grow_doc = _tb("^FO50,60^A0N,30^FB200,2^FDaaa bbb^FS")
+_lr_grow = _lr_grow_doc.elements[0]
+_lr_grow.ratio_locked = True
+_lr_grow.text = ("the quick brown fox jumps over the lazy dog " * 3).strip()
+check("text that overflows a locked block shrinks it with the shape kept",
+      _lr_grow_doc.shrink_to_block(_lr_grow) and _lr_grow.font_height < 30
+      and _lr_grow.font_width == _lr_grow.font_height,
+      (_lr_grow.font_height, _lr_grow.font_width))
+
 print()
 print(("ALL CHECKS PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
 sys.exit(1 if fails else 0)
