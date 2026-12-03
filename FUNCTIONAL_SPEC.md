@@ -1703,8 +1703,13 @@ The manual's way to carry either is `^FH`, and so the escape goes under the
 field's own indicator if it has a `^FH`, otherwise under `_` with `^FH_`
 written ahead of the `^FD` (and of any `^FN`), in which case any `_` already
 in the data is escaped as well (`_5F`): the manual wants two hex digits after
-the indicator, so a bare `_` would be malformed. This applies to every field
-with data, and to a recall call's `^FN` pairs (`^FN1^FH_^FDx_5Ey^FS`),
+the indicator, so a bare `_` would be malformed. A serial field's `^SN`
+starting value is field data too - the manual names `^FD`, `^FV` and `^SN` as
+the commands `^FH` serves - so it is escaped the same way under the same `^FH`
+(`^FH_^FDA_5E1^SNA_5E1,1,N`); raw, `^SNA^1,1,N` read as `^SNA` and lost the
+increment and leading zeros. It is read back the same way too (§8.3). This
+applies to every field with data, and to a recall call's `^FN` pairs
+(`^FN1^FH_^FDx_5Ey^FS`),
 whatever put the characters there - an editor, `Label.fill`, the command
 line's `--field` - and data with neither character is written as it always
 was, with no `^FH`.
@@ -1857,7 +1862,7 @@ family (`^IM`, `^XG`, `^IL`, `^IS`), the label transforms (`^LH`, `^LS`, `^LT`,
 `^MT`), and the five metadata keys.
 
 **Under `^FH`, the escape for a `^` or `~` (`_5E`, `_7E`) is read as the
-character.** A field's data is otherwise kept as the file wrote it, escapes
+character**, in `^FD`, `^FV` and `^SN`'s starting value alike. A field's data is otherwise kept as the file wrote it, escapes
 and all, and decoded only where it is drawn or encoded; these two are the
 exception because the model holds them as themselves and a save writes them
 as escapes again (§8.1). So text typed with a `^`, saved and reopened, shows

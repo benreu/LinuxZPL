@@ -244,7 +244,8 @@ class DesignElement:
         """
         literal = zpl_fields.decode_hex(self.data_literal(), self.hex_indicator)
         if self.serial_increment is not None:
-            base = literal or self.serial_start or ''
+            base = literal or zpl_fields.decode_hex(self.serial_start or '',
+                                                     self.hex_indicator)
             return zpl_fields.serial_display(base, self.serial_increment)
         if self.clock_format:
             return zpl_fields.clock_display(literal)
@@ -267,10 +268,14 @@ class DesignElement:
 
         A ^ or ~ in the literal, which would end the field or run as a
         command, goes out as a ^FH escape; the element itself is unchanged.
+        So does one in ^SN's starting value, which is field data too - the
+        manual names ^SN among the commands ^FH serves - under the same ^FH.
         """
-        literal, indicator = zpl_fields.escape_characters(
-            self.data_literal(), zpl_fields.COMMAND_CHARACTERS,
-            self.hex_indicator)
+        serial = self.serial_increment is not None
+        texts = [self.data_literal()] + ([f"{self.serial_start}"] if serial else [])
+        escaped, indicator = zpl_fields.escape_texts(
+            texts, zpl_fields.COMMAND_CHARACTERS, self.hex_indicator)
+        literal = escaped[0]
         zpl = ''
         if self.clock_format:
             chars = self.clock_chars or zpl_fields._CLOCK_DEFAULTS
@@ -284,9 +289,9 @@ class DesignElement:
             name = f'"{self.field_prompt}"' if self.field_prompt is not None else ''
             data = f"{verb}{literal}" if literal else ''
             zpl += f"^FN{self.field_number}{name}{data}"
-        if self.serial_increment is not None:
+        if serial:
             leading_zero = 'Y' if self.serial_leading_zero else 'N'
-            zpl += f"^SN{self.serial_start},{self.serial_increment},{leading_zero}"
+            zpl += f"^SN{escaped[1]},{self.serial_increment},{leading_zero}"
         if self.serial_field_raw is not None:
             zpl += f"^SF{self.serial_field_raw}"
         return f"{zpl}^FS\n"

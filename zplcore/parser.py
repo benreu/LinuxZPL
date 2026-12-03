@@ -952,6 +952,9 @@ def parse_zpl(zpl_content: str, renderer=None) -> Tuple[Document, Optional[int]]
             if read is not None:
                 (field['serial_start'], field['serial_increment'],
                  field['serial_leading_zero']) = read
+                # ^SN's starting value is field data, read as ^FD's is
+                field['serial_start'] = _field_data(field['serial_start'],
+                                                    field['hex_indicator'])
         elif cmd == '^SF':
             field['serial_field_raw'] = params
         elif cmd == '^FC':

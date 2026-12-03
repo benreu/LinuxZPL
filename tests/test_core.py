@@ -9010,6 +9010,32 @@ check("and shows its own start value, not an empty box",
       _sn_bare.display_text(_sn_bare.elements[0]) == '5«+2»',
       _sn_bare.display_text(_sn_bare.elements[0]))
 
+# ^SN's starting value is field data too - the manual names ^SN among the
+# commands ^FH serves - so a ^ or ~ in it is escaped like the ^FD's. Raw,
+# ^SNA^1,1,N read as ^SNA and lost the increment and leading zeros.
+_sn_caret = TextElement(0, 0, 'A^1')
+_sn_caret.serial_start, _sn_caret.serial_increment = 'A^1', 1
+check("a ^ in a serial field's start is escaped in its ^SN as in its ^FD",
+      '^FH_^FDA_5E1^SNA_5E1,1,N^FS' in _sn_caret.to_zpl(), _sn_caret.to_zpl())
+_sn_shared = TextElement(0, 0, 'x_y')
+_sn_shared.serial_start, _sn_shared.serial_increment = '5~', 2
+check("one ^FH covers both, so a ^FH_ only the start needs escapes the ^FD's _",
+      '^FH_^FDx_5Fy^SN5_7E,2,N^FS' in _sn_shared.to_zpl(), _sn_shared.to_zpl())
+_sn_back = zpl_parser.parse_zpl(
+    "^XA^FO1,1^A0N,30,30^FH^FDA_5E1^SNA_5E1,3,Y^FS^XZ")[0]
+_sn_back_el = _sn_back.elements[0]
+check("read back, the start's escape is the caret, and the increment and "
+      "leading zeros are kept",
+      (_sn_back_el.serial_start, _sn_back_el.serial_increment,
+       _sn_back_el.serial_leading_zero) == ('A^1', 3, True)
+      and _sn_back.display_text(_sn_back_el) == 'A^1«+3»'
+      and '^FH_^FDA_5E1^SNA_5E1,3,Y^FS' in _sn_back.to_zpl(),
+      (_sn_back_el.serial_start, _sn_back.display_text(_sn_back_el)))
+_sn_hex = zpl_parser.parse_zpl("^XA^FO1,1^A0N,30,30^FH^SN_411,1,N^FS^XZ")[0]
+check("a bare ^SN's own escapes are decoded where it is shown",
+      _sn_hex.display_text(_sn_hex.elements[0]) == 'A1«+1»',
+      _sn_hex.display_text(_sn_hex.elements[0]))
+
 # The same "don't invent data" rule ^FN already enforces for a barcode.
 _sn_bc = zpl_parser.parse_zpl(
     "^XA^PW812^LL1218^FO50,50^BY3^BCN,100^SN1,1,Y^FS^XZ")[0].elements[0]

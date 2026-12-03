@@ -168,14 +168,27 @@ def escape_characters(text: str, characters, indicator=None) -> tuple:
     escapes already there. With nothing to escape, the text and indicator
     come back as they were.
     """
-    wanted = {c for c in characters if c != indicator and c in (text or '')}
+    (text,), indicator = escape_texts((text,), characters, indicator)
+    return text, indicator
+
+
+def escape_texts(texts, characters, indicator=None) -> tuple:
+    """Several texts one ^FH covers - a field's ^FD and its ^SN start - each
+    escaped as escape_characters escapes one, as (list of texts, indicator).
+
+    The indicator is decided once for all of them, so a ^FH_ that only the
+    ^SN start needs still escapes the underscores in the ^FD.
+    """
+    texts = list(texts)
+    wanted = {c for c in characters
+              if c != indicator and any(c in (t or '') for t in texts)}
     if not wanted:
-        return text, indicator
+        return texts, indicator
     if not indicator:
         indicator = '_'
         wanted.add(indicator)
-    return (''.join(f"{indicator}{ord(c):02X}" if c in wanted else c
-                    for c in text), indicator)
+    return ([''.join(f"{indicator}{ord(c):02X}" if c in wanted else c
+                     for c in (t or '')) for t in texts], indicator)
 
 
 def unescape_characters(text: str, characters, indicator) -> str:

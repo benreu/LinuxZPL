@@ -157,6 +157,10 @@ check("a ~JR in the data is no command",
       not any(cmd == '~JR' for cmd, _ in parser.tokenise(reset_zpl))
       and '^FH_^FDSmith _5E Sons _7EJR^FS' in reset_zpl)
 check("and the label still renders", reset.render().getbbox() is not None)
+counted = Label.from_zpl("^XA^FO50,50^A0N,30,30^FD0001^SN0001,1,Y^FS^XZ")
+counted.serial(start='A^1', increment=2, leading_zeros=True)
+check("a serial start holding ^ keeps its ^SN whole",
+      ('^SN', 'A_5E1,2,Y') in parser.tokenise(counted.to_zpl()))
 recall = Label.from_zpl("^XA^XFE:FMT.ZPL^FS^FN1^FDold^FS^FN2^FH^FDa_41^FS^XZ")
 recall.fill({1: "x^y", 2: "b~c"})
 recall_zpl = recall.to_zpl()
