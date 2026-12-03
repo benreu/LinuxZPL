@@ -951,14 +951,14 @@ def parse_zpl(zpl_content: str, renderer=None) -> Tuple[Document, Optional[int]]
         elif cmd == '^FH':
             field['hex_indicator'] = zpl_fields.read_hex_indicator(params)
         elif cmd == '^FD':
-            field['data'] = params
+            field['data'] = _field_data(params, field['hex_indicator'])
             field['variable_data'] = False
         elif cmd == '^FV':
             # ^FV is ^FD for a field the printer clears after printing. Reading
             # it as data is what stops such a field vanishing outright, and
             # remembering which one it was is what stops a save turning it
             # into a field that persists.
-            field['data'] = params
+            field['data'] = _field_data(params, field['hex_indicator'])
             field['variable_data'] = True
 
     _flush(field, doc, renderer, pending, comments)
@@ -969,6 +969,16 @@ def parse_zpl(zpl_content: str, renderer=None) -> Tuple[Document, Optional[int]]
 
     doc.selected_element = None
     return doc, loaded_dpi
+
+
+def _field_data(params: str, indicator) -> str:
+    """A ^FD/^FV's data as a field's literal: raw, except that under ^FH the
+    escape for a ^ or ~ is read as the character, which is how the model
+    holds one - data_zpl() writes it as the escape again. So a ^ typed,
+    saved and reopened is still a ^ in the editor. ZPL wants ^FH ahead of
+    its ^FD, and one written after it is not seen here either."""
+    return zpl_fields.unescape_characters(
+        params, zpl_fields.COMMAND_CHARACTERS, indicator)
 
 
 def _new_field(x: int, y: int, default_font=None, default_barcode=None,

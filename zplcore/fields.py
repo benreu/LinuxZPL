@@ -178,6 +178,33 @@ def escape_characters(text: str, characters, indicator=None) -> tuple:
                     for c in text), indicator)
 
 
+def unescape_characters(text: str, characters, indicator) -> str:
+    """`text` with each ^FH escape for one of `characters` turned back into
+    that character, the reverse of escape_characters.
+
+    Read left to right as decode_hex reads, so only a well-formed escape
+    counts. Every other escape - the indicator's own included, since a bare
+    indicator would start one - stays as written, and so does any for the
+    indicator character itself.
+    """
+    if not text or not indicator:
+        return text
+    wanted = {f"{ord(c):02X}": c for c in characters if c != indicator}
+    out = []
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if (ch == indicator and i + 2 < n
+                and text[i + 1] in _HEX_DIGITS and text[i + 2] in _HEX_DIGITS):
+            escape = text[i:i + 3]
+            out.append(wanted.get(escape[1:].upper(), escape))
+            i += 3
+        else:
+            out.append(ch)
+            i += 1
+    return ''.join(out)
+
+
 def clock_chars_zpl(chars) -> str:
     """^FC's parameters, trimmed after the last one that is actually set.
 

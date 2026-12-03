@@ -9139,6 +9139,10 @@ check("it reads back as one field showing what was typed",
        for e in _caret_back.elements])
 check("and saving that again writes the same file",
       _caret_back.to_zpl() == _caret_saved, (_caret_saved, _caret_back.to_zpl()))
+check("reopened, the literal is what was typed, so the editor shows ^ and ~",
+      _caret_back.elements[0].text == 'Smith ^ Sons ~JR'
+      and _caret_back.elements[0].hex_indicator == '_',
+      (_caret_back.elements[0].text, _caret_back.elements[0].hex_indicator))
 _caret_bc = BarcodeElement(50, 50, barcode_value='A^B')
 check("a barcode's value is escaped the same way and still encodes the caret",
       '^FH_^FDA_5EB^FS' in _caret_bc.to_zpl()
@@ -9147,6 +9151,34 @@ _caret_fn = TextElement(0, 0, 'a~b')
 _caret_fn.field_number, _caret_fn.field_prompt = 3, 'Name'
 check("a numbered field's ^FH goes ahead of its ^FN",
       '^FH_^FN3"Name"^FDa_7Eb^FS' in _caret_fn.to_zpl(), _caret_fn.to_zpl())
+
+# Read back, the escape for a ^ or ~ is the character again: that is how
+# the model holds one, and data_zpl() writes the escape again.
+_unesc = zpl_fields.unescape_characters
+check("unescape_characters: the escapes for ^ and ~ are the characters, "
+      "lower-case digits too",
+      _unesc('a_5Eb_7ec', _cmd, '_') == 'a^b~c', _unesc('a_5Eb_7ec', _cmd, '_'))
+check("unescape_characters: every other escape stays as written, and is read "
+      "whole, so _5F5E is an underscore's escape and then 5E",
+      _unesc('_41_5F5E', _cmd, '_') == '_41_5F5E', _unesc('_41_5F5E', _cmd, '_'))
+check("unescape_characters: no indicator, nothing to read",
+      _unesc('a_5Eb', _cmd, None) == 'a_5Eb', _unesc('a_5Eb', _cmd, None))
+check("unescape_characters: an indicator that is one of them keeps its own escape",
+      _unesc('~5E~7E', _cmd, '~') == '^~7E', _unesc('~5E~7E', _cmd, '~'))
+_lower = zpl_parser.parse_zpl("^XA^FO1,1^A0N,30,30^FH^FDa_5eb^FS^XZ")[0]
+check("a file's escaped caret loads as a caret and is written back as the escape",
+      _lower.elements[0].text == 'a^b'
+      and '^FH_^FDa_5Eb^FS' in _lower.to_zpl(),
+      (_lower.elements[0].text, _lower.to_zpl()))
+_lower_fv = zpl_parser.parse_zpl("^XA^FO1,1^A0N,30,30^FH#^FVx#7Ey^FS^XZ")[0]
+check("^FV data under its own indicator is read the same way",
+      _lower_fv.elements[0].text == 'x~y'
+      and '^FH#^FVx#7Ey^FS' in _lower_fv.to_zpl(),
+      (_lower_fv.elements[0].text, _lower_fv.to_zpl()))
+_cc_text = zpl_parser.parse_zpl(
+    "^XA^CC//FO50,50/A0N,40,40/FDCtrl^Alt/FS/CC^^XZ")[0].elements[0].text
+check("a ^CC label's literal caret is a caret in the editor too",
+      _cc_text == 'Ctrl^Alt', _cc_text)
 
 # add_time_element is its own creation path - the "+ Time" button - rather
 # than a mode of add_text_element, and has to size its box against the

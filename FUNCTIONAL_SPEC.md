@@ -1855,6 +1855,16 @@ family (`^IM`, `^XG`, `^IL`, `^IS`), the label transforms (`^LH`, `^LS`, `^LT`,
 `^CI`, `^CW`, `^FL`, the printer's settings (`^PR`, `^MD`, `^MM`, `^MN`,
 `^MT`), and the five metadata keys.
 
+**Under `^FH`, the escape for a `^` or `~` (`_5E`, `_7E`) is read as the
+character.** A field's data is otherwise kept as the file wrote it, escapes
+and all, and decoded only where it is drawn or encoded; these two are the
+exception because the model holds them as themselves and a save writes them
+as escapes again (§8.1). So text typed with a `^`, saved and reopened, shows
+the `^` in its editor, and so does a label from elsewhere that escaped one -
+or a `^CC` label's literal caret. Written back, the escape's hex digits are
+upper-case: `_5e` is saved as `_5E`. Any other escape, the indicator's own
+`_5F` included, is left as written.
+
 **Every parameter of a command is optional, and an omitted one is not an
 absent one.** A pattern that requires all of them either replaces what was
 given or drops the field, and does both silently, since the command itself is
