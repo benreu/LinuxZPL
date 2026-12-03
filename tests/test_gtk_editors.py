@@ -3175,9 +3175,129 @@ try:
           len(shown) == 1 and shown[0][2].startswith(
               "xdg-open could not show the help (exit status 3).")
           and shown[0][2].endswith("nothing after xdg-open"), shown)
+
+    # Nothing can be started apart from the designer: the help inside it.
+    from gtkui import helpviewer as hd_viewer
+    real_here, here_asked = hd_viewer.open_here, []
+    try:
+        hd_viewer.open_here = here_asked.append
+        helpdocs.launch = lambda topic=helpdocs.CONTENTS, **_kw: helpdocs.Launch(
+            None, None, topic, helpdocs.HERE)
+        del shown[:]
+        hw.show_help(hw, "fonts#manager")
+        check("GTK: with nothing able to start, the help opens inside the designer, "
+              "at the topic, with no message",
+              here_asked == ["fonts#manager"] and shown == [], (here_asked, shown))
+
+        def refuse(topic):
+            raise RuntimeError("no display")
+        hd_viewer.open_here = refuse
+        hw.show_help(hw, "fonts#manager")
+        check("GTK: if it cannot open there either, Help says why in a message box",
+              len(shown) == 1 and shown[0][:2] == ("Help", "No help viewer")
+              and "inside LinuxZPL either: no display" in shown[0][2], shown)
+
+        # the built-in viewer failing at once, and then the help inside
+        hd_viewer.open_here = here_asked.append
+        del here_asked[:], shown[:]
+        helpdocs.launch = lambda topic=helpdocs.CONTENTS, pages=helpdocs.PAGES, cache=None, start_after="", **_kw: (
+            helpdocs.Launch(None, None, topic, helpdocs.HERE) if start_after
+            else helpdocs.Launch(Viewer(1), None, topic, helpdocs.BUILTIN))
+        hw.show_help(hw, "templates#upload")
+        until = time.monotonic() + 3
+        while not here_asked and time.monotonic() < until:
+            while Gtk.events_pending():
+                Gtk.main_iteration_do(False)
+            time.sleep(0.02)
+        check("GTK: the built-in viewer failing at once hands over to the help "
+              "inside the designer, at the same section",
+              here_asked == ["templates#upload"] and shown == [], (here_asked, shown))
+    finally:
+        hd_viewer.open_here = real_here
     hw.destroy()
 finally:
     helpdocs.launch, Gtk.MessageDialog.run = real_launch, real_run
+
+# No Yelp, and no program may be started, as AppArmor can have it: Label
+# Settings' Help and F1 open the help inside the designer at that window's
+# section, in a window group of its own, so the dialog's grab leaves it be.
+from gi.repository import Gdk as ih_Gdk, GLib as ih_GLib
+from gtkui import helpviewer as ih_viewer
+ih_real = (helpdocs.shutil.which, helpdocs._start, helpdocs._viewer, helpdocs._here,
+           ih_viewer._here)
+ih_seen = {}
+
+
+def ih_pump(seconds=0.2):
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        while Gtk.events_pending():
+            Gtk.main_iteration_do(False)
+        time.sleep(0.01)
+
+
+def ih_press_through_grabs(window, keyval, state=0):
+    """A key as the window system hands it to GTK: through gtk_main_do_event,
+    which sends it to a window only when no grab holds that window's group."""
+    event = ih_Gdk.Event.new(ih_Gdk.EventType.KEY_PRESS)
+    event.key.window = window.get_window()
+    event.key.keyval = keyval
+    event.key.state = state
+    found, keys = ih_Gdk.Keymap.get_for_display(window.get_display()).get_entries_for_keyval(keyval)
+    if found:
+        event.key.hardware_keycode = keys[0].keycode
+    event.set_device(window.get_display().get_default_seat().get_keyboard())
+    Gtk.main_do_event(event)
+
+
+def ih_in_dialog(tries=[0]):
+    dialog = Gtk.grab_get_current()
+    if not isinstance(dialog, Gtk.Dialog) or dialog.get_title() != "Label Settings":
+        tries[0] += 1
+        return tries[0] < 200
+    next(w for w in _pw_widgets(dialog) if w.get_name() == "help").clicked()
+    ih_pump()
+    here = ih_viewer._here
+    ih_seen["help"] = here is not None and here.get_visible() and here.history.current.topic
+    ih_seen["apart"] = here is not None and here.get_group() != dialog.get_group()
+    here.open(helpdocs.CONTENTS)
+    Gtk.accel_groups_activate(dialog, ih_Gdk.KEY_F1, 0)
+    ih_pump()
+    ih_seen["f1"] = ih_viewer._here is here and here.history.current.topic
+    ih_press_through_grabs(here, ih_Gdk.KEY_Left, ih_Gdk.ModifierType.MOD1_MASK)
+    ih_pump()
+    ih_seen["key"] = here.history.current.topic
+    dialog.response(Gtk.ResponseType.CANCEL)
+    return False
+
+
+try:
+    helpdocs.shutil.which = lambda name: None
+    helpdocs._start = lambda argv, stdin=None: None  # Popen refused, as _start sees it
+    helpdocs._viewer, helpdocs._here, ih_viewer._here = None, False, None
+    ih_win = ZPLViewerWindow()
+    ih_win.show_all()
+    ih_GLib.timeout_add(30, ih_in_dialog)
+    ih_win.on_label_settings_clicked(None)
+    check("GTK: with no Yelp and nothing able to start, Label Settings' Help opens "
+          "the help inside the designer, at its section, apart from the dialog's grab",
+          ih_seen.get("help") == "resolution#label-size" and ih_seen.get("apart")
+          and helpdocs._here, ih_seen)
+    check("GTK: F1 there goes to the same window, and a key pressed in the help "
+          "reaches it while the dialog runs (Alt+Left, Back)",
+          ih_seen.get("f1") == "resolution#label-size"
+          and ih_seen.get("key") == helpdocs.CONTENTS, ih_seen)
+    ih_win.on_help_contents()
+    ih_pump()
+    check("GTK: and Help > Contents then goes to the same window",
+          ih_viewer._here is not None and ih_viewer._here.get_visible()
+          and ih_viewer._here.history.current.topic == helpdocs.CONTENTS)
+    ih_win.destroy()
+finally:
+    if ih_viewer._here is not None and ih_viewer._here is not ih_real[4]:
+        ih_viewer._here.destroy()
+    (helpdocs.shutil.which, helpdocs._start, helpdocs._viewer, helpdocs._here,
+     ih_viewer._here) = ih_real
 
 # --- each window's Help: its own page, on a Help button and on F1 -----------
 # Each window is looked at while run() would be waiting. F1 goes through the

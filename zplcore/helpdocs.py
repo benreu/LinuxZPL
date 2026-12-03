@@ -18,8 +18,13 @@ No help viewer is on every Linux system, so launch() tries in turn:
    as Yelp is, so it opens from a modal window and outlives the designer.
    While it runs, a later topic is written to its standard input instead,
    and it goes there and comes to the front: one help window, as Yelp has.
-3. Neither: nothing is started, and a message for the frontend to show says
-   what to install and where the pages are.
+3. The same viewer inside the designer (HERE), when neither of those
+   could be started or both failed at once - as on a system where
+   AppArmor forbids starting any program. launch() starts nothing and
+   says so; the frontend opens the window (open_here() in either
+   helpviewer), which stays usable from a modal window and goes when the
+   designer does. Once the help has come to this it stays here for the
+   rest of the session, so later topics go to the same window.
 
 A viewer that cannot do it usually says so at once, by exiting with an error
 - xdg-open does when nothing is set to open a PDF - so the frontends watch
@@ -53,9 +58,11 @@ CONTENTS = "index"
 PDF_VIEWERS = ("xdg-open", "evince", "okular", "atril", "xreader",
                "qpdfview", "zathura", "mupdf")
 BUILTIN = "linuxzpl"        # LinuxZPL's own viewer, by its name in VIEWERS
-VIEWERS = ("yelp", BUILTIN)
+HERE = "here"               # the same viewer, inside the designer
+VIEWERS = ("yelp", BUILTIN, HERE)
 # How a message names a viewer that failed.
-VIEWER_NAMES = {"yelp": "Yelp", BUILTIN: "LinuxZPL's own help viewer"}
+VIEWER_NAMES = {"yelp": "Yelp", BUILTIN: "LinuxZPL's own help viewer",
+                HERE: "the help window inside LinuxZPL"}
 PROGRAM = PAGES.parent.parent / "linuxzpl.py"
 WATCH_SECONDS = 5.0
 POLL_MS = 250
@@ -167,6 +174,13 @@ def missing_viewer_message(pages: Path = PAGES, pdf: Optional[Path] = None,
             f"{INSTALL}\n\n{_where(pages, pdf)}")
 
 
+def here_failed_message(error: Exception, pages: Path = PAGES) -> str:
+    """For the frontend to show when the help window inside the designer
+    could not be opened either."""
+    return (f"The help could not be shown inside LinuxZPL either: {error}\n\n"
+            f"{missing_viewer_message(pages)}")
+
+
 def no_pdf_viewer_message(pdf: Path, other: bool = False) -> str:
     return (f"No {'other ' if other else ''}PDF viewer was found to print the "
             f"page from. Install one (Evince, Okular, Atril or any other), "
@@ -231,6 +245,8 @@ def open_pdf(topic: str, pages: Path = PAGES, cache: Optional[Path] = None,
 # The built-in viewer started last, and its toolkit, while it may still run.
 _viewer: Optional[subprocess.Popen] = None
 _viewer_frontend = ""
+# Whether the help has come to the window inside the designer, where it stays.
+_here = False
 # What a program embedding the designer asked to be given help requests
 _help_handler = None
 
@@ -287,13 +303,21 @@ def launch(topic: str = CONTENTS, pages: Path = PAGES,
     opens at. The built-in viewer runs in `frontend`, "qt" or "gtk" (by
     default the toolkit loaded here), and while one runs it is given the
     topic rather than another started. `cache` is for the PDFs a viewer's
-    Print makes, passed on unchanged. Asking for a page or a section that
-    does not exist is a programming error."""
-    global _viewer, _viewer_frontend
+    Print makes, passed on unchanged. When nothing could be started, the
+    answer is HERE, for the frontend to open the viewer inside itself, and
+    from then on it is HERE straight away. Asking for a page or a section
+    that does not exist is a programming error."""
+    global _viewer, _viewer_frontend, _here
     _page_id, section, page = _check(topic, pages)
     frontend = _frontend(frontend)
     names = VIEWERS[VIEWERS.index(start_after) + 1:] if start_after else VIEWERS
+    if _here and HERE in names:
+        names = (HERE,)
     for name in names:
+        if name == HERE:
+            _here = True
+            return Launch(None, None, topic, name, pages, None, cache,
+                          frontend=frontend)
         if name == BUILTIN:
             running = _hand_to_viewer(topic, frontend)
             if running is not None:
@@ -325,8 +349,9 @@ def follow(launched: Launch, elapsed: float) -> Union[str, None, Launch]:
     wrapper and xdg-open do once they have handed the file over. If it
     failed, the next viewer down the list has been started, and this is
     that Launch, to be followed in turn - or nothing else could be started,
-    and its message says which viewer failed and why none other was used."""
-    if launched.handed:
+    and its message says which viewer failed and why none other was used.
+    Nothing started (HERE) is nothing to watch: None."""
+    if launched.handed or launched.process is None:
         return None
     code = launched.process.poll()
     if code is None:

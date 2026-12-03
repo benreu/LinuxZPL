@@ -1466,8 +1466,8 @@ the reason above the field.
 
 The help is Mallard pages in `help/C/`, read where they are, so it works
 straight from the unpacked zip with nothing installed. It opens in a viewer
-of its own, never in a window of the designer's, and the designer does not
-wait for it:
+of its own wherever one can be started, and the designer does not wait for
+it:
 
 1. **Yelp**, given the folder for the contents and a page's file for a
    topic. Either way it reads the folder as one document, so a page's links
@@ -1476,17 +1476,26 @@ wait for it:
    Yelp opens scrolled to the section.
 2. **LinuxZPL's own viewer** (below), in the toolkit the designer runs in,
    at the topic and its section.
-3. **Neither:** a message says neither could be started, to install Yelp,
-   and where the pages are.
+3. **The same viewer inside the designer,** when neither could be started
+   or both failed at once - as where AppArmor forbids starting any program.
+   It is one window, which later topics go to; closing it hides it, and it
+   goes when the designer does. It stays usable while a modal window is up:
+   in Qt it makes itself the transient of the modal window open (on opening,
+   and whenever Qt blocks it), which Qt lets past, though never of one of
+   its own windows such as Print's message; in GTK it has a window group of
+   its own, outside the modal window's grab. Once the help has come to it,
+   it stays there for the rest of the session. If it cannot be opened
+   either, a message says why, that neither viewer could be started, to
+   install Yelp, and where the pages are.
 
 Yelp comes with GNOME, Cinnamon and MATE, not with KDE or a minimal install,
 hence the viewer of LinuxZPL's own. A viewer that cannot show the help
 usually says so at once by exiting with an error, so the one started is
 watched for its first five seconds, and an error hands over to the next way
-down the list; when none is left, the message says which failed and its
-exit status. The pages, the list, the watching and the messages are shared
-(`zplcore/helpdocs.py`); a frontend only runs the timer and shows the
-message.
+down the list. A program that cannot be started at all - its start refused
+- hands over at once. The pages, the list, the watching and the messages
+are shared (`zplcore/helpdocs.py`); a frontend only runs the timer, opens
+the window inside itself, and shows a message.
 
 #### The built-in viewer
 
@@ -1505,7 +1514,8 @@ in both.
   after the designer closes. While it runs, a later topic is written to its
   standard input, one to a line, and it goes there and comes to the front,
   so there is one help window, as there is one Yelp window. At the end of
-  its input it stops listening and stays open.
+  its input it stops listening and stays open. Where no program may be
+  started, the same window opens inside the designer instead (3 above).
 - **The look.** Yelp's header bar: Back and Forward at the left, the page's
   title over "LinuxZPL Help", Search and the menu at the right. A topic
   opens with its trail back to the contents in a grey band; the title and
@@ -1544,7 +1554,11 @@ in both.
   Mallard pages (`zplcore/helppdf.py`, with reportlab), set in DejaVu Sans
   when it is installed and the PDF base fonts when not, into the user cache
   (`$XDG_CACHE_HOME/linuxzpl/help/`), once for each version of the pages.
-  With no PDF viewer, a message gives the PDF's path.
+  Where that cannot be written they go into `linuxzpl-<uid>/help/` in the
+  temporary folder, made for the user alone and used only while it is a
+  folder of the user's own that no one else may write to - not a link, or
+  someone else's folder in a shared `/tmp`. With no PDF viewer, or none
+  that may be started, a message gives the PDF's path.
 
 ---
 
@@ -3483,7 +3497,7 @@ message — never a swallowed exception or a placeholder.
 | Vector drawing | Canvas rendering with a uniform scale transform, translucency and alpha compositing | |
 | TCP sockets | All printer communication | Plain sockets; no printing subsystem is involved |
 | Registering a font at runtime | So a chosen font can be drawn before it is installed anywhere | Optional; without it the canvas may fall back to a default face |
-| Starting a program apart from this one | Showing the help in Yelp or LinuxZPL's own viewer, and the viewer's Print in a PDF viewer (§6.8) | Optional; without either viewer, a message says what to install |
+| Starting a program apart from this one | Showing the help in Yelp or LinuxZPL's own viewer, and the viewer's Print in a PDF viewer (§6.8) | Optional; with neither viewer able to start, the help opens inside the designer, and Print's message gives the PDF's path |
 
 ---
 

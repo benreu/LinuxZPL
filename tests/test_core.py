@@ -13021,6 +13021,43 @@ try:
           len(_hd_shown) == 1 and _hd_shown[0][2].startswith(
               "xdg-open could not show the help (exit status 3).")
           and _hd_shown[0][2].endswith("nothing after xdg-open"), _hd_shown)
+
+    # Nothing can be started apart from the designer: the help inside it.
+    from qtui import helpviewer as _hd_viewer
+    _hd_real_here, _hd_here = _hd_viewer.open_here, []
+    try:
+        _hd_viewer.open_here = _hd_here.append
+        _hd.launch = lambda topic=_hd.CONTENTS, **_kw: _hd.Launch(None, None, topic, _hd.HERE)
+        del _hd_shown[:]
+        qt_dialogs.show_help(_hd_win, "fonts#manager")
+        check("Qt: with nothing able to start, the help opens inside the designer, "
+              "at the topic, with no message",
+              _hd_here == ["fonts#manager"] and _hd_shown == [], (_hd_here, _hd_shown))
+
+        def _hd_refuse(topic):
+            raise RuntimeError("no display")
+        _hd_viewer.open_here = _hd_refuse
+        qt_dialogs.show_help(_hd_win, "fonts#manager")
+        check("Qt: if it cannot open there either, Help says why in a message box",
+              len(_hd_shown) == 1 and _hd_shown[0][:2] == ("Help", "No help viewer")
+              and "inside LinuxZPL either: no display" in _hd_shown[0][2], _hd_shown)
+
+        # the built-in viewer failing at once, and then the help inside
+        _hd_viewer.open_here = _hd_here.append
+        del _hd_here[:], _hd_shown[:]
+        _hd.launch = lambda topic=_hd.CONTENTS, pages=_hd.PAGES, cache=None, start_after="", **_kw: (
+            _hd.Launch(None, None, topic, _hd.HERE) if start_after
+            else _hd.Launch(_HdViewer(1), None, topic, _hd.BUILTIN))
+        qt_dialogs.show_help(_hd_win, "templates#upload")
+        _hd_until = _hd_time.monotonic() + 3
+        while not _hd_here and _hd_time.monotonic() < _hd_until:
+            QApplication.processEvents()
+            _hd_time.sleep(0.02)
+        check("Qt: the built-in viewer failing at once hands over to the help "
+              "inside the designer, at the same section",
+              _hd_here == ["templates#upload"] and _hd_shown == [], (_hd_here, _hd_shown))
+    finally:
+        _hd_viewer.open_here = _hd_real_here
     _hd_win.unsaved_changes = False
     _hd_win.close(); _hd_win.deleteLater()
 finally:
@@ -13189,6 +13226,52 @@ try:
     _wp_win.close(); _wp_win.deleteLater()
 finally:
     qt_dialogs.show_help = _wh_real_help
+
+# No Yelp, and no program may be started, as AppArmor can have it: Label
+# Settings' Help and F1 open the help inside the designer at that window's
+# section, as the transient of the modal window, which leaves it usable.
+from qtui import helpviewer as _ih_viewer
+_ih_real = (_hd.shutil.which, _hd._start, _hd._viewer, _hd._here, _ih_viewer._here)
+_ih_seen = {}
+# _wh_modal notes what it saw under the window's key, which the table's own
+# check below reads: what it noted there with Help stood in for is kept.
+_ih_noted = _wh_seen.get("label_settings")
+
+
+def _ih_look(window):
+    here = _ih_viewer._here
+    _ih_seen["help"] = (here is not None and here.isVisible()
+                        and here.history.current.topic)
+    _ih_seen["transient"] = (here is not None and here.windowHandle().transientParent()
+                             == window.windowHandle())
+    _ih_seen["one"] = here is not None and QApplication.topLevelWidgets().count(here) == 1
+    window.reject()
+
+
+try:
+    _hd.shutil.which = lambda name: None
+    _hd._start = lambda argv, stdin=None: None  # Popen refused, as _start sees it
+    _hd._viewer, _hd._here, _ih_viewer._here = None, False, None
+    _wh_modal("label_settings", lambda: qt_dialogs.label_size_dialog(None, _wh_doc, 203),
+              close=_ih_look)
+    _ih_win = qt_main.ZPLDesignerWindow()
+    _ih_win.help_contents_action.trigger()
+    check("Qt: with no Yelp and nothing able to start, Label Settings' Help and F1 "
+          "open the help inside the designer, at its section, usable while the "
+          "window is up",
+          _ih_seen.get("help") == "resolution#label-size" and _ih_seen.get("transient")
+          and _ih_seen.get("one") and _hd._here, _ih_seen)
+    check("Qt: and Help > Contents then goes to the same window",
+          _ih_viewer._here is not None and _ih_viewer._here.isVisible()
+          and _ih_viewer._here.history.current.topic == _hd.CONTENTS)
+    _ih_win.unsaved_changes = False
+    _ih_win.close(); _ih_win.deleteLater()
+finally:
+    if _ih_viewer._here is not None and _ih_viewer._here is not _ih_real[4]:
+        _ih_viewer._here.close()
+        _ih_viewer._here.deleteLater()
+    (_hd.shutil.which, _hd._start, _hd._viewer, _hd._here, _ih_viewer._here) = _ih_real
+    _wh_seen["label_settings"] = _ih_noted
 
 # Upload Template asks again, saying why, for a name the printer won't take,
 # and gives the name upper-cased.

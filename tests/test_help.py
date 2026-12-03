@@ -141,10 +141,11 @@ def unstub():
 
 def run(topic=None, have=(), start=fake_start, fresh=True, frontend="qt"):
     """launch(topic) on a machine whose PATH has only the programs in `have`;
-    with no built-in viewer running unless `fresh` is False."""
+    with no built-in viewer running, and the help not yet inside the
+    designer, unless `fresh` is False."""
     del started[:]
     if fresh:
-        helpdocs._viewer = None
+        helpdocs._viewer, helpdocs._here = None, False
     stubbed(have, start)
     try:
         if topic is None:
@@ -217,12 +218,30 @@ launched = run(have=("yelp",), start=start_failing_for("yelp"))
 check("a Yelp that cannot be started hands over to the built-in viewer",
       launched.viewer == helpdocs.BUILTIN and argvs() == [builtin("qt", "index")], launched)
 
-launched = run(have=("yelp",), start=start_failing_for("yelp", "python"))
-check("with neither, nothing is started", started == [] and launched.process is None)
-check("and the message names both, says to install Yelp, and where the pages are",
-      launched.message and "Neither Yelp nor LinuxZPL's own help viewer" in launched.message
-      and "yelp" in launched.message and "PDF" not in launched.message
-      and str(helpdocs.PAGES) in launched.message, launched.message)
+launched = run("resolution#label-size", have=("yelp",),
+               start=start_failing_for("yelp", "python"))
+check("with neither able to start, nothing is started, and the frontend is to "
+      "open the help inside itself, at the topic and its section",
+      started == [] and launched.process is None and launched.message is None
+      and launched.viewer == helpdocs.HERE and launched.topic == "resolution#label-size"
+      and launched.frontend == "qt", (launched, started))
+check("which is nothing to watch", helpdocs.follow(launched, 0.0) is None)
+again = run("fonts#manager", have=("yelp",), fresh=False)
+check("from then on the help stays inside, in the same window, though Yelp "
+      "could start now",
+      started == [] and again.viewer == helpdocs.HERE and again.topic == "fonts#manager",
+      (again, started))
+check("past the help inside, nothing is left to try",
+      run(have=("yelp",), fresh=False).viewer == helpdocs.HERE
+      and helpdocs.launch(cache=CACHE, start_after=helpdocs.HERE).message)
+helpdocs._here = False
+message = helpdocs.here_failed_message(RuntimeError("no display"))
+check("if it cannot open there either, the message says why, names both viewers, "
+      "says to install Yelp, and where the pages are",
+      "inside LinuxZPL either: no display" in message
+      and "Neither Yelp nor LinuxZPL's own help viewer" in message
+      and "yelp" in message and "PDF" not in message
+      and str(helpdocs.PAGES) in message, message)
 
 try:
     run("no-such-topic", have=("yelp",))
@@ -365,13 +384,16 @@ check("one asked for a section hands over that section, in the same toolkit",
       (following, started))
 
 helpdocs._viewer = None
-following = follow(base._replace(process=Failed([]), viewer=helpdocs.BUILTIN), 0.5,
-                   have=("yelp",))
-check("with nothing after it, the message names what failed, in words, and how",
-      following.process is None and following.message.startswith(
-          "LinuxZPL's own help viewer could not show the help (exit status 3).")
-      and "Neither Yelp nor" in following.message, following.message)
-helpdocs._viewer = None
+following = follow(base._replace(process=Failed([]), viewer=helpdocs.BUILTIN,
+                                 topic="fonts#manager"), 0.5, have=("yelp",))
+check("the built-in viewer failing at once hands over to the help inside the "
+      "designer, at the same section, starting nothing",
+      following.viewer == helpdocs.HERE and following.process is None
+      and following.message is None and following.topic == "fonts#manager"
+      and following.frontend == "qt" and started == [], (following, started))
+check("and the help stays inside after that",
+      run("text", have=("yelp",), fresh=False).viewer == helpdocs.HERE)
+helpdocs._viewer, helpdocs._here = None, False
 
 # --- the PDFs -----------------------------------------------------------------------
 
@@ -427,6 +449,65 @@ except helppdf.UnsupportedMallard as e:
           "index.page" in str(e) and "<quote>" in str(e), e)
 check("and a refused build leaves nothing half made",
       [d.name for d in out.iterdir()] == [rebuilt.name], [d.name for d in out.iterdir()])
+
+# --- where the PDFs go when the user's cache cannot be written -------------------
+
+
+def build_with(cache_home, temp_root):
+    """build() with no folder given, XDG_CACHE_HOME at `cache_home` and the
+    temporary folder at `temp_root`: the folder made, or the error."""
+    saved = os.environ.get("XDG_CACHE_HOME"), tempfile.tempdir
+    os.environ["XDG_CACHE_HOME"], tempfile.tempdir = str(cache_home), str(temp_root)
+    try:
+        return helppdf.build(helpdocs.PAGES)
+    except OSError as e:
+        return e
+    finally:
+        os.environ["XDG_CACHE_HOME"], tempfile.tempdir = saved
+
+
+if os.geteuid() == 0:
+    print("SKIPPED: run as root, a folder cannot be made unwritable to check the "
+          "PDFs' fallback")
+else:
+    locked = Path(tempfile.mkdtemp(prefix="linuxzpl-locked-cache-"))
+    locked.chmod(0o500)
+    own = f"linuxzpl-{os.getuid()}"
+    try:
+        temp_root = Path(tempfile.mkdtemp(prefix="linuxzpl-tmp-"))
+        made = build_with(locked, temp_root)
+        check("with the cache unwritable, the PDFs are made in a folder of this "
+              "user's own in the temporary folder, for this user alone",
+              isinstance(made, Path) and made.parent == temp_root / own / "help"
+              and (made / helppdf.DONE).is_file() and (made / "index.pdf").is_file()
+              and (temp_root / own).stat().st_mode & 0o777 == 0o700
+              and not any(locked.iterdir()), made)
+        stamp = (made / "index.pdf").stat().st_mtime_ns
+        check("and found there again rather than made again",
+              build_with(locked, temp_root) == made
+              and (made / "index.pdf").stat().st_mtime_ns == stamp)
+
+        planted_root = Path(tempfile.mkdtemp(prefix="linuxzpl-tmp-"))
+        elsewhere = Path(tempfile.mkdtemp(prefix="linuxzpl-elsewhere-"))
+        (planted_root / own).symlink_to(elsewhere)
+        refused = build_with(locked, planted_root)
+        check("a link planted where that folder goes is not followed: the cache's "
+              "own error is given, and nothing is written",
+              isinstance(refused, PermissionError) and str(locked) in str(refused)
+              and not any(elsewhere.iterdir()), refused)
+
+        open_root = Path(tempfile.mkdtemp(prefix="linuxzpl-tmp-"))
+        (open_root / own).mkdir()
+        (open_root / own).chmod(0o777)
+        check("nor is a folder there that others may write to",
+              isinstance(build_with(locked, open_root), PermissionError)
+              and not any((open_root / own).iterdir()))
+
+        free = Path(tempfile.mkdtemp(prefix="linuxzpl-cache-"))
+        check("with the cache writable, it is used, as before",
+              build_with(free, open_root).parent == free / "linuxzpl" / "help")
+    finally:
+        locked.chmod(0o700)
 
 # --- the man page -------------------------------------------------------------------
 

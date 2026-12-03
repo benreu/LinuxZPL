@@ -18,6 +18,11 @@
   window's page in it. The help window stays open after LinuxZPL is
   closed.</p>
 
+  <p>On a computer where LinuxZPL may not start another program, the help
+  opens in LinuxZPL's own viewer inside LinuxZPL instead. It works the same,
+  even while a window such as <gui>Label Settings</gui> is open, and it
+  closes when LinuxZPL does.</p>
+
   <section id="moving">
     <title>Moving around</title>
     <p>Click a blue link to go to that page. The line at the top of a page
@@ -60,7 +65,8 @@
     <p><guiseq><gui>Menu</gui><gui>Print…</gui></guiseq> in LinuxZPL's own
     viewer opens the page as a PDF in your PDF viewer, to print from
     there. Making the PDFs takes a few seconds the first time. With no PDF
-    viewer installed, a message says where the PDF is.</p>
+    viewer installed, or none LinuxZPL may start, a message says where the
+    PDF is.</p>
   </section>
 
   <section id="keys">

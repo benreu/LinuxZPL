@@ -4953,9 +4953,19 @@ class ZPLViewerWindow(Gtk.Window):
         self._follow_help(parent, helpdocs.launch(topic, frontend="gtk"))
 
     def _follow_help(self, parent, launched):
-        """Say why no viewer could be started, or watch the one that was for
-        its first few seconds: one that fails at once hands over to the next
-        (helpdocs.follow), which is watched the same way."""
+        """Open the help inside the designer when nothing could be started
+        apart from it (helpdocs.HERE); say why no viewer could be started;
+        or watch the one that was for its first few seconds: one that fails
+        at once hands over to the next (helpdocs.follow), which is watched
+        the same way."""
+        if launched.viewer == helpdocs.HERE and not launched.message:
+            try:
+                from . import helpviewer
+                helpviewer.open_here(launched.topic)
+            except Exception as e:  # the help must never take the designer down
+                launched = launched._replace(message=helpdocs.here_failed_message(e))
+            else:
+                return
         if launched.message:
             dialog = Gtk.MessageDialog(
                 parent=parent, flags=0, message_type=Gtk.MessageType.INFO,

@@ -28,10 +28,11 @@ changes.
 import hashlib
 import os
 import shutil
+import stat
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Dict, List, NamedTuple, Optional, Tuple
+from typing import Dict, Iterator, List, NamedTuple, Optional, Tuple
 from xml.sax.saxutils import escape
 
 # Part of every cache key: change it whenever the PDFs made from unchanged
@@ -581,6 +582,37 @@ def cache_dir() -> Path:
     return Path(base) / "linuxzpl" / "help"
 
 
+def temp_cache_dir() -> Path:
+    """Where the PDFs go when cache_dir() cannot be written, as on a
+    locked-down system: a folder of this user's own in the temporary
+    folder."""
+    return Path(tempfile.gettempdir()) / f"linuxzpl-{os.getuid()}" / "help"
+
+
+def _own_folder(path: Path) -> bool:
+    """Make `path`, for this user alone, if it is not there; and whether it
+    is a folder of this user's own that no one else may write to - not a
+    link, or a folder someone else left in a shared /tmp, which could
+    swap the PDFs."""
+    try:
+        path.mkdir(mode=0o700, exist_ok=True)
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return (stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid()
+            and not st.st_mode & 0o022)
+
+
+def _cache_roots() -> Iterator[Path]:
+    """The folders the PDFs may be made in, in the order they are tried:
+    the user's cache, then the temporary folder's if it is safe to use,
+    made only when it is come to."""
+    yield cache_dir()
+    temp = temp_cache_dir()
+    if _own_folder(temp.parent):
+        yield temp
+
+
 def fingerprint(pages_dir: Path, fonts: FontSet) -> str:
     """Names one version of the help: every file under the pages' folder,
     figures too, the fonts it is set in, and this converter's VERSION."""
@@ -598,10 +630,24 @@ def build(pages_dir: Path, cache: Optional[Path] = None,
     version of the pages was made before. Built aside and renamed into
     place, so another LinuxZPL building at the same moment, or a build cut
     off half way, never leaves a folder that looks finished and is not.
-    Earlier versions' folders are removed once a new one is in place."""
+    Earlier versions' folders are removed once a new one is in place.
+    Made in `cache`, or with none given in the first of _cache_roots()
+    that can be written; if none can, the first folder's error."""
     fonts = fonts or default_fonts()
-    root = Path(cache) if cache else cache_dir()
-    out = root / fingerprint(pages_dir, fonts)
+    version = fingerprint(pages_dir, fonts)
+    if cache:
+        return _build_in(Path(cache), version, pages_dir, fonts)
+    first = None
+    for root in _cache_roots():
+        try:
+            return _build_in(root, version, pages_dir, fonts)
+        except OSError as e:
+            first = first or e
+    raise first
+
+
+def _build_in(root: Path, version: str, pages_dir: Path, fonts: FontSet) -> Path:
+    out = root / version
     if (out / DONE).is_file():
         return out
     root.mkdir(parents=True, exist_ok=True)
