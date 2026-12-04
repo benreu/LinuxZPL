@@ -94,6 +94,7 @@ every member's path, and ungrouping takes the outermost id off again (§6.2).
 | `block` | none - a field block (`^FB`) or a text block (`^TB`), when the text wraps rather than running on one line |
 | `direction` | `H` - `^FP`'s direction: `H` left to right, `V` top to bottom, `R` right to left |
 | `char_gap` | 0 - `^FP`'s extra dots between characters, 0-9999 |
+| `ratio_locked` | off - Lock Ratio: `font_width` is held at the font's own width for `font_height`, and the field is written with the height alone (below) |
 
 `height` always equals `font_height` **unless the element has a block or is in a
 bitmap font**. **`width` is derived, never set
@@ -137,6 +138,24 @@ fixed width for a proportional font makes `IIII` print far narrower and `WWWW`
 far wider than the canvas showed, and taking a bitmap font's sizes at their
 word made every default-font field on the canvas 36 tall and 20 a character
 where it printed 26 tall and 32.
+
+**Lock Ratio** (`ratio_locked`) keeps a field in its font's own shape. The
+manual: *"If you specify only the height or width value, the standard matrix
+for that font automatically determines the other value."* That other value is
+the one a locked field holds: for a resident bitmap font, its cell at the same
+whole magnification as the height (`^AFN,36` is 26 x 13, `^AFN,52` is 52 x 26,
+and font E's bigger cell at 300 and 600 dpi); for font 0 or any font drawn in
+a face - a TrueType font, the label font - the height itself. It is held
+through every change of size: the editors, a handle, a group resize, a new
+face or a cleared one, a new resolution, and the font shrinking to fit a
+block. In an editor, whichever of Font Height and Font Width the user changes
+decides the other; a width between two of a bitmap font's magnifications
+takes the nearest. Pressing Lock Ratio keeps the height and makes the width
+its own; releasing it changes no size. Plain ZPL holds it: a locked field is
+written with the height alone - `^A0N,40`, `^AFN,52`, and through `^A@` an
+empty width before the path, `^A@N,40,,E:FONT.TTF` - and a field whose `^A`
+or `^CF` leaves a size to the matrix, or gives it as 0, opens locked (§8.3).
+A new field starts unlocked.
 
 **A bitmap font's field is laid out a character at a time, in every
 direction**, as a `^FP` field is (below): each character one cell, the font's
@@ -1067,7 +1086,13 @@ windows to it.
     width — the outline the user drags is the outline that prints. At a quarter
     turn the box is transposed, so the font height comes from the side across the
     text and the font width is solved along it, exactly as a rotated barcode
-    takes its module width from its run
+    takes its module width from its run. A ratio-locked text (§3.3) keeps its
+    shape instead: a handle that moves the side across the text - top,
+    bottom or a corner, turned with the text - sets the font height, and a
+    side handle, which moves only the run, sets the height whose own width
+    prints the text at the new run - the nearest magnification, in a bitmap
+    font. A wrapped one scales by that one factor, so its lines break where
+    they did
 - **Resizing a group scales its members.** The handle's untouched corner or
   edge is the anchor; a corner scales both axes, a side handle one, each freely
   — as a single element resizes, and as ZPL's independent font height and width
@@ -1655,7 +1680,8 @@ editor would refuse.
 | Colour | frames, circles, ellipses, diagonal lines | — |
 | Corner Rounding | frames | — |
 | Height, Width | graphic symbols | the box is re-measured |
-| Font Height, Font Width | every text field | the box is re-measured |
+| Font Height, Font Width | every text field | the box is re-measured; on a ratio-locked field the other size follows the one written |
+| Lock Ratio | every text field | locking makes each field's width its height's (§3.3); unlocking changes no size |
 | Bar Height | barcodes whose symbology has one (not a matrix code) | the box is re-measured |
 | Module Width | barcodes whose symbology has one (not MaxiCode); named as their editor names it — Magnification, Module Size — when they agree | the box is re-measured |
 | Orientation | text, graphic symbols, barcodes that can be turned (not MaxiCode) | the box is re-measured |
@@ -1699,7 +1725,7 @@ file choosers and the prompts — are modal.
 
 | Dialog | Fields | Range / notes |
 |---|---|---|
-| **Edit Text** | Text (multi-line); Font Height; Font Width; Orientation; Direction; Character Gap; Reverse; Font (Choose… / Clear); Wrap; Block; Wrap Width; Block Height; Max Lines; Line Spacing; Justification; Indent; ID | Heights and widths 8–32000 dots: up to `^A`'s 32000, from 8 rather than `^A`'s 10 so that no label which opens today is refused one of its own sizes (a bitmap font rounds any of them to its cell's whole magnifications). Choose… lists installed TrueType families only; Clear reverts to the document default, shown as "Default (family)". The wrap fields are the block (§3.3). Block is "Field block (^FB)" or "Text block (^TB)", the list both frontends share. A `^FB` shows Max Lines, Line Spacing, its Justification and Indent: 1–9999 lines, −9999–9999 spacing, the justification list of §3.3 and 0–9999 indent, `^FB`'s own ranges. A `^TB` shows Block Height, 1–32000 dots, and a Justification of Left or Right, which is the field's own `z` (§11): Right makes it right justified, and Left makes a right justified field left, leaving a left or auto one as it was. The box does not move for it, but the edge the `^FO` names is then the one a change of size keeps still. Wrap Width, 1–32000 dots, is either's. All but the checkbox are insensitive while Wrap is clear; Wrap Width starts at the width the text already prints at, and Block Height at the lines it takes there. A text block breaks no line at `\&`, so while one is chosen the text is shown as written and a line break typed into it is written as a space. Direction and Character Gap are `^FP` (§3.3): the list of directions both frontends share, and 0–9999 dots. Direction is insensitive while Wrap is ticked, and keeps whatever the element has. Reverse is `^FR` (§3.2), a checkbox shared in name, effect and tooltip across every element editor that has one. |
+| **Edit Text** | Text (multi-line); Font Height; Font Width; Lock Ratio; Orientation; Direction; Character Gap; Reverse; Font (Choose… / Clear); Wrap; Block; Wrap Width; Block Height; Max Lines; Line Spacing; Justification; Indent; ID | Heights and widths 8–32000 dots: up to `^A`'s 32000, from 8 rather than `^A`'s 10 so that no label which opens today is refused one of its own sizes (a bitmap font rounds any of them to its cell's whole magnifications). Lock Ratio is a toggle button on its own row under Font Width (§3.3): while it is pressed, the size the user changes decides the other, which its box then shows; the box being typed into keeps what was typed, so a bitmap width between two magnifications shows the nearest one only when the rows are next built. The Time, Serial and Numbered editors have the same three rows. Choose… lists installed TrueType families only; Clear reverts to the document default, shown as "Default (family)". The wrap fields are the block (§3.3). Block is "Field block (^FB)" or "Text block (^TB)", the list both frontends share. A `^FB` shows Max Lines, Line Spacing, its Justification and Indent: 1–9999 lines, −9999–9999 spacing, the justification list of §3.3 and 0–9999 indent, `^FB`'s own ranges. A `^TB` shows Block Height, 1–32000 dots, and a Justification of Left or Right, which is the field's own `z` (§11): Right makes it right justified, and Left makes a right justified field left, leaving a left or auto one as it was. The box does not move for it, but the edge the `^FO` names is then the one a change of size keeps still. Wrap Width, 1–32000 dots, is either's. All but the checkbox are insensitive while Wrap is clear; Wrap Width starts at the width the text already prints at, and Block Height at the lines it takes there. A text block breaks no line at `\&`, so while one is chosen the text is shown as written and a line break typed into it is written as a space. Direction and Character Gap are `^FP` (§3.3): the list of directions both frontends share, and 0–9999 dots. Direction is insensitive while Wrap is ticked, and keeps whatever the element has. Reverse is `^FR` (§3.2), a checkbox shared in name, effect and tooltip across every element editor that has one. |
 | **Edit Frame** | Width; Height; Thickness; Colour; Corner Rounding; Reverse | 1–32000 each, `^GB`'s own range, and 1 to `min(width, height) / 2` rounded up — the thickness maximum updates live as the size fields change. Colour is `^GB`'s `B`/`W`, rounding its 0–8 (§3.3). Reverse (`^FR`) inverts whatever is already on the label, ignoring Colour (§18). |
 | **Edit Circle** | Diameter; Thickness; Colour; Reverse | Diameter 3–4095, `^GC`'s own range, so a small circle from a file is not enlarged by accepting an editor it was only looked at in. Thickness 1 to `diameter / 2` rounded up, the maximum updating live as the diameter changes. Colour and Reverse as Edit Frame's. |
 | **Edit Ellipse** | Width; Height; Thickness; Colour; Reverse | Width and height 3–4095, `^GE`'s own range, so an ellipse from a file is neither cut down nor enlarged by accepting an editor it was only looked at in. Thickness 1 to `min(width, height) / 2` rounded up, the maximum updating live as either side changes. Colour and Reverse as Edit Frame's. |
@@ -1733,11 +1759,11 @@ file choosers and the prompts — are modal.
 
 | Element | Block |
 |---|---|
-| Text, built-in font | `^FO<x>,<y>` / `^A<font_code><orientation>,<font_height>,<font_width>` / `^FD<text>^FS` |
+| Text, built-in font | `^FO<x>,<y>` / `^A<font_code><orientation>,<font_height>,<font_width>` / `^FD<text>^FS` — a ratio-locked field (§3.3) leaves the width out: `^A<font_code><orientation>,<font_height>` |
 | Text in a block | as above, with `^FB<width>,<lines>,<spacing>,<justification>,<indent>` between the font and the data |
 | Text in a text block | as above, with `^TB<orientation>,<width>,<height>` there instead - the orientation always, the same letter as the `^A`'s - and the `^FO`'s `z` giving its justification |
 | Text with a direction or gap | as above, with `^FP<direction>[,<gap>]` after the font and any `^FB` — written only when it is not `H` with no gap, and the gap only when it is not 0 |
-| Text, downloaded font | `^FO<x>,<y>` / `^A@<orientation>,<font_height>,<font_width>,<path>` / `^FD<text>^FS` — `<path>` is `E:<NAME>.TTF` for a font this designer assigned, since that is where it uploads one; a font a loaded file named is written back at the path that file gave, verbatim (§10.2) |
+| Text, downloaded font | `^FO<x>,<y>` / `^A@<orientation>,<font_height>,<font_width>,<path>` / `^FD<text>^FS` — `<path>` is `E:<NAME>.TTF` for a font this designer assigned, since that is where it uploads one; a font a loaded file named is written back at the path that file gave, verbatim (§10.2). A ratio-locked field leaves the width empty: `^A@<orientation>,<font_height>,,<path>`. |
 | Frame | `^FO<x>,<y>` / `^GB<width>,<height>,<thickness>[,<colour>[,<rounding>]]` / `^FS` — the colour and rounding are written only when they are not `B` and `0` |
 | Circle | `^FO<x>,<y>` / `^GC<diameter>,<thickness>[,<colour>]` / `^FS` — the colour is written only when it is not `B` |
 | Ellipse | `^FO<x>,<y>` / `^GE<width>,<height>,<thickness>[,<colour>]` / `^FS` — the colour is written only when it is not `B` |
@@ -1941,10 +1967,10 @@ one the model holds:
 
 | Written | Means |
 |---|---|
-| `^A0N,40` | height 40 and width 40: one size given decides the other, and font 0's two are equal |
+| `^A0N,40` | height 40 and width 40: one size given decides the other, and font 0's two are equal. The field opens ratio-locked and is written back as it was (§3.3) |
 | `^AFN,18` | height 18 and width 13: font F's 18 rounds to one cell, so the width is one cell too. A bitmap font's missing size takes the same whole-number magnification as the one given, **whatever width `^CF` set** |
-| `^CF0,89` | every later field without sizes of its own is `^A0N,89,89`: a `^CF` naming one size resolves it the same way, in the font it names |
-| `^A0N,40,0`, `^ADN,0,20` | `^A0N,40,40` and `^ADN,36,20`: an `^A` size of 0 is a size left out, resolved as above and written back resolved (§18) |
+| `^CF0,89` | every later field without sizes of its own is `^A0N,89,89`: a `^CF` naming one size resolves it the same way, in the font it names. Each opens ratio-locked and is written `^A0N,89` - unless an `^A` puts the sizes in a font whose shape they are not: `^ADN` after `^CF0,40` is 40 x 40, not locked |
+| `^A0N,40,0`, `^ADN,0,20` | `^A0N,40,40` and `^ADN,36,20`: an `^A` size of 0 is a size left out, resolved as above; the field opens ratio-locked and is written back with the height alone, `^A0N,40` and `^ADN,36` (§18) |
 | `^A0N,0,0` after `^CF0,60,60` | `^A0N,60,60`: both sizes 0 are both `^CF`'s, as both left out are |
 | `^A0N` | both sizes from `^CF` |
 | `^GB300` | a 300 x 1 rule: `w` and `h` both default to the thickness |
@@ -4016,7 +4042,15 @@ rather than requirements:
   `^CF0,72,72`, `^GSN,0,48` and `^GSN,48,0` each came out as the
   `^GSN,48,48` beside it, and `^GSN,0,0` as `^GSN,72,72`, where taking the 0
   as given had drawn a squashed, a narrowed and a one-step symbol. A 0 in
-  `^CF` itself has not been printed, and is still taken as given.
+  `^CF` itself has not been printed, and is still taken as given. A text
+  field read from any of these is ratio-locked (§3.3) and written back with
+  the height alone, which these labels show prints as the sizes spelled out.
+  For `^A@` that was checked separately, on a ZT410 at 203 dpi (V75.20.21)
+  with its raster captured by `^IS` and `^HG` rather than printed:
+  `^A@N,40,,E:LIBSANR.TTF` came out dot for dot as `^A@N,40,40,E:LIBSANR.TTF`,
+  and so did the pair at 80 and the pair after `^CF0,40,15`, while
+  `^A@N,40,20` did not; `^AFN,36` matched `^AFN,36,13` and `^A0N,40` matched
+  `^A0N,40,40` the same way.
 - **A label made smaller can squash a group.** Shrinking the label (§7) clamps
   every element into the new bounds one by one, so two members that both hit
   the edge end up closer together than they were — the label changed, not the

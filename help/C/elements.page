@@ -78,7 +78,9 @@
         <td><p>The box itself, exactly as dragged.</p></td></tr>
         <tr><td><p>Text</p></td>
         <td><p>The font height (top and bottom handles) and the font width
-        (side handles).</p></td></tr>
+        (side handles). With <link xref="text#size">Lock Ratio</link>
+        pressed, both together: the side handles from the text's length,
+        the others from its height.</p></td></tr>
         <tr><td><p>Wrapped text</p></td>
         <td><p>The font, as for text, and the block grows or shrinks with it:
         the side handles also widen or narrow the wrap width, so the lines

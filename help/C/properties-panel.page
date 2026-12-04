@@ -36,7 +36,7 @@
       soon as a change makes the barcode drawable.</p></item>
       <item><p>For several elements, only the settings they all have, such
       as <gui>Thickness</gui> for frames and circles or <gui>Font
-      Height</gui> for text. A value they do not share reads
+      Height</gui> and <gui>Lock Ratio</gui> for text. A value they do not share reads
       <gui>Mixed</gui>, and a value you type is given to every one of
       them. Text, barcode data and the like are each element's own:
       <key>Ctrl</key>-click one element to change those.</p></item>

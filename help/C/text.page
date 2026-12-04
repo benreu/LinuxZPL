@@ -66,6 +66,22 @@
         text prints.</p>
       </item>
       <item>
+        <title><gui>Lock Ratio</gui></title>
+        <p>Keeps the letters in the font's own shape. Pressing it makes the
+        width match the height: as wide as it is tall for font 0 or a
+        TrueType font, and the same multiple of the cell as the height for
+        a bitmap font such as F, so F at 26 tall becomes 13 wide. While it
+        stays pressed, changing either size changes the other, and
+        so does every handle. A side handle sizes the text from its
+        length, and the top, bottom and corner handles from its height.
+        Choosing another font gives the width that font's shape.</p>
+        <p>The label says this in plain ZPL: the font command gives only the
+        height, as in <code>^A0N,40</code>, and the printer works out the
+        width. A label from anywhere whose font command leaves the width
+        out opens with <gui>Lock Ratio</gui> pressed. Releasing it changes
+        no size.</p>
+      </item>
+      <item>
         <title><gui>Orientation</gui></title>
         <p><gui>Normal</gui>, <gui>Rotated 90°</gui>, <gui>Upside down</gui>
         or <gui>Rotated 270°</gui>. Turned 90° or 270°, the box's width and
