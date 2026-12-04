@@ -16,7 +16,7 @@ from typing import Optional
 from PIL import Image as PILImage
 
 from PySide2.QtCore import QSize, Qt, QTimer
-from PySide2.QtGui import (QFont, QFontMetrics, QGuiApplication,
+from PySide2.QtGui import (QFont, QFontMetrics, QGuiApplication, QIcon,
                           QKeySequence, QPixmap)
 from PySide2.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QApplication,
                                QCheckBox, QComboBox,
@@ -27,8 +27,8 @@ from PySide2.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QApplication
                                QPlainTextEdit, QProgressBar, QPushButton,
                                QRadioButton, QScrollArea, QShortcut,
                                QSizePolicy, QSpinBox, QDoubleSpinBox, QTableWidget,
-                               QTreeWidget, QTreeWidgetItem, QVBoxLayout,
-                               QWidget)
+                               QToolButton, QTreeWidget, QTreeWidgetItem,
+                               QVBoxLayout, QWidget)
 
 from zplcore import (connection as zpl_connection,
                      fields as zpl_fields, firmware as zpl_firmware,
@@ -1025,10 +1025,35 @@ def _text_format_rows(editor, form, element: TextElement,
                            shrink_typed=shrink_typed)
 
 
+# The padlock Lock Ratio shows, shut while it is pressed and open while it is
+# not: the freedesktop names first, then other names themes give them.
+PADLOCK_ICONS = {True: ("changes-prevent-symbolic", "changes-prevent",
+                        "object-locked"),
+                 False: ("changes-allow-symbolic", "changes-allow",
+                         "object-unlocked")}
+
+
+def _padlock(locked: bool) -> QIcon:
+    """The theme's padlock, shut or open - the other one where the theme has
+    only one of them - or a null icon where it has neither."""
+    for names in (PADLOCK_ICONS[locked], PADLOCK_ICONS[not locked]):
+        for name in names:
+            icon = QIcon.fromTheme(name)
+            if not icon.isNull():
+                return icon
+    return QIcon()
+
+
 def _font_size_rows(editor: EditorForm, form, element: TextElement,
                     document: Document) -> SimpleNamespace:
     """Font Height, Font Width and Lock Ratio, the rows every text editor
     has, and how they are written back.
+
+    Lock Ratio is a padlock button at the end of the two boxes, as tall as
+    both, so it takes no row of its own: the panel is short of height. The
+    two labels are one widget in the form's label column, each beside its
+    box, so the column still lines up with the rows below. Where the theme
+    has no padlock the button says "Lock Ratio" instead.
 
     Pressed, Lock Ratio keeps the width at the one the font's standard
     matrix gives the height (TextElement.ratio_locked): pressing it makes
@@ -1041,24 +1066,59 @@ def _font_size_rows(editor: EditorForm, form, element: TextElement,
     one only when the panel is next built.
     """
     height_spin = QSpinBox()
+    height_spin.setObjectName("font_height")
     height_spin.setRange(TextElement.MIN_FONT_SIZE, TextElement.MAX_FONT_SIZE)
     height_spin.setValue(element.font_height)
-    form.addRow("Font Height:", height_spin)
 
     width_spin = QSpinBox()
     width_spin.setObjectName("font_width")
     width_spin.setRange(TextElement.MIN_FONT_SIZE, TextElement.MAX_FONT_SIZE)
     width_spin.setValue(element.font_width)
-    form.addRow("Font Width:", width_spin)
-    set_tip(width_spin, 'font_width', form)
 
-    lock = QPushButton("Lock Ratio")
+    lock = QToolButton()
     lock.setObjectName("ratio_locked")
     lock.setCheckable(True)
     lock.setChecked(element.ratio_locked)
-    lock.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-    form.addRow("", lock)
-    set_tip(lock, 'ratio_locked', form)
+    lock.setAccessibleName("Lock Ratio")
+    # As tall as the two boxes it spans, without asking for more
+    lock.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
+
+    def show_padlock(locked):
+        icon = _padlock(locked)
+        if icon.isNull():
+            lock.setText("Lock Ratio")
+        else:
+            lock.setIcon(icon)
+
+    show_padlock(element.ratio_locked)
+    lock.toggled.connect(show_padlock)
+    set_tip(lock, 'ratio_locked')
+
+    spacing = form.verticalSpacing()
+    boxes = QWidget()
+    grid = QGridLayout(boxes)
+    grid.setContentsMargins(0, 0, 0, 0)
+    grid.setVerticalSpacing(spacing)
+    grid.addWidget(height_spin, 0, 0)
+    grid.addWidget(width_spin, 1, 0)
+    grid.addWidget(lock, 0, 1, 2, 1)
+
+    names = QWidget()
+    column = QVBoxLayout(names)
+    column.setContentsMargins(0, 0, 0, 0)
+    column.setSpacing(spacing)
+    side = form.labelAlignment() & Qt.AlignHorizontal_Mask
+    labels = []
+    for text, spin in (("Font Height:", height_spin),
+                       ("Font Width:", width_spin)):
+        label = QLabel(text)
+        label.setBuddy(spin)
+        label.setAlignment(side | Qt.AlignVCenter)
+        label.setFixedHeight(spin.sizeHint().height())
+        column.addWidget(label)
+        labels.append(label)
+    form.addRow(names, boxes)
+    set_tip(width_spin, 'font_width', label=labels[1])
 
     # Which box the user changed since the last apply. Connected before
     # EditorForm.finish watches the boxes, so it is known when apply runs.

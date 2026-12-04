@@ -4807,7 +4807,7 @@ _sh_text.font_code = '0'
 _sh_text.block = FieldBlock(150, 2)
 _ff_doc.sync_text_width(_sh_text)
 _sh_form = qt_dialogs.text_form(_sh_text, _ff_doc)
-_sh_height = _qt_row(_sh_form, "Font Height:")
+_sh_height = _sh_form.body.findChild(_QSpinBox, "font_height")
 _sh_lines = _sh_form.body.findChild(_QSpinBox, "max_lines")
 _sh_form.body.findChild(_FText, 'text').setPlainText(
     "the quick brown fox jumps over the lazy dog " * 3)
@@ -14955,17 +14955,48 @@ check("a locked field round-trips locked, at its size",
 
 # The Lock Ratio button in the Qt editors: pressing it makes the width the
 # height's, and while it is pressed either size moves the other
-from PySide2.QtWidgets import QPushButton as _LqButton, QSpinBox as _LqSpin
+from PySide2.QtWidgets import QAbstractButton as _LqButton, QSpinBox as _LqSpin
 _lq_doc = Document(812, 1218)
 _lq_text = _lq_doc.add_text_element("Lock")          # font F, 26 x 26
 _lq_form = qt_dialogs.text_form(_lq_text, _lq_doc)
 _lq_form.on_change(_lq_form.apply)                   # live, as the panel is
 _lq_lock = _lq_form.body.findChild(_LqButton, 'ratio_locked')
-_lq_height = _qt_row(_lq_form, "Font Height:")
+_lq_height = _lq_form.body.findChild(_LqSpin, "font_height")
 _lq_width = _lq_form.body.findChild(_LqSpin, 'font_width')
 check("Qt: Edit Text has a Lock Ratio button, up for a field that isn't locked",
       _lq_lock is not None and _lq_lock.isCheckable()
-      and not _lq_lock.isChecked() and _lq_lock.text() == "Lock Ratio")
+      and not _lq_lock.isChecked() and _lq_lock.accessibleName() == "Lock Ratio"
+      and (not _lq_lock.icon().isNull() or _lq_lock.text() == "Lock Ratio"))
+# At the end of the two boxes, as tall as both, rather than a row of its own
+_lq_form.body.resize(420, 600)
+_lq_form.body.show()
+app.processEvents()
+
+def _lq_rect(widget):
+    top_left = widget.mapTo(_lq_form.body, widget.rect().topLeft())
+    return (top_left.x(), top_left.y(), widget.width(), widget.height())
+
+_lq_h, _lq_w, _lq_b = (_lq_rect(_lq_height), _lq_rect(_lq_width),
+                       _lq_rect(_lq_lock))
+_lq_orient = _lq_rect(_lq_form.body.findChild(_QComboBox, "orientation"))
+check("Qt: the button stands at the end of both boxes, as tall as the two",
+      _lq_b[0] >= _lq_h[0] + _lq_h[2] and _lq_b[0] >= _lq_w[0] + _lq_w[2]
+      and abs(_lq_b[1] - _lq_h[1]) <= 2
+      and abs((_lq_b[1] + _lq_b[3]) - (_lq_w[1] + _lq_w[3])) <= 2
+      and _lq_h[0] + _lq_h[2] == _lq_w[0] + _lq_w[2],
+      (_lq_h, _lq_w, _lq_b))
+check("Qt: so the next row starts right below Font Width",
+      _lq_orient[1] - (_lq_w[1] + _lq_w[3]) <= 12, (_lq_w, _lq_orient))
+_lq_labels = {l.text(): l for l in _lq_form.body.findChildren(_QLabel)}
+check("Qt: each size's label sits beside its own box, in the form's label column",
+      all(abs(_lq_rect(_lq_labels[name])[1] + _lq_rect(_lq_labels[name])[3] / 2
+              - (box[1] + box[3] / 2)) <= 2
+          for name, box in (("Font Height:", _lq_h), ("Font Width:", _lq_w)))
+      and _lq_rect(_lq_labels["Font Width:"])[0]
+      == _lq_rect(_lq_labels["Orientation:"])[0],
+      {n: _lq_rect(_lq_labels[n]) for n in ("Font Height:", "Font Width:",
+                                             "Orientation:")})
+_lq_form.body.hide()
 _lq_lock.click()
 check("Qt: pressing it locks the field and makes the width the height's - "
       "font F at 26 is 13 wide",

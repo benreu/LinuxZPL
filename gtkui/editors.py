@@ -13,6 +13,7 @@ row for row alike, and FUNCTIONAL_SPEC.md section 7 lists them.
 
 from contextlib import contextmanager
 from types import SimpleNamespace
+from typing import Optional
 
 import gi
 gi.require_version('Gtk', '3.0')
@@ -620,10 +621,35 @@ def _text_format_rows(window, editor, content, element, show_text=None):
                            sync=lambda: on_wrap_toggled(wrap_check))
 
 
+# The padlock Lock Ratio shows, shut while it is pressed and open while it is
+# not: the freedesktop names first, then other names themes give them.
+PADLOCK_ICONS = {True: ("changes-prevent-symbolic", "changes-prevent",
+                        "object-locked"),
+                 False: ("changes-allow-symbolic", "changes-allow",
+                         "object-unlocked")}
+
+
+def _padlock(locked: bool) -> Optional[str]:
+    """The theme's name for its padlock, shut or open - the other one where
+    the theme has only one of them - or None where it has neither."""
+    theme = Gtk.IconTheme.get_default()
+    for names in (PADLOCK_ICONS[locked], PADLOCK_ICONS[not locked]):
+        for name in names:
+            if theme.has_icon(name):
+                return name
+    return None
+
+
 def _font_size_rows(editor: EditorForm, content, element,
                     document) -> SimpleNamespace:
     """Font Height, Font Width and Lock Ratio, the rows every text editor
     has, and how they are written back.
+
+    Lock Ratio is a padlock button at the end of the two boxes, as tall as
+    both, so it takes no row of its own: the panel is short of height. The
+    two rows are a box of their own beside it, each the usual label and
+    field, so their labels line up with the rows below. Where the theme has
+    no padlock the button says "Lock Ratio" instead.
 
     Pressed, Lock Ratio keeps the width at the one the font's standard
     matrix gives the height (TextElement.ratio_locked): pressing it makes
@@ -636,18 +662,38 @@ def _font_size_rows(editor: EditorForm, content, element,
     """
     height_spin = _make_spin(element.font_height, TextElement.MIN_FONT_SIZE,
                              TextElement.MAX_FONT_SIZE)
-    _make_row(content, "Font Height:", height_spin)
-
+    height_spin.set_name("font_height")
     width_spin = _make_spin(element.font_width, TextElement.MIN_FONT_SIZE,
                             TextElement.MAX_FONT_SIZE)
     width_spin.set_name("font_width")
-    _make_row(content, "Font Width:", width_spin, tip='font_width')
 
-    lock = Gtk.ToggleButton(label="Lock Ratio")
+    rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                   spacing=content.get_spacing())
+    _make_row(rows, "Font Height:", height_spin)
+    _make_row(rows, "Font Width:", width_spin, tip='font_width')
+
+    lock = Gtk.ToggleButton()
     lock.set_name("ratio_locked")
     lock.set_active(element.ratio_locked)
-    lock.set_halign(Gtk.Align.START)
-    _make_row(content, "", lock, tip='ratio_locked')
+    lock.get_accessible().set_name("Lock Ratio")
+    set_tip(lock, 'ratio_locked')
+
+    def show_padlock(*_args):
+        name = _padlock(lock.get_active())
+        if name is None:
+            lock.set_label("Lock Ratio")
+        else:
+            lock.set_image(Gtk.Image.new_from_icon_name(name,
+                                                        Gtk.IconSize.BUTTON))
+            lock.set_always_show_image(True)
+
+    show_padlock()
+    lock.connect("toggled", show_padlock)
+
+    sizes = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    sizes.pack_start(rows, True, True, 0)
+    sizes.pack_start(lock, False, False, 0)
+    content.pack_start(sizes, False, False, 0)
 
     # Which box the user changed since the last apply. Connected before
     # EditorForm.finish watches the rows, so it is known when apply runs;

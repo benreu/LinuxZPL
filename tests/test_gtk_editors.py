@@ -2673,7 +2673,45 @@ lq_height = lq_spins[0]                 # Font Height, the first of them
 lq_width = next(s for s in lq_spins if s.get_name() == 'font_width')
 check("GTK: Edit Text has a Lock Ratio button, up for a field that isn't locked",
       isinstance(lq_lock, Gtk.ToggleButton) and not lq_lock.get_active()
-      and lq_lock.get_label() == "Lock Ratio")
+      and lq_lock.get_accessible().get_name() == "Lock Ratio"
+      and (lq_lock.get_image() is not None or lq_lock.get_label() == "Lock Ratio"))
+# At the end of the two boxes, as tall as both, rather than a row of its own
+lq_screen = Gtk.OffscreenWindow()
+lq_screen.set_default_size(420, 600)
+lq_screen.add(lq_box)
+lq_screen.show_all()
+lq_form.after_show()
+while Gtk.events_pending():
+    Gtk.main_iteration()
+
+
+def _lq_rect(widget):
+    x, y = widget.translate_coordinates(lq_box, 0, 0)
+    alloc = widget.get_allocation()
+    return (x, y, alloc.width, alloc.height)
+
+
+lq_h, lq_w, lq_b = _lq_rect(lq_height), _lq_rect(lq_width), _lq_rect(lq_lock)
+lq_orient = _lq_rect(next(w for w in gtk_props._descendants(lq_box)
+                          if w.get_name() == 'orientation'))
+check("GTK: the button stands at the end of both boxes, as tall as the two",
+      lq_b[0] >= lq_h[0] + lq_h[2] and lq_b[0] >= lq_w[0] + lq_w[2]
+      and abs(lq_b[1] - lq_h[1]) <= 2
+      and abs((lq_b[1] + lq_b[3]) - (lq_w[1] + lq_w[3])) <= 2
+      and lq_h[0] + lq_h[2] == lq_w[0] + lq_w[2],
+      (lq_h, lq_w, lq_b))
+check("GTK: so the next row starts right below Font Width",
+      lq_orient[1] - (lq_w[1] + lq_w[3]) <= 12, (lq_w, lq_orient))
+lq_labels = {l.get_text(): l for l in _find_all(lq_box, Gtk.Label)}
+check("GTK: each size's label sits beside its own box, lined up with the rows "
+      "below",
+      all(abs(_lq_rect(lq_labels[name])[1] + _lq_rect(lq_labels[name])[3] / 2
+              - (box[1] + box[3] / 2)) <= 2
+          for name, box in (("Font Height:", lq_h), ("Font Width:", lq_w)))
+      and _lq_rect(lq_labels["Font Width:"])[0]
+      == _lq_rect(lq_labels["Orientation:"])[0],
+      {n: _lq_rect(lq_labels[n]) for n in ("Font Height:", "Font Width:",
+                                           "Orientation:")})
 lq_lock.clicked()
 check("GTK: pressing it locks the field and makes the width the height's - "
       "font F at 26 is 13 wide",
@@ -2712,6 +2750,7 @@ check("GTK: pressed again, the height stays and the width is its own",
       (lq_text.font_height, lq_text.font_width) == (52, 26),
       (lq_text.font_height, lq_text.font_width))
 document.elements.remove(lq_text)
+lq_screen.destroy()
 lq_zero = document.add_text_element("zero")
 lq_zero.font_code, lq_zero.ratio_locked = '0', True
 document.sync_text_width(lq_zero)
