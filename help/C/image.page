@@ -33,11 +33,38 @@
     press <gui>Replace Image…</gui> in the Properties panel.</p>
   </section>
 
+  <section id="crop">
+    <title>Cropping</title>
+    <p>To use only part of a picture, select the image and press
+    <gui>Crop…</gui> in the Properties panel. The Crop window shows the whole
+    picture, the way it prints, with the part being cut off darkened. Drag an
+    edge or a corner of the bright part to cut more or less off, or drag
+    inside it to move it over the picture. <gui>Left</gui>, <gui>Top</gui>,
+    <gui>Right</gui> and <gui>Bottom</gui> say how many dots come off each
+    side, and you can type them instead. The line under them gives the size
+    the image will be. <gui>Reset</gui> keeps the whole picture again.</p>
+    <p>Press <gui>OK</gui> and the part you kept stays exactly the size it
+    printed and where it was on the label: the image's box closes in around
+    it. Nothing is stretched. If the image is cropped again with less taken
+    off, the box grows back out the same way, so you can undo a crop by
+    hand, not only with <gui>Undo</gui>.</p>
+    <p><gui>Replace Image…</gui> starts again with the whole of the new
+    picture.</p>
+    <note>
+      <p>Once a cropped image is saved and the label is opened again, the
+      part you cut off is gone: the file keeps only the part you kept. You
+      can still crop it further. To get the rest back, use <gui>Replace
+      Image…</gui> with the original file.</p>
+    </note>
+  </section>
+
   <section id="saved">
     <title>What the label file keeps</title>
     <p>The label file holds three things for each image: the dots the printer
     needs, a full-colour copy of the picture at the image's size, and where
-    the original file was. When the label is opened again:</p>
+    the original file was. A cropped image leaves out where the original was,
+    since that file holds the whole picture. When the label is opened
+    again:</p>
     <list>
       <item><p>the dots are exactly the ones saved, so opening and saving a
       label never changes what it prints;</p></item>
