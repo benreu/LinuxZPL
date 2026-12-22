@@ -17,7 +17,9 @@ from pathlib import Path
 from zplcore import connection as zpl_connection
 from zplcore import firmware as zpl_firmware
 from zplcore import fonts as zpl_fonts
+from zplcore import geometry
 from zplcore import helpdocs
+from zplcore import imagecrop
 from zplcore import graphic_store
 from zplcore import grid as zpl_grid
 from zplcore import local_port as zpl_local
@@ -827,6 +829,222 @@ def _build_grid_dialog(parent, grid, dpi):
 def _grid_dialog(parent, grid, dpi):
     """Grid Settings: a copy of `grid` with the spacing chosen, or None."""
     dialog, finish = _build_grid_dialog(parent, grid, dpi)
+    return finish(dialog.run())
+
+
+class _CropView(Gtk.DrawingArea):
+    """The whole of an image's source at the shape it prints, the part a crop
+    trims off dimmed, with the kept part's edges and corners to drag and its
+    inside to move it by - the twin of qtui.dialogs.CropView, through the
+    same zplcore.imagecrop. `trims` are the dots cut off the left, top,
+    right and bottom; `on_change` is called while they are dragged.
+
+    press(), drag_to() and release() are the pointer's own steps, so a test
+    can drive a drag without synthesising GDK events."""
+
+    MARGIN = 10
+
+    def __init__(self, picture, full, trims, on_change):
+        super().__init__()
+        self.set_name("crop_view")
+        self.full = full
+        self.trims = imagecrop.clamp(trims, full)
+        self._pixbuf = to_pixbuf(picture) if picture is not None else None
+        self._on_change = on_change
+        self._press = None   # (handle, pointer, trims at the press)
+        self.set_size_request(320, 240)
+        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK
+                        | Gdk.EventMask.BUTTON_RELEASE_MASK
+                        | Gdk.EventMask.POINTER_MOTION_MASK)
+        self.connect("draw", self._draw)
+        self.connect("button-press-event",
+                     lambda _w, event: event.button == 1 and self.press(event.x, event.y))
+        self.connect("motion-notify-event", self._on_motion)
+        self.connect("button-release-event", lambda _w, _event: self.release())
+
+    def set_trims(self, trims):
+        self.trims = imagecrop.clamp(trims, self.full)
+        self.queue_draw()
+
+    def placement(self):
+        """Screen pixels per dot, and where the source's top-left corner is
+        drawn: centred, a margin clear for the handles."""
+        width, height = self.get_allocated_width(), self.get_allocated_height()
+        scale = imagecrop.fit_picture(self.full, (width - 2 * self.MARGIN,
+                                                  height - 2 * self.MARGIN))
+        across, down = imagecrop.span(self.full)
+        return scale, ((width - across * scale) / 2, (height - down * scale) / 2)
+
+    def _draw(self, _widget, context):
+        scale, (ox, oy) = self.placement()
+        across, down = imagecrop.span(self.full)
+        whole = (ox, oy, across * scale, down * scale)
+        if self._pixbuf is not None:
+            context.save()
+            context.translate(ox, oy)
+            context.scale(whole[2] / self._pixbuf.get_width(),
+                          whole[3] / self._pixbuf.get_height())
+            Gdk.cairo_set_source_pixbuf(context, self._pixbuf, 0, 0)
+            context.get_source().set_filter(cairo.Filter.GOOD)
+            context.paint()
+            context.restore()
+        x, y, width, height = imagecrop.kept_rect(self.trims, self.full, scale, (ox, oy))
+        # The four strips trimmed off, around the kept part
+        context.set_source_rgba(0, 0, 0, 120 / 255)
+        context.rectangle(ox, oy, whole[2], y - oy)
+        context.rectangle(ox, y + height, whole[2], oy + whole[3] - y - height)
+        context.rectangle(ox, y, x - ox, height)
+        context.rectangle(x + width, y, ox + whole[2] - x - width, height)
+        context.fill()
+        context.set_line_width(1)
+        context.set_source_rgb(0.5, 0.5, 0.5)
+        context.rectangle(*whole)
+        context.stroke()
+        context.set_line_width(2)
+        context.set_source_rgb(0, 0, 1)
+        context.rectangle(x, y, width, height)
+        context.stroke()
+        half = geometry.HANDLE_HALF
+        context.set_line_width(1)
+        for hx, hy in imagecrop.handle_points((x, y, width, height)).values():
+            context.rectangle(hx - half, hy - half, 2 * half, 2 * half)
+            context.set_source_rgb(1, 1, 1)
+            context.fill_preserve()
+            context.set_source_rgb(0, 0, 1)
+            context.stroke()
+        return False
+
+    def grab(self, px, py):
+        scale, origin = self.placement()
+        return imagecrop.handle_at(px, py, self.trims, self.full, scale, origin)
+
+    def press(self, px, py):
+        handle = self.grab(px, py)
+        self._press = (handle, (px, py), self.trims) if handle else None
+        return True
+
+    def drag_to(self, px, py):
+        if self._press is None:
+            return
+        handle, (x0, y0), trims = self._press
+        scale, _origin = self.placement()
+        self.trims = imagecrop.drag(trims, handle, (px - x0) / scale,
+                                    (py - y0) / scale, self.full)
+        self.queue_draw()
+        self._on_change()
+
+    def release(self):
+        self._press = None
+        return True
+
+    def _on_motion(self, _widget, event):
+        if self._press is not None:
+            self.drag_to(event.x, event.y)
+            return True
+        window = self.get_window()
+        if window is not None:
+            name = imagecrop.CURSORS.get(self.grab(event.x, event.y))
+            window.set_cursor(Gdk.Cursor.new_from_name(self.get_display(), name)
+                              if name else None)
+        return True
+
+
+def _build_crop_dialog(parent, picture, full, crop):
+    """The Crop window, built but not run: (dialog, finish).
+
+    `picture` is the whole source, shown at `full`, its printed size in
+    dots, with `crop` marked on it. `finish(response)` destroys the window
+    and returns the crop chosen, or None if cancelled. The GTK twin of
+    qtui.dialogs.crop_image_dialog."""
+    dialog = Gtk.Dialog(title="Crop Image", parent=parent, flags=0)
+    dialog.set_name("crop_image")
+    dialog.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL,
+                       Gtk.STOCK_OK, Gtk.ResponseType.OK)
+    add_help(parent, dialog, "crop_image")
+    reset = Gtk.Button.new_with_mnemonic("_Reset")
+    reset.set_name("crop_reset")
+    set_tip(reset, 'crop_reset')
+    action = dialog.get_action_area()
+    action.pack_start(reset, False, False, 0)
+    action.set_child_secondary(reset, True)
+    dialog.set_default_response(Gtk.ResponseType.OK)
+    dialog.set_default_size(640, 600)
+    content = dialog.get_content_area()
+    content.set_spacing(8)
+    for side in ("start", "end", "top", "bottom"):
+        getattr(content, "set_margin_" + side)(8)
+
+    order = ('left', 'top', 'right', 'bottom')
+    across, down = imagecrop.span(full)
+    spins = {}
+    result = Gtk.Label()
+    result.set_name("crop_result")
+    result.set_halign(Gtk.Align.START)
+
+    def show(trims):
+        """Put the trims into the boxes, each allowed only as far as leaves
+        a dot between it and the one opposite, and say what is kept."""
+        left, top, right, bottom = trims
+        limits = {'left': across - 1 - right, 'right': across - 1 - left,
+                  'top': down - 1 - bottom, 'bottom': down - 1 - top}
+        for side, value in zip(order, trims):
+            spin = spins[side]
+            spin.handler_block(spin.crop_handler)
+            spin.set_range(0, max(0, limits[side]))
+            spin.set_value(value)
+            spin.handler_unblock(spin.crop_handler)
+        width, height = imagecrop.kept_size(trims, full)
+        result.set_text(f"Result: {width} \u00d7 {height} dots")
+
+    view = _CropView(picture, full, imagecrop.trims_in_dots(crop, full),
+                     lambda: show(view.trims))
+    content.pack_start(view, True, True, 0)
+
+    table = Gtk.Grid(column_spacing=8, row_spacing=6)
+    content.pack_start(table, False, False, 0)
+
+    def from_boxes(_spin):
+        view.set_trims(tuple(spins[side].get_value_as_int() for side in order))
+        show(view.trims)
+
+    for column, row, side, title in ((0, 0, 'left', "_Left:"), (3, 0, 'right', "_Right:"),
+                                     (0, 1, 'top', "_Top:"), (3, 1, 'bottom', "_Bottom:")):
+        spin = Gtk.SpinButton.new_with_range(0, 1, 1)
+        spin.set_name("crop_" + side)
+        spin.set_numeric(True)
+        spin.set_hexpand(True)
+        label = Gtk.Label.new_with_mnemonic(title)
+        label.set_mnemonic_widget(spin)
+        label.set_halign(Gtk.Align.START)
+        table.attach(label, column, row, 1, 1)
+        table.attach(spin, column + 1, row, 1, 1)
+        table.attach(Gtk.Label(label="dots"), column + 2, row, 1, 1)
+        set_tip(spin, "crop_" + side, label)
+        spin.crop_handler = spin.connect("value-changed", from_boxes)
+        spins[side] = spin
+    content.pack_start(result, False, False, 0)
+    show(view.trims)
+    reset.connect("clicked", lambda _b: (view.set_trims((0, 0, 0, 0)), show(view.trims)))
+    dialog.show_all()
+
+    def finish(response):
+        for spin in spins.values():
+            spin.update()   # what is half typed counts, as it would on Enter
+        chosen = None
+        if response == Gtk.ResponseType.OK:
+            # An untouched window keeps the crop it was given exactly,
+            # rather than one rounded through whole dots.
+            chosen = (crop if imagecrop.trims_in_dots(crop, full) == view.trims
+                      else imagecrop.crop_from_trims(view.trims, full))
+        dialog.destroy()
+        return chosen
+
+    return dialog, finish
+
+
+def _crop_dialog(parent, picture, full, crop):
+    """The Crop window: the crop chosen, or None."""
+    dialog, finish = _build_crop_dialog(parent, picture, full, crop)
     return finish(dialog.run())
 
 
@@ -4841,8 +5059,16 @@ class ZPLViewerWindow(Gtk.Window):
         panel's Replace Image."""
         filepath = self._choose_image_file("Replace Image")
         if filepath:
-            element.image_path = filepath
-            element.reload()
+            element.replace(filepath)
+            self.design_canvas.queue_draw()
+            self.on_canvas_changed()
+
+    def crop_image(self, element):
+        """The Crop window over an image - the Properties panel's Crop…. Its
+        OK is one undo entry; Cancel, and an OK that changes nothing, none."""
+        crop = _crop_dialog(self, element.crop_picture(imagecrop.PICTURE_PX),
+                            element.uncropped_size(), element.crop)
+        if crop is not None and self.design_canvas.document.crop_image(element, crop):
             self.design_canvas.queue_draw()
             self.on_canvas_changed()
 

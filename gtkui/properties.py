@@ -499,6 +499,7 @@ class PropertiesPanel(Gtk.Box):
         elif isinstance(element, ImageElement):
             self._set_title("Image")
             self._area.pack_start(self._image_row(element), False, False, 0)
+            self._area.pack_start(self._crop_row(element), False, False, 0)
         else:
             self._set_title(type(element).__name__)
 
@@ -534,9 +535,26 @@ class PropertiesPanel(Gtk.Box):
         row.pack_start(button, False, False, 0)
         return row
 
+    def _crop_row(self, element):
+        """Crop…, on a row of its own: a feature in its own right rather than
+        a setting of the file row's. Greyed out while there is no picture to
+        crop."""
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        button = Gtk.Button(label="Crop…")
+        button.set_name("crop_image")
+        gtk_editors.set_tip(button, 'crop_image')
+        button.set_sensitive(element.has_picture())
+        button.connect("clicked", lambda _b: self._crop_image(element))
+        row.pack_start(button, False, False, 0)
+        return row
+
     def _replace_image(self, element):
         self.finish_edit()
         self._window.replace_image(element)
+
+    def _crop_image(self, element):
+        self.finish_edit()
+        self._window.crop_image(element)
 
     # --- the X / Y / Print rows and the shared rows -------------------------
 

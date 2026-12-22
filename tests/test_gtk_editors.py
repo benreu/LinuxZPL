@@ -937,6 +937,97 @@ check("an image shows Replace Image, which asks for the file of that image",
       pp._title.get_text() == "Image" and _p_replaced == [p_image],
       pp._title.get_text())
 
+# Crop…, on its own row, opens the Crop window on that image; the window's
+# OK is one undo entry, and Cancel or an OK that keeps the crop none
+_p_cropped = []
+pw.crop_image = lambda element: _p_cropped.append(element)
+_pnamed('crop_image').clicked()
+del pw.crop_image
+check("GTK: an image shows Crop…, which opens the Crop window on that image",
+      _p_cropped == [p_image] and _pnamed('crop_image').get_sensitive())
+_p_real_crop = gtk_main._crop_dialog
+_p_asked = []
+def _p_crop_answer(answer):
+    def ask(parent, picture, full, crop):
+        _p_asked.append((picture.size, full, crop))
+        return answer
+    return ask
+try:
+    _pd = _pdepth()
+    gtk_main._crop_dialog = _p_crop_answer(None)
+    pw.crop_image(p_image)
+    gtk_main._crop_dialog = _p_crop_answer(p_image.crop)
+    pw.crop_image(p_image)
+    check("GTK: Crop asks about the whole picture, and Cancel or an unchanged OK "
+          "change nothing",
+          _pdepth() == _pd
+          and _p_asked[0] == ((40, 40), (40.0, 40.0), _PImage.FULL_CROP),
+          (_pdepth() - _pd, _p_asked))
+    gtk_main._crop_dialog = _p_crop_answer((0.5, 0.0, 1.0, 1.0))
+    pw.crop_image(p_image)
+    check("GTK: its OK crops the image as one undo entry",
+          p_image.crop == (0.5, 0.0, 1.0, 1.0)
+          and (p_image.x, p_image.width) == (30, 20) and _pdepth() == _pd + 1,
+          (p_image.crop, p_image.x, p_image.width, _pdepth() - _pd))
+finally:
+    gtk_main._crop_dialog = _p_real_crop
+_p_blank = _PImage(100, 100, 40, 40)
+pdoc.elements.append(_p_blank)
+pdoc.select(_p_blank)
+pp.sync()
+check("GTK: an image with no picture can't be cropped",
+      not _pnamed('crop_image').get_sensitive())
+pdoc.elements.remove(_p_blank)
+pdoc.select(p_image)
+pp.sync()
+
+# The Crop window itself, driven: its boxes and its picture follow each
+# other, each box goes only as far as leaves a dot, Reset keeps everything,
+# and OK answers the crop. The Qt half is in test_core.
+from zplcore import imagecrop as _ic
+_c_dialog, _c_finish = gtk_main._build_crop_dialog(
+    pw, _PILImage.new('RGB', (400, 100)), (200.0, 100.0), _PImage.FULL_CROP)
+_ppump()
+_c_named = {w.get_name(): w for w in gtk_props._descendants(_c_dialog)}
+_c_view = _c_named['crop_view']
+_c_named['crop_left'].set_value(50)
+check("GTK Crop window: a box trims the picture and says what is left",
+      (_c_view.trims, _c_named['crop_result'].get_text(),
+       int(_c_named['crop_right'].get_adjustment().get_upper()))
+      == ((50, 0, 0, 0), "Result: 150 \u00d7 100 dots", 149),
+      (_c_view.trims, _c_named['crop_result'].get_text()))
+_c_scale, _c_origin = _c_view.placement()
+_cx, _cy, _cw, _ch = _ic.kept_rect(_c_view.trims, _c_view.full, _c_scale, _c_origin)
+_c_view.press(_cx + _cw, _cy + _ch)
+_c_view.drag_to(_cx + _cw - 20 * _c_scale, _cy + _ch - 10 * _c_scale)
+_c_view.release()
+check("GTK Crop window: dragging a corner moves two edges, and the boxes follow",
+      _c_view.trims == (50, 0, 20, 10)
+      and [_c_named['crop_' + side].get_value_as_int()
+           for side in ('left', 'top', 'right', 'bottom')] == [50, 0, 20, 10],
+      _c_view.trims)
+_c_view.press(_cx + _cw / 2, _cy + _ch / 2)
+_c_view.drag_to(_cx + _cw / 2 - 1000 * _c_scale, _cy + _ch / 2)
+_c_view.release()
+check("GTK Crop window: the inside moves the kept part whole, as far as the edge",
+      _c_view.trims == (0, 0, 70, 10), _c_view.trims)
+_c_named['crop_reset'].clicked()
+_c_reset = _c_view.trims
+_c_named['crop_top'].set_value(25)
+_c_answer = _c_finish(Gtk.ResponseType.OK)
+check("GTK Crop window: Reset keeps the whole picture, and OK answers the crop",
+      _c_reset == (0, 0, 0, 0) and _c_answer == (0.0, 0.25, 1.0, 1.0),
+      (_c_reset, _c_answer))
+_c_odd = (0.123456, 0.0, 0.9, 1.0)
+_c_dialog, _c_finish = gtk_main._build_crop_dialog(
+    pw, _PILImage.new('RGB', (40, 40)), (203.0, 101.0), _c_odd)
+check("GTK Crop window: an untouched OK answers the very crop it was given",
+      _c_finish(Gtk.ResponseType.OK) == _c_odd)
+_c_dialog, _c_finish = gtk_main._build_crop_dialog(
+    pw, _PILImage.new('RGB', (40, 40)), (200.0, 100.0), _PImage.FULL_CROP)
+check("GTK Crop window: Cancel answers nothing",
+      _c_finish(Gtk.ResponseType.CANCEL) is None)
+
 # A barcode that draws a placeholder says why under the title, and stops
 # saying so as soon as an edit makes it drawable - both ways by themselves.
 # The Qt half is in test_core.
@@ -3491,6 +3582,8 @@ wh_run("choose_printer", lambda: wh_win.on_choose_printer_clicked(None))
 wh_run("local_fonts", lambda: wh_win.on_local_fonts_clicked(None))
 for wh_key, wh_dialog in (
         ("grid_settings", gtk_main._build_grid_dialog(wh_win, wh_win.grid, 203)[0]),
+        ("crop_image", gtk_main._build_crop_dialog(
+            wh_win, _PILImage.new('RGB', (40, 40)), (40.0, 40.0), _PImage.FULL_CROP)[0]),
         ("print", gtk_main._build_print_dialog(wh_win, wh_doc, _PW_PRINTER,
                                                lambda dialog: None)[0])):
     wh_press(wh_key, wh_dialog)
@@ -3882,6 +3975,15 @@ for _pair, _wanted in (((_t_frame, _t_frame2), {'thickness', 'colour', 'rounding
     _found, _wrong = _gtk_tips(tw.properties)
     _t_shared[type(_pair[0]).__name__] = (sorted(_wanted - set(_found)), _wrong)
     _tip_seen |= set(_found)
+_t_image = _PImage(30, 30, 40, 40, _pil_image=_PILImage.new('RGB', (40, 40)))
+tdoc.elements.append(_t_image)
+tdoc.select(_t_image)
+tw.properties.sync()
+_t_image_found, _t_image_wrong = _gtk_tips(tw.properties)
+check("GTK: an image's Crop… says what it does",
+      'crop_image' in _t_image_found and not _t_image_wrong,
+      (sorted(_t_image_found), _t_image_wrong))
+_tip_seen |= set(_t_image_found)
 check("GTK: two frames', two texts' and two barcodes' shared rows carry "
       "their editors' tips",
       all(not missing and not wrong for missing, wrong in _t_shared.values()),
@@ -3925,6 +4027,14 @@ if set(_t_found) != {'grid_major'} or _t_wrong:
     _t_window_tips['Grid Settings'] = (sorted(_t_found), _t_wrong)
 _tip_seen |= set(_t_found)
 _g_dialog.destroy()
+_c_dialog, _c_finish = gtk_main._build_crop_dialog(
+    tw, _PILImage.new('RGB', (40, 40)), (40.0, 40.0), _PImage.FULL_CROP)
+_t_found, _t_wrong = _gtk_tips(_c_dialog)
+_c_wanted = {'crop_left', 'crop_top', 'crop_right', 'crop_bottom', 'crop_reset'}
+if set(_t_found) != _c_wanted or _t_wrong:
+    _t_window_tips['Crop Image'] = (sorted(set(_t_found) ^ _c_wanted), _t_wrong)
+_tip_seen |= set(_t_found)
+_c_dialog.destroy()
 
 # The modal ones: run() is stood in for while each is looked at
 _t_seen = {}
