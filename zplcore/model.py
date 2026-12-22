@@ -2341,6 +2341,11 @@ class ImageElement(DesignElement):
         left, top, right, bottom = self.crop
         return (self.width / (right - left), self.height / (bottom - top))
 
+    def has_picture(self) -> bool:
+        """Whether there is a source to show and crop: a broken or missing
+        file has none, and draws as a placeholder."""
+        return self._get_source_image() is not None
+
     def crop_picture(self, max_px: Optional[int] = None):
         """The whole source, uncropped, as RGB, for the Crop window to show;
         shrunk to fit `max_px` each way if given. None without a source."""

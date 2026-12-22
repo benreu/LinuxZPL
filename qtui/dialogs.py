@@ -15,9 +15,9 @@ from typing import Optional
 
 from PIL import Image as PILImage
 
-from PySide2.QtCore import QSize, Qt, QTimer
-from PySide2.QtGui import (QFont, QFontMetrics, QGuiApplication, QIcon,
-                          QKeySequence, QPixmap)
+from PySide2.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide2.QtGui import (QColor, QFont, QFontMetrics, QGuiApplication, QIcon,
+                          QKeySequence, QPainter, QPen, QPixmap)
 from PySide2.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QApplication,
                                QCheckBox, QComboBox,
                                QDialog, QDialogButtonBox, QFileDialog,
@@ -33,7 +33,7 @@ from PySide2.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QApplication
 from zplcore import (connection as zpl_connection,
                      fields as zpl_fields, firmware as zpl_firmware,
                      fonts as zpl_fonts, geometry, graphic_store, helpdocs,
-                     grid as zpl_grid, local_port as zpl_local,
+                     grid as zpl_grid, imagecrop, local_port as zpl_local,
                      print_settings as zpl_print, printer_io,
                      printer_objects, printer_status, textraster,
                      tips as zpl_tips, workflow)
@@ -2321,6 +2321,183 @@ def choose_image_file(parent, title="Select Image", start_dir=None) -> Optional[
     """An image file to open, starting in `start_dir` if given, or None."""
     path, _ = QFileDialog.getOpenFileName(parent, title, start_dir or "", IMAGE_FILTER)
     return path or None
+
+
+# The pointer over each part of the Crop window's rectangle
+_CROP_CURSORS = {'nw-resize': Qt.SizeFDiagCursor, 'se-resize': Qt.SizeFDiagCursor,
+                 'ne-resize': Qt.SizeBDiagCursor, 'sw-resize': Qt.SizeBDiagCursor,
+                 'n-resize': Qt.SizeVerCursor, 's-resize': Qt.SizeVerCursor,
+                 'w-resize': Qt.SizeHorCursor, 'e-resize': Qt.SizeHorCursor,
+                 'move': Qt.SizeAllCursor}
+
+
+class CropView(QWidget):
+    """The whole of an image's source at the shape it prints, the part a crop
+    trims off dimmed, with the kept part's edges and corners to drag and its
+    inside to move it by. What a press grabs and what a drag does are
+    zplcore.imagecrop's, so the GTK window's picture behaves the same.
+
+    `trims` are the dots cut off the left, top, right and bottom; `changed`
+    is emitted while they are dragged."""
+
+    changed = Signal()
+    MARGIN = 10
+
+    def __init__(self, picture, full, trims, parent=None):
+        super().__init__(parent)
+        self.setObjectName("crop_view")
+        self.full = full
+        self.trims = imagecrop.clamp(trims, full)
+        self._image = to_qimage(picture.convert('RGBA')) if picture is not None else None
+        self._press = None   # (handle, pointer, trims at the press)
+        self.setMinimumSize(320, 240)
+        self.setMouseTracking(True)
+
+    def set_trims(self, trims):
+        self.trims = imagecrop.clamp(trims, self.full)
+        self.update()
+
+    def placement(self):
+        """Screen pixels per dot, and where the source's top-left corner is
+        drawn: centred in the widget, a margin clear for the handles."""
+        scale = imagecrop.fit_picture(self.full, (self.width() - 2 * self.MARGIN,
+                                                  self.height() - 2 * self.MARGIN))
+        across, down = imagecrop.span(self.full)
+        return scale, ((self.width() - across * scale) / 2,
+                       (self.height() - down * scale) / 2)
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        scale, (ox, oy) = self.placement()
+        across, down = imagecrop.span(self.full)
+        whole = QRectF(ox, oy, across * scale, down * scale)
+        if self._image is not None and not self._image.isNull():
+            painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+            painter.drawImage(whole, self._image)
+        x, y, width, height = imagecrop.kept_rect(self.trims, self.full, scale, (ox, oy))
+        kept = QRectF(x, y, width, height)
+        shade = QColor(0, 0, 0, 120)
+        # The four strips trimmed off, around the kept part
+        painter.fillRect(QRectF(whole.left(), whole.top(), whole.width(),
+                                kept.top() - whole.top()), shade)
+        painter.fillRect(QRectF(whole.left(), kept.bottom(), whole.width(),
+                                whole.bottom() - kept.bottom()), shade)
+        painter.fillRect(QRectF(whole.left(), kept.top(), kept.left() - whole.left(),
+                                kept.height()), shade)
+        painter.fillRect(QRectF(kept.right(), kept.top(), whole.right() - kept.right(),
+                                kept.height()), shade)
+        painter.setPen(QPen(QColor(128, 128, 128), 1))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawRect(whole)
+        painter.setPen(QPen(QColor(0, 0, 255), 2))
+        painter.drawRect(kept)
+        half = geometry.HANDLE_HALF
+        painter.setPen(QPen(QColor(0, 0, 255), 1))
+        painter.setBrush(QColor(255, 255, 255))
+        for hx, hy in imagecrop.handle_points((x, y, width, height)).values():
+            painter.drawRect(QRectF(hx - half, hy - half, 2 * half, 2 * half))
+        painter.end()
+
+    def _grab(self, event):
+        scale, origin = self.placement()
+        return imagecrop.handle_at(event.x(), event.y(), self.trims, self.full,
+                                   scale, origin)
+
+    def mousePressEvent(self, event):
+        if event.button() != Qt.LeftButton:
+            return
+        handle = self._grab(event)
+        self._press = (handle, (event.x(), event.y()), self.trims) if handle else None
+
+    def mouseMoveEvent(self, event):
+        if self._press is None:
+            shape = imagecrop.CURSORS.get(self._grab(event))
+            if shape is None:
+                self.unsetCursor()
+            else:
+                self.setCursor(_CROP_CURSORS[shape])
+            return
+        handle, (px, py), trims = self._press
+        scale, _origin = self.placement()
+        self.trims = imagecrop.drag(trims, handle, (event.x() - px) / scale,
+                                    (event.y() - py) / scale, self.full)
+        self.update()
+        self.changed.emit()
+
+    def mouseReleaseEvent(self, _event):
+        self._press = None
+
+
+def crop_image_dialog(parent, picture, full, crop):
+    """The Crop window: `picture`, the whole source, shown at `full`, its
+    printed size in dots, with `crop` marked on it. Returns the crop chosen,
+    or None if cancelled. Modal: a crop is chosen and then applied whole,
+    as one change."""
+    dialog = QDialog(parent)
+    dialog.setObjectName("crop_image")
+    dialog.setWindowTitle("Crop Image")
+    layout = QVBoxLayout(dialog)
+    view = CropView(picture, full, imagecrop.trims_in_dots(crop, full))
+    layout.addWidget(view, 1)
+
+    grid = QGridLayout()
+    layout.addLayout(grid)
+    spins = {}
+    for column, row, side, title in ((0, 0, 'left', "&Left:"), (2, 0, 'right', "&Right:"),
+                                     (0, 1, 'top', "&Top:"), (2, 1, 'bottom', "&Bottom:")):
+        spin = QSpinBox()
+        spin.setObjectName("crop_" + side)
+        spin.setSuffix(" dots")
+        label = QLabel(title)
+        label.setBuddy(spin)
+        grid.addWidget(label, row, column)
+        grid.addWidget(spin, row, column + 1)
+        set_tip(spin, "crop_" + side, label=label)
+        spins[side] = spin
+    result = QLabel()
+    result.setObjectName("crop_result")
+    layout.addWidget(result)
+    order = ('left', 'top', 'right', 'bottom')
+    across, down = imagecrop.span(full)
+
+    def show(trims):
+        """Put the trims into the boxes, each allowed only as far as leaves
+        a dot between it and the one opposite, and say what is kept."""
+        left, top, right, bottom = trims
+        limits = {'left': across - 1 - right, 'right': across - 1 - left,
+                  'top': down - 1 - bottom, 'bottom': down - 1 - top}
+        for side, value in zip(order, trims):
+            spin = spins[side]
+            spin.blockSignals(True)
+            spin.setRange(0, max(0, limits[side]))
+            spin.setValue(value)
+            spin.blockSignals(False)
+        width, height = imagecrop.kept_size(trims, full)
+        result.setText(f"Result: {width} \u00d7 {height} dots")
+
+    def from_boxes(_value=None):
+        view.set_trims(tuple(spins[side].value() for side in order))
+        show(view.trims)
+
+    for spin in spins.values():
+        spin.valueChanged.connect(from_boxes)
+    view.changed.connect(lambda: show(view.trims))
+    show(view.trims)
+
+    buttons = _buttons(dialog)
+    reset = buttons.addButton(QDialogButtonBox.Reset)
+    reset.setObjectName("crop_reset")
+    set_tip(reset, "crop_reset")
+    reset.clicked.connect(lambda: (view.set_trims((0, 0, 0, 0)), show(view.trims)))
+    add_help(dialog, "crop_image", buttons)
+    layout.addWidget(buttons)
+    dialog.resize(640, 600)
+    if dialog.exec_() != QDialog.Accepted:
+        return None
+    chosen = imagecrop.crop_from_trims(view.trims, full)
+    # An untouched window keeps the crop it was given exactly, rather than
+    # one rounded through whole dots.
+    return crop if imagecrop.trims_in_dots(crop, full) == view.trims else chosen
 
 
 def store_graphic_dialog(parent) -> Optional[str]:

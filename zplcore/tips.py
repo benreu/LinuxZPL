@@ -129,6 +129,16 @@ TIPS = {
         "0 is square, 8 the roundest. How round depends on the frame's "
         "shorter side (^GB).",
 
+    # --- an image, and its Crop window
+    'crop_image':
+        "Keep only part of the picture. What's kept stays the size and in "
+        "the place it prints now, and the box closes in around it.",
+    'crop_left': "Dots cut off the picture's left side, at the size it prints.",
+    'crop_top': "Dots cut off the top of the picture, at the size it prints.",
+    'crop_right': "Dots cut off the picture's right side, at the size it prints.",
+    'crop_bottom': "Dots cut off the bottom of the picture, at the size it prints.",
+    'crop_reset': "Keep the whole picture again.",
+
     # --- a stored graphic
     'command':
         "Recall Graphic (^XG) places a stored graphic and can enlarge it. "

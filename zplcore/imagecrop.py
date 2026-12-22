@@ -30,6 +30,10 @@ MOVE = 'move'
 # How near, in screen pixels, a press must come to a handle to grab it.
 REACH = 7
 
+# The most pixels across or down the window's picture is made from: plenty
+# for a screen, and a photo of many megapixels need not be copied whole.
+PICTURE_PX = 1600
+
 
 def normalise(crop) -> Tuple[float, float, float, float]:
     """A crop inside the source, its right of its left and its bottom below
@@ -132,12 +136,13 @@ def drag(trims, handle, dx, dy, full) -> Tuple[int, int, int, int]:
 
 
 def fit_picture(full, area) -> float:
-    """Screen pixels per dot that show the whole source inside `area`,
-    (width, height) in pixels; never enlarged past one pixel a dot."""
+    """Screen pixels per dot that fill `area`, (width, height) in pixels,
+    with the whole source: a small image is enlarged, so each dot can be
+    taken off on its own."""
     across, down = span(full)
     if area[0] <= 0 or area[1] <= 0:
         return 1.0
-    return min(1.0, area[0] / across, area[1] / down)
+    return min(area[0] / across, area[1] / down)
 
 
 def kept_rect(trims, full, scale, origin=(0, 0)):

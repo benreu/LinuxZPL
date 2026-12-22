@@ -33,7 +33,7 @@ from PySide2.QtWidgets import (QAbstractSpinBox, QApplication, QCheckBox,
                                QPushButton, QScrollArea, QSizePolicy, QSpinBox,
                                QStyle, QVBoxLayout, QWidget)
 
-from zplcore import geometry, helpdocs
+from zplcore import geometry, helpdocs, imagecrop
 from zplcore import properties as zpl_props
 from zplcore import tips as zpl_tips
 from zplcore.model import ImageElement
@@ -372,6 +372,7 @@ class PropertiesPanel(QDockWidget):
         elif isinstance(element, ImageElement):
             self._title.setText("Image")
             self._area.addWidget(self._image_row(element))
+            self._area.addWidget(self._crop_row(element))
         else:
             self._title.setText(type(element).__name__)
 
@@ -414,14 +415,39 @@ class PropertiesPanel(QDockWidget):
         row.addWidget(button)
         return box
 
+    def _crop_row(self, element):
+        """Crop…, on a row of its own: a feature in its own right rather than
+        a setting of the file row's. Greyed out while there is no picture to
+        crop."""
+        box = QWidget()
+        row = QHBoxLayout(box)
+        row.setContentsMargins(0, 0, 0, 0)
+        button = QPushButton("Crop…")
+        button.setObjectName("crop_image")
+        qt_dialogs.set_tip(button, 'crop_image')
+        button.setEnabled(element.has_picture())
+        button.clicked.connect(lambda _checked=False: self._crop_image(element))
+        row.addWidget(button)
+        row.addStretch(1)
+        return box
+
     def _replace_image(self, element):
         self.finish_edit()
         path = qt_dialogs.choose_image_file(self.window(), "Replace Image",
                                             self._window.image_start_dir)
         if path:
-            element.image_path = path
-            element.reload()
+            element.replace(path)
             # One change of its own, like any other command
+            self._window.canvas.commit()
+
+    def _crop_image(self, element):
+        """The Crop window over the image; its OK is one change, and an OK
+        that changes nothing, like Cancel, is none."""
+        self.finish_edit()
+        crop = qt_dialogs.crop_image_dialog(
+            self.window(), element.crop_picture(imagecrop.PICTURE_PX),
+            element.uncropped_size(), element.crop)
+        if crop is not None and self._window.document.crop_image(element, crop):
             self._window.canvas.commit()
 
     # --- the X / Y / Print rows and the shared rows -------------------------

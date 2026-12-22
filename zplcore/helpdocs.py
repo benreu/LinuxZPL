@@ -76,6 +76,7 @@ WATCHING = "watching"
 WINDOW_HELP = {
     "label_settings": "resolution#label-size",
     "grid_settings": "view#grid",
+    "crop_image": "image#crop",
     "choose_printer": "printing#choose-printer",
     "print": "printing#print-window",
     "local_fonts": "fonts#which",

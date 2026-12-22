@@ -4612,6 +4612,115 @@ check("an image shows Replace Image, which swaps the file as one undo entry",
       pp._title.text() == "Image" and p_image.image_path == _p_png
       and _pdepth() == _pd + 1, (pp._title.text(), p_image.image_path))
 
+# Crop…, on its own row: the Crop window's OK is one undo entry; Cancel, and
+# an OK that keeps the crop it had, are none
+p_image.x, p_image.y, p_image.width, p_image.height = 10, 10, 40, 40
+pw.canvas.commit()
+pp.sync()
+_p_crop_button = _prow(_PButton, 'crop_image')
+_p_real_crop = qt_dialogs.crop_image_dialog
+_p_asked = []
+def _p_crop_answer(answer):
+    def ask(parent, picture, full, crop):
+        _p_asked.append((picture.size, full, crop))
+        return answer
+    return ask
+try:
+    _pd = _pdepth()
+    qt_dialogs.crop_image_dialog = _p_crop_answer(None)
+    _p_crop_button.click()
+    qt_dialogs.crop_image_dialog = _p_crop_answer(p_image.crop)
+    _prow(_PButton, 'crop_image').click()
+    check("Crop… asks the Crop window about the whole picture, and its Cancel or "
+          "an unchanged OK change nothing",
+          _p_crop_button.isEnabled() and _pdepth() == _pd
+          and _p_asked[0] == ((8, 8), (40.0, 40.0), ImageElement.FULL_CROP),
+          (_pdepth() - _pd, _p_asked))
+    qt_dialogs.crop_image_dialog = _p_crop_answer((0.5, 0.0, 1.0, 1.0))
+    _prow(_PButton, 'crop_image').click()
+    check("its OK crops the image as one undo entry",
+          p_image.crop == (0.5, 0.0, 1.0, 1.0)
+          and (p_image.x, p_image.width) == (30, 20) and _pdepth() == _pd + 1,
+          (p_image.crop, p_image.x, p_image.width, _pdepth() - _pd))
+finally:
+    qt_dialogs.crop_image_dialog = _p_real_crop
+_p_blank = ImageElement(100, 100, 40, 40)
+pdoc.elements.append(_p_blank)
+pdoc.select(_p_blank)
+pp.sync()
+check("an image with no picture can't be cropped",
+      not _prow(_PButton, 'crop_image').isEnabled())
+pdoc.elements.remove(_p_blank)
+pdoc.select(p_image)
+
+# The Crop window itself, driven: its boxes and its picture follow each
+# other, each box goes only as far as leaves a dot, Reset keeps everything,
+# and OK answers the crop.
+from PySide2.QtWidgets import QSpinBox as _CSpin, QLabel as _CLabel
+from zplcore import imagecrop as _ic
+_c_seen = {}
+def _c_drive(steps):
+    def act(tries=[0]):
+        window = QApplication.activeModalWidget()
+        if window is None:
+            tries[0] += 1
+            if tries[0] < 100:
+                QTimer.singleShot(30, act)
+            return
+        steps(window)
+    QTimer.singleShot(30, act)
+
+def _c_spin(window, side):
+    return window.findChild(_CSpin, 'crop_' + side)
+
+def _c_drag(view, start, end):
+    for kind, point in ((QEvent.MouseButtonPress, start), (QEvent.MouseMove, end),
+                        (QEvent.MouseButtonRelease, end)):
+        QApplication.sendEvent(view, QMouseEvent(kind, QPoint(*point), Qt.LeftButton,
+                                                 Qt.LeftButton, Qt.NoModifier))
+
+def _c_steps(window):
+    view = window.findChild(qt_dialogs.CropView, 'crop_view')
+    _c_spin(window, 'left').setValue(50)
+    _c_seen['box'] = (view.trims, window.findChild(_CLabel, 'crop_result').text(),
+                      _c_spin(window, 'right').maximum())
+    scale, origin = view.placement()
+    x, y, w, h = _ic.kept_rect(view.trims, view.full, scale, origin)
+    _c_drag(view, (round(x + w), round(y + h)),
+            (round(x + w - 20 * scale), round(y + h - 10 * scale)))
+    _c_seen['drag'] = (view.trims, [_c_spin(window, side).value()
+                                    for side in ('left', 'top', 'right', 'bottom')])
+    inside = (round(x + w / 2), round(y + h / 2))
+    _c_drag(view, inside, (round(inside[0] - 1000 * scale), inside[1]))
+    _c_seen['move'] = view.trims
+    window.findChild(_PButton, 'crop_reset').click()
+    _c_seen['reset'] = view.trims
+    _c_spin(window, 'top').setValue(25)
+    window.accept()
+
+_c_drive(_c_steps)
+_c_answer = qt_dialogs.crop_image_dialog(None, Image.new('RGB', (400, 100)),
+                                         (200.0, 100.0), ImageElement.FULL_CROP)
+check("Crop window: a box trims the picture and says what is left",
+      _c_seen['box'] == ((50, 0, 0, 0), "Result: 150 \u00d7 100 dots", 149),
+      _c_seen['box'])
+check("Crop window: dragging a corner moves two edges, and the boxes follow",
+      _c_seen['drag'] == ((50, 0, 20, 10), [50, 0, 20, 10]), _c_seen['drag'])
+check("Crop window: the inside moves the kept part whole, as far as the edge",
+      _c_seen['move'] == (0, 0, 70, 10), _c_seen['move'])
+check("Crop window: Reset keeps the whole picture, and OK answers the crop",
+      _c_seen['reset'] == (0, 0, 0, 0) and _c_answer == (0.0, 0.25, 1.0, 1.0),
+      (_c_seen['reset'], _c_answer))
+_c_drive(lambda window: window.accept())
+_c_odd = (0.123456, 0.0, 0.9, 1.0)
+check("Crop window: an untouched OK answers the very crop it was given",
+      qt_dialogs.crop_image_dialog(None, Image.new('RGB', (40, 40)), (203.0, 101.0),
+                                   _c_odd) == _c_odd)
+_c_drive(lambda window: window.reject())
+check("Crop window: Cancel answers nothing",
+      qt_dialogs.crop_image_dialog(None, Image.new('RGB', (40, 40)), (200.0, 100.0),
+                                   ImageElement.FULL_CROP) is None)
+
 # A barcode that draws a placeholder says why under the title, and stops
 # saying so as soon as an edit makes it drawable - both ways by themselves.
 from PySide2.QtWidgets import QLineEdit as _PLine
@@ -13122,6 +13231,8 @@ try:
               lambda: qt_dialogs.label_size_dialog(None, _wh_doc, 203))
     _wh_modal("grid_settings",
               lambda: qt_dialogs.grid_settings_dialog(None, _wh_grid.Grid(), 203))
+    _wh_modal("crop_image", lambda: qt_dialogs.crop_image_dialog(
+        None, Image.new('RGB', (40, 40)), (40.0, 40.0), ImageElement.FULL_CROP))
     _wh_modal("choose_printer", lambda: qt_dialogs.choose_printer_dialog(
         None, Connection.network("10.0.0.1", 9100), 203, "E",
         default=_PW_DEFAULT))
@@ -14594,6 +14705,15 @@ for _pair, _wanted in (((_t_frame, _t_frame2), {'thickness', 'colour', 'rounding
     _found, _wrong = _qt_tips(tw.properties._content)
     _t_shared[type(_pair[0]).__name__] = (sorted(_wanted - set(_found)), _wrong)
     _tip_seen |= set(_found)
+_t_image = ImageElement(30, 30, 40, 40, _pil_image=Image.new('RGB', (40, 40)))
+tdoc.elements.append(_t_image)
+tdoc.select(_t_image)
+tw.properties.sync()
+_t_image_found, _t_image_wrong = _qt_tips(tw.properties._content)
+check("an image's Crop… says what it does",
+      'crop_image' in _t_image_found and not _t_image_wrong,
+      (sorted(_t_image_found), _t_image_wrong))
+_tip_seen |= set(_t_image_found)
 check("two frames', two texts' and two barcodes' shared rows carry their "
       "editors' tips",
       all(not missing and not wrong for missing, wrong in _t_shared.values()),
@@ -14673,6 +14793,9 @@ _t_windows = {
         default=_PW_DEFAULT),
         {'port', 'dpi', 'font_device', 'test_connection', 'use_default',
          'usb_printer', 'usb_refresh', 'save_default'}),
+    'Crop Image': (lambda: qt_dialogs.crop_image_dialog(
+        None, Image.new('RGB', (40, 40)), (40.0, 40.0), ImageElement.FULL_CROP),
+        {'crop_left', 'crop_top', 'crop_right', 'crop_bottom', 'crop_reset'}),
     'Store Graphic As': (lambda: qt_dialogs.store_graphic_dialog(None), {'device'}),
     'Upload Font To': (lambda: qt_dialogs.font_device_dialog(None, 'E'),
                        {'font_device'}),
@@ -15098,8 +15221,8 @@ check("crop: the inside moves the kept part whole and stops at the source's edge
 check("crop: an edge never goes past the source",
       _ic.drag((10, 10, 10, 10), 'tl', -99, -99, _full) == (0, 0, 10, 10))
 _scale = _ic.fit_picture(_full, (150, 400))
-check("crop: the picture is fitted, never enlarged",
-      _scale == 0.5 and _ic.fit_picture(_full, (3000, 3000)) == 1.0, _scale)
+check("crop: the picture is fitted to the window, a small one enlarged",
+      _scale == 0.5 and _ic.fit_picture(_full, (3000, 3000)) == 10.0, _scale)
 check("crop: a press grabs the nearest handle, else the inside, else nothing",
       _ic.handle_at(85, 60, (0, 0, 150, 0), _full, 0.5, (10, 10)) == 'mr'
       and _ic.handle_at(84, 108, (0, 0, 150, 0), _full, 0.5, (10, 10)) == 'br'
