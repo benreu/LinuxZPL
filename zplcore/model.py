@@ -45,6 +45,7 @@ from . import fonts as zpl_fonts
 from . import graphic_store
 from . import graphic_symbols
 from . import graphics
+from . import imagecrop
 from . import transforms as zpl_transforms
 from . import geometry
 from . import symbology as symbologies
@@ -2290,14 +2291,20 @@ STORED_GRAPHIC_DEVICES = tuple(
 class ImageElement(DesignElement):
     """Image element for the designer, rendered from a JPG/PNG file."""
 
+    FULL_CROP = imagecrop.FULL
+
     def __init__(self, x: int = 50, y: int = 50, width: int = 200, height: int = 200,
-                 image_path: str = "", _pil_image=None):
+                 image_path: str = "", _pil_image=None, crop=imagecrop.FULL):
         self.x = x
         self.y = y
         self.width = width
         self.height = height
         self.image_path = image_path
         self.element_type = 'image'
+        # The part of the source the box shows: (left, top, right, bottom),
+        # fractions of the whole source (zplcore/imagecrop.py). A tuple, so
+        # the shallow copy a snapshot takes is already independent.
+        self.crop = imagecrop.normalise(crop)
         self._pil_image = _pil_image  # set when element is decoded from ZPL data
         self._source_image = None     # cached decode of the original
         self._sized_cache = None      # ((w, h), resized image)
@@ -2314,6 +2321,43 @@ class ImageElement(DesignElement):
         self._sized_cache = None
         self._render_cache = None
         self._print_raster = None
+
+    @property
+    def cropped(self) -> bool:
+        return self.crop != imagecrop.FULL
+
+    def replace(self, image_path: str) -> None:
+        """Show another file in the same box: all of it, since a crop is of
+        the picture it was made on."""
+        self.image_path = image_path
+        self._pil_image = None
+        self.crop = imagecrop.FULL
+        self.reload()
+
+    def uncropped_size(self):
+        """The whole source's printed size in dots, at the scale the image
+        prints its kept part: what the box would be with nothing cropped.
+        Floats, (width, height)."""
+        left, top, right, bottom = self.crop
+        return (self.width / (right - left), self.height / (bottom - top))
+
+    def crop_picture(self, max_px: Optional[int] = None):
+        """The whole source, uncropped, as RGB, for the Crop window to show;
+        shrunk to fit `max_px` each way if given. None without a source."""
+        src = self._get_source_image()
+        if src is None:
+            return None
+        picture = src.convert('RGB')
+        if max_px and max(picture.size) > max_px:
+            picture = picture.copy()
+            picture.thumbnail((max_px, max_px), PILImage.LANCZOS)
+        return picture
+
+    def _cache_key(self):
+        """What a rendering depends on, so a cached one is never shown for
+        another size or another crop - undo hands an element's caches to the
+        copy it restores."""
+        return (self.width, self.height, self.crop)
 
     def _get_source_image(self):
         """Decoded source image, cached so redraws do not re-read the file."""
@@ -2339,13 +2383,20 @@ class ImageElement(DesignElement):
         Always from the original source, never from the previous rendering: a
         re-dither of an already dithered bitmap compounds its error.
         """
-        key = (self.width, self.height)
+        key = self._cache_key()
         if self._sized_cache is not None and self._sized_cache[0] == key:
             return self._sized_cache[1]
         src = self._get_source_image()
         if src is None:
             return None
-        sized = src.resize((max(1, self.width), max(1, self.height)), PILImage.LANCZOS)
+        size = (max(1, self.width), max(1, self.height))
+        if self.cropped:
+            left, top, right, bottom = self.crop
+            sized = src.resize(size, PILImage.LANCZOS,
+                               box=(left * src.width, top * src.height,
+                                    right * src.width, bottom * src.height))
+        else:
+            sized = src.resize(size, PILImage.LANCZOS)
         self._sized_cache = (key, sized)
         return sized
 
@@ -2379,10 +2430,10 @@ class ImageElement(DesignElement):
         """print_rgba() passed through a frontend's `convert`, cached by size.
 
         The conversion belongs to the frontend - GdkPixbuf for GTK, QImage for
-        Qt - but the cache belongs here, keyed by the size the bitmap was
-        dithered at, because that is what makes it stale.
+        Qt - but the cache belongs here, keyed by the size and crop the bitmap
+        was dithered at, because that is what makes it stale.
         """
-        key = (self.width, self.height)
+        key = self._cache_key()
         if self._render_cache is not None and self._render_cache[0] == key:
             return self._render_cache[1]
         rgba = self.print_rgba()
@@ -2426,7 +2477,10 @@ class ImageElement(DesignElement):
 
         zpl = self.origin_zpl(offset)
         zpl += f"^FXDESIGNER_PREVIEW:{b64_preview}\n"
-        if self.image_path:
+        # Not for a cropped image: a reopened file loads the path's whole
+        # picture into the box, and nothing in the file says what was cut
+        # off. The preview is the kept part already.
+        if self.image_path and not self.cropped:
             zpl += f"^FXDESIGNER_PATH:{self.image_path}\n"
         # ^FR immediately before ^GF, not right after ^FO - the comment
         # lines above carry no ink and must not sit between the two.
@@ -3056,6 +3110,44 @@ class Document:
         offset = self._stagger(20)
         return self._append(ImageElement(50 + offset, 50 + offset, 200, 200, image_path), at)
 
+    def crop_image(self, element: ImageElement, crop) -> bool:
+        """Keep only `crop` of an image's source, at the scale it prints now.
+
+        The part kept neither grows nor shrinks and stays where it was on the
+        label; the box closes in around it. Widening the crop again grows the
+        box back out the same way, so a crop undone by hand lands where it
+        started. Whatever then hangs off the label is brought back onto it,
+        and shrunk with its shape kept only if it is bigger than the label.
+        False, changing nothing, when the crop is the one it already has.
+        """
+        crop = imagecrop.normalise(crop)
+        if crop == element.crop:
+            return False
+        full_width, full_height = element.uncropped_size()
+        # Where the whole source's top-left corner would print
+        origin_x = element.x - element.crop[0] * full_width
+        origin_y = element.y - element.crop[1] * full_height
+        left, top, right, bottom = crop
+        x0, x1 = round(origin_x + left * full_width), round(origin_x + right * full_width)
+        y0, y1 = round(origin_y + top * full_height), round(origin_y + bottom * full_height)
+        element.x, element.width = x0, max(1, x1 - x0)
+        element.y, element.height = y0, max(1, y1 - y0)
+        element.crop = crop
+        element.reload()
+        self.fit_keeping_shape(element)
+        return True
+
+    def fit_keeping_shape(self, element) -> None:
+        """Bring an element onto the label by moving it, and shrink it, with
+        its proportions kept, only as far as it is bigger than the label."""
+        scale = min(1.0, self.label_width / max(1, element.width),
+                    self.label_height / max(1, element.height))
+        if scale < 1.0:
+            element.width = max(1, min(self.label_width, int(element.width * scale)))
+            element.height = max(1, min(self.label_height, int(element.height * scale)))
+        element.x = max(0, min(element.x, self.label_width - element.width))
+        element.y = max(0, min(element.y, self.label_height - element.height))
+
     def add_stored_graphic_element(self, command: str = 'XG',
                                    device_spec: str = 'R:UNKNOWN.GRF',
                                    at=None) -> StoredGraphicElement:
@@ -3459,7 +3551,7 @@ class Document:
         A shallow copy per element is enough to be independent: everything an
         edit touches is a scalar field, bar the one exception _copy_element
         handles. ImageElement's heavy attributes are either immutable (the
-        decoded source) or caches keyed by (width, height) and replaced
+        decoded source) or caches keyed by (width, height, crop) and replaced
         wholesale, so sharing them between snapshots is safe and saves
         deep-copying decoded images and rendered bitmaps.
 

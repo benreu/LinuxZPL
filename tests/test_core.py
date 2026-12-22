@@ -15071,6 +15071,131 @@ check("Qt panel: undo puts the width back, and the button up",
 _lq_win.unsaved_changes = False
 _lq_win.close()
 
+# --- cropping an image ------------------------------------------------------
+from zplcore import imagecrop as _ic
+
+# The rectangle's arithmetic, shared by both Crop windows
+_full = (300.0, 200.0)
+check("crop: trims become a crop and come back the same dots",
+      _ic.trims_in_dots(_ic.crop_from_trims((30, 20, 45, 0), _full), _full) == (30, 20, 45, 0)
+      and _ic.crop_from_trims((0, 0, 0, 0), _full) == _ic.FULL)
+_odd = (812 * 2 / 3, 1218 * 2 / 3)   # a 300-dot-wide thing shown at 203 dpi's scale
+_odd_back = all(_ic.trims_in_dots(_ic.crop_from_trims((t, t, t, t), _odd), _odd) == (t, t, t, t)
+                for t in range(0, 200, 7))
+check("crop: whole dots survive a full size that is not a whole number of dots", _odd_back)
+check("crop: the trims of an axis always leave a dot",
+      _ic.kept_size((290, 0, 290, 0), _full) == (1, 200)
+      and _ic.clamp((290, 0, 290, 0), _full) == (290, 0, 9, 0))
+check("crop: an edge dragged past the opposite one stops a dot short of it, which stays",
+      _ic.drag((100, 0, 100, 0), 'mr', -500, 0, _full) == (100, 0, 199, 0)
+      and _ic.drag((100, 0, 100, 0), 'ml', 500, 0, _full) == (199, 0, 100, 0))
+check("crop: a corner moves its two edges",
+      _ic.drag((0, 0, 0, 0), 'br', -40, -30, _full) == (0, 0, 40, 30)
+      and _ic.drag((0, 0, 0, 0), 'tl', 40, 30, _full) == (40, 30, 0, 0))
+check("crop: the inside moves the kept part whole and stops at the source's edges",
+      _ic.drag((50, 20, 50, 20), 'move', 30, -5, _full) == (80, 15, 20, 25)
+      and _ic.drag((50, 20, 50, 20), 'move', 999, 999, _full) == (100, 40, 0, 0))
+check("crop: an edge never goes past the source",
+      _ic.drag((10, 10, 10, 10), 'tl', -99, -99, _full) == (0, 0, 10, 10))
+_scale = _ic.fit_picture(_full, (150, 400))
+check("crop: the picture is fitted, never enlarged",
+      _scale == 0.5 and _ic.fit_picture(_full, (3000, 3000)) == 1.0, _scale)
+check("crop: a press grabs the nearest handle, else the inside, else nothing",
+      _ic.handle_at(85, 60, (0, 0, 150, 0), _full, 0.5, (10, 10)) == 'mr'
+      and _ic.handle_at(84, 108, (0, 0, 150, 0), _full, 0.5, (10, 10)) == 'br'
+      and _ic.handle_at(40, 60, (0, 0, 150, 0), _full, 0.5, (10, 10)) == 'move'
+      and _ic.handle_at(140, 60, (0, 0, 150, 0), _full, 0.5, (10, 10)) is None
+      and _ic.handle_at(10, 10, (0, 0, 0, 0), _full, 0.5, (10, 10)) == 'tl')
+check("crop: a crop out of range or turned inside out is none at all",
+      _ic.normalise((0.5, 0, 0.4, 1)) == _ic.FULL and _ic.normalise((-1, 0, 2, 1)) == _ic.FULL
+      and _ic.normalise('x') == _ic.FULL)
+
+# Black on the left half, white on the right, 400 x 100, stretched into a
+# 200 x 100 box: two source pixels to a dot across, one down.
+_csrc = Image.new('RGB', (400, 100), (255, 255, 255))
+_csrc.paste((0, 0, 0), (0, 0, 200, 100))
+cd = Document(812, 1218, dpi=203)
+cim = ImageElement(50, 60, 200, 100, _pil_image=_csrc)
+cd.elements.append(cim)
+_before = cd.snapshot()
+_crop = _ic.crop_from_trims((100, 10, 0, 30), cim.uncropped_size())
+check("cropping an image keeps its scale and leaves the kept part where it was",
+      cd.crop_image(cim, _crop)
+      and (cim.x, cim.y, cim.width, cim.height) == (150, 70, 100, 60)
+      and cim.uncropped_size() == (200.0, 100.0),
+      (cim.x, cim.y, cim.width, cim.height, cim.uncropped_size()))
+check("the kept part is what prints: the right half's white, not a squeezed whole",
+      cim.get_print_bitmap().size == (100, 60)
+      and cim.get_print_bitmap().getextrema() == (255, 255))
+check("cropping to the crop it has changes nothing", not cd.crop_image(cim, _crop))
+cd.crop_image(cim, _ic.FULL)
+check("uncropping grows the box back out to where it began",
+      (cim.x, cim.y, cim.width, cim.height, cim.crop) == (50, 60, 200, 100, _ic.FULL),
+      (cim.x, cim.y, cim.width, cim.height))
+cd.crop_image(cim, _crop)
+_after = cd.snapshot()
+cd.restore(_before)
+_was = cd.elements[0]
+check("undo gives back the box, the crop and the picture",
+      (_was.x, _was.width, _was.crop) == (50, 200, _ic.FULL)
+      and _was.get_print_bitmap().getextrema() == (0, 255))
+cd.restore(_after)
+_now = cd.elements[0]
+check("and redo the cropped one",
+      (_now.x, _now.width, _now.crop) == (150, 100, _crop)
+      and _now.get_print_bitmap().getextrema() == (255, 255))
+
+# Off the label: an image against the right edge, cropped on its left and
+# then uncropped, is pushed back onto the label rather than over the edge;
+# one whose whole source is bigger than the label is shrunk to fit, its
+# shape kept.
+ed = Document(400, 300, dpi=203)
+eim = ImageElement(0, 0, 200, 100, _pil_image=_csrc)
+ed.elements.append(eim)
+ed.crop_image(eim, _ic.crop_from_trims((100, 0, 0, 0), eim.uncropped_size()))
+eim.x = 300
+ed.crop_image(eim, _ic.FULL)
+check("an uncrop that would run off the label is moved back onto it",
+      (eim.x, eim.width) == (200, 200), (eim.x, eim.width))
+# 100 x 100 dots showing a tenth across and half down: a 1000 x 200 whole
+big = ImageElement(0, 0, 100, 100, _pil_image=_csrc, crop=(0.0, 0.0, 0.1, 0.5))
+ed.elements.append(big)
+ed.crop_image(big, _ic.FULL)
+check("one bigger than the label is shrunk to fit it, keeping its shape",
+      (big.x, big.y, big.width, big.height) == (0, 0, 400, 80),
+      (big.x, big.y, big.width, big.height))
+
+# Saved: the cropped dots, the kept part as the preview, and no path - the
+# file at the path is the whole picture, and nothing in ZPL says what was
+# cut off it.
+_cdir = tempfile.mkdtemp()
+_cpng = os.path.join(_cdir, 'halves.png')
+_csrc.save(_cpng)
+sd = Document(812, 1218, dpi=203)
+sim = sd.add_image_element(_cpng)
+sim.x, sim.y, sim.width, sim.height = 40, 40, 200, 100
+check("an uncropped image still saves where its file is", '^FXDESIGNER_PATH:' in sim.to_zpl())
+sd.crop_image(sim, _ic.crop_from_trims((100, 0, 0, 0), sim.uncropped_size()))
+_szpl = sim.to_zpl()
+check("a cropped image saves no path, and its ^GF is the kept part's width",
+      '^FXDESIGNER_PATH:' not in _szpl and '^FXDESIGNER_PREVIEW:' in _szpl
+      and ',13,' in _szpl.split('^GFA')[1].split('\n')[0], _szpl.split('^GFA')[1][:30])
+_sdoc, _ = zpl_parser.parse_zpl(sd.to_zpl())
+_sback = [el for el in _sdoc.elements if isinstance(el, ImageElement)][0]
+check("reopened, it is the cropped picture at its printed size, with the same dots",
+      not _sback.image_path and _sback.crop == _ic.FULL
+      and (_sback.x, _sback.width, _sback.height) == (140, 100, 100)
+      and _sback.get_print_bitmap().tobytes() == sim.get_print_bitmap().tobytes(),
+      (_sback.image_path, _sback.x, _sback.width))
+_other = os.path.join(_cdir, 'other.png')
+Image.new('RGB', (10, 10), (0, 0, 0)).save(_other)
+sim.replace(_other)
+check("replacing the picture shows all of the new one, in the same box",
+      sim.image_path == _other and sim.crop == _ic.FULL
+      and (sim.x, sim.width) == (140, 100) and '^FXDESIGNER_PATH:' in sim.to_zpl())
+check("the Crop window's picture is the whole source, shrunk to fit if asked",
+      cim.crop_picture().size == (400, 100) and cim.crop_picture(200).size == (200, 50))
+
 print()
 print(("ALL CHECKS PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
 sys.exit(1 if fails else 0)
