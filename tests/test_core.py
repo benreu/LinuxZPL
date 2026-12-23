@@ -15840,6 +15840,34 @@ else:
           and (_pbroken_kept.image_path, _pbroken_kept.page, _pbroken_kept.crop,
                _pbroken_kept.width, _pbroken_kept.height) == _pbroken_before)
 
+    # pdftoppm and pdfinfo found on PATH but not programs count as missing,
+    # rather than letting a PDF through to an image with no picture
+    _fake_dir = tempfile.mkdtemp(prefix="linuxzpl-fakepoppler-")
+    for _name in _pp.PROGRAMS:
+        _fake = os.path.join(_fake_dir, _name)
+        with open(_fake, 'w') as _f:
+            _f.write("not a program\n")
+        os.chmod(_fake, 0o755)
+    _real_path = os.environ.get('PATH', '')
+    _fake_doc = Document(812, 1218, dpi=203)
+    _fake_err = None
+    os.environ['PATH'] = _fake_dir
+    try:
+        _fake_on = _pp.available()
+        try:
+            _fake_doc.add_image_element(_pdfs['label'])
+        except _pp.PopplerMissing as _e:
+            _fake_err = _e
+    finally:
+        os.environ['PATH'] = _real_path
+        _pp._pages.clear()
+    check("poppler-utils on PATH that won't run counts as missing: adding a PDF raises "
+          "PopplerMissing, saying so, and adds nothing",
+          not _fake_on and str(_fake_err) == _pp.MISSING and "won't run" in _pp.MISSING
+          and _fake_doc.elements == [], (_fake_on, _fake_err))
+    check("and with PATH finding the real ones again, they count as there",
+          _pp.available() and _fake_doc.image_problem(_pdfs['label']) is None)
+
 # --- an image's proportions: Lock Ratio, and Actual Size ---------------------
 from zplcore import properties as _lk_props
 _lk_dir = tempfile.mkdtemp(prefix="linuxzpl-lock-")

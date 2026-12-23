@@ -5,7 +5,8 @@ one. Both are run as programs, so the core needs no PDF library and both
 frontends share one way of drawing a page. Without them a PDF can't be
 used, and `MISSING` says what to install: adding a PDF as an image, or
 putting one into an image, raises PopplerMissing (`require`) rather than
-leaving an image with no picture.
+leaving an image with no picture. They count as there only if they run, not
+merely if they are on PATH (`available`).
 
 A page is measured as a PDF viewer shows it: its crop box, turned by its
 /Rotate. pdfinfo gives the crop box before the turn, and pdftoppm is told
@@ -35,7 +36,7 @@ from PIL import Image
 from . import imagecrop
 
 MISSING = ("Using a PDF needs poppler-utils (pdftoppm and pdfinfo), "
-           "which aren't installed. On Debian or Ubuntu: "
+           "which aren't installed or won't run. On Debian or Ubuntu: "
            "sudo apt install poppler-utils")
 
 
@@ -52,9 +53,36 @@ DRAW_SECONDS = 60
 POINTS_PER_INCH = 72.0
 
 
+PROGRAMS = ('pdftoppm', 'pdfinfo')
+
+# available()'s last answer: (what it was for, the answer)
+_runs = None
+
+
 def available() -> bool:
-    """Whether the poppler-utils programs this needs are on PATH."""
-    return bool(shutil.which('pdftoppm') and shutil.which('pdfinfo'))
+    """Whether the poppler-utils programs this needs are on PATH and run:
+    each is asked its version, so one that is found but isn't a program,
+    or fails, counts as missing. The answer is kept until PATH finds other
+    programs, or the ones it found change (a reinstall)."""
+    global _runs
+    found = [shutil.which(name) for name in PROGRAMS]
+    if not all(found):
+        return False
+    try:
+        key = tuple((path, os.stat(path).st_mtime_ns) for path in found)
+    except OSError:
+        return False
+    if _runs is None or _runs[0] != key:
+        _runs = (key, all(_runs_ok(path) for path in found))
+    return _runs[1]
+
+
+def _runs_ok(path: str) -> bool:
+    try:
+        done = subprocess.run([path, '-v'], capture_output=True, timeout=INFO_SECONDS)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
 
 
 def is_pdf(path: str) -> bool:
