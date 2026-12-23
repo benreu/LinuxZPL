@@ -3,7 +3,9 @@
 pdfinfo says how many pages a PDF has and how big each is; pdftoppm draws
 one. Both are run as programs, so the core needs no PDF library and both
 frontends share one way of drawing a page. Without them a PDF can't be
-used, and `MISSING` says what to install.
+used, and `MISSING` says what to install: adding a PDF as an image, or
+putting one into an image, raises PopplerMissing (`require`) rather than
+leaving an image with no picture.
 
 A page is measured as a PDF viewer shows it: its crop box, turned by its
 /Rotate. pdfinfo gives the crop box before the turn, and pdftoppm is told
@@ -36,6 +38,15 @@ MISSING = ("Using a PDF needs poppler-utils (pdftoppm and pdfinfo), "
            "which aren't installed. On Debian or Ubuntu: "
            "sudo apt install poppler-utils")
 
+
+class PopplerMissing(RuntimeError):
+    """A PDF was given to be drawn, and poppler-utils isn't installed to
+    draw it. Its message is `MISSING`, which says what to install."""
+
+    def __init__(self, message: str = MISSING):
+        super().__init__(message)
+
+
 INFO_SECONDS = 15
 DRAW_SECONDS = 60
 POINTS_PER_INCH = 72.0
@@ -54,6 +65,13 @@ def is_pdf(path: str) -> bool:
             return b'%PDF-' in f.read(1024)
     except OSError:
         return False
+
+
+def require(path: str) -> None:
+    """Raise PopplerMissing if `path` is a PDF and poppler-utils isn't
+    there to draw it. Any other file, readable or not, passes."""
+    if is_pdf(path) and not available():
+        raise PopplerMissing()
 
 
 class Page(NamedTuple):

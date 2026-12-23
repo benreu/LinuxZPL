@@ -3216,7 +3216,11 @@ class Document:
         """An image of a file: a JPEG or PNG in a 200-dot box, or the part
         `crop` keeps of page `page` of a PDF at its actual size - an inch of
         the page an inch of label - shrunk, its shape kept, only if it is
-        bigger than the label."""
+        bigger than the label.
+
+        A PDF without poppler-utils installed raises pdfpage.PopplerMissing,
+        adding nothing."""
+        pdfpage.require(image_path)
         offset = self._stagger(20)
         element = ImageElement(50 + offset, 50 + offset, 200, 200, image_path,
                                crop=crop, page=page, ratio_locked=True)
@@ -3310,7 +3314,11 @@ class Document:
         only `crop` of it as cropping does: at the scale the box gives it.
         Into the box as it is, stretched to fill it - or, with the image's
         proportions locked, as wide as the box and as tall as the new
-        picture's shape makes it, shrunk if that is bigger than the label."""
+        picture's shape makes it, shrunk if that is bigger than the label.
+
+        A PDF without poppler-utils installed raises pdfpage.PopplerMissing,
+        changing nothing."""
+        pdfpage.require(path)
         element.replace(path, page)
         if element.ratio_locked:
             element.height = element.natural_height(element.width)

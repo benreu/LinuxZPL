@@ -15535,6 +15535,51 @@ def _black_bbox(image):
     return image.convert('L').point(lambda v: 255 - v).getbbox()
 
 
+# Without poppler-utils the core refuses a PDF rather than adding an image
+# with no picture; a program using it as a library is told what to install.
+# Run whether or not poppler-utils is here, by hiding it.
+_nodir = tempfile.mkdtemp(prefix="linuxzpl-nopoppler-")
+_nopdf = os.path.join(_nodir, 'page.pdf')
+with open(_nopdf, 'wb') as _f:
+    _f.write(b'%PDF-1.4\n%%EOF\n')
+_nopng = os.path.join(_nodir, 'picture.png')
+Image.new('RGB', (40, 20), (0, 0, 0)).save(_nopng)
+_nodoc = Document(400, 300)
+_real_available = _pp.available
+_pp.available = lambda: False
+try:
+    _noerr = None
+    try:
+        _nodoc.add_image_element(_nopdf)
+    except _pp.PopplerMissing as _e:
+        _noerr = _e
+    check("without poppler-utils, adding a PDF as an image raises PopplerMissing, "
+          "a RuntimeError saying what to install, and adds nothing",
+          isinstance(_noerr, RuntimeError) and str(_noerr) == _pp.MISSING
+          and _nodoc.elements == [], (_noerr, _nodoc.elements))
+    _nokept = _nodoc.add_image_element(_nopng)
+    _nobefore = (_nokept.image_path, _nokept.page, _nokept.crop, _nokept.x,
+                 _nokept.y, _nokept.width, _nokept.height)
+    _noerr = None
+    try:
+        _nodoc.replace_image(_nokept, _nopdf)
+    except _pp.PopplerMissing as _e:
+        _noerr = _e
+    check("without poppler-utils, putting a PDF into an image raises "
+          "PopplerMissing and leaves the image as it was",
+          str(_noerr) == _pp.MISSING
+          and (_nokept.image_path, _nokept.page, _nokept.crop, _nokept.x, _nokept.y,
+               _nokept.width, _nokept.height) == _nobefore, (_noerr, _nobefore))
+    check("without poppler-utils, JPEG and PNG images are added as before",
+          _nodoc.elements == [_nokept] and _nokept.has_picture()
+          and (_nokept.width, _nokept.height) == (200, 100))
+finally:
+    _pp.available = _real_available
+check("with poppler-utils, require lets a PDF through, and any other file always",
+      _pp.require(_nopng) is None
+      and (not _pp.available() or _pp.require(_nopdf) is None))
+
+
 if not _pp.available():
     print("SKIPPED: PDF pages - poppler-utils (pdftoppm, pdfinfo) is not installed")
 else:

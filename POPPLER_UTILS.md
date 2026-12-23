@@ -49,29 +49,35 @@ The embedded windows check for poppler-utils. When given a PDF, + Image and
 Replace Image show a message naming the package to install
 (`zplcore.pdfpage.MISSING`) and change nothing.
 
-**The core API doesn't check.** Without poppler-utils, calling
-`Document.add_image_element(path_to_pdf)` doesn't raise an error. It adds an
-image of 200 × 200 dots with no picture. That image draws nothing and writes
-nothing to the ZPL. Check before you call it:
+In code, `Document.add_image_element` and `Document.replace_image` raise
+`zplcore.pdfpage.PopplerMissing` when given a PDF without poppler-utils.
+Nothing is added and the image is left as it was. `PopplerMissing` is a
+`RuntimeError` whose message is `pdfpage.MISSING`, so it can be shown to the
+person as it is:
 
 ```python
 from zplcore import pdfpage
 
-if pdfpage.is_pdf(path) and not pdfpage.available():
-    raise RuntimeError(pdfpage.MISSING)
-element = document.add_image_element(path)
+try:
+    element = document.add_image_element(path)
+except pdfpage.PopplerMissing as error:
+    show_message(str(error))
 ```
 
-`pdfpage.available()` is true when both `pdftoppm` and `pdfinfo` are on `PATH`.
-`pdfpage.is_pdf(path)` reads the start of the file, so it doesn't depend on
-the file's name.
+To find out before offering PDFs at all, `pdfpage.available()` is true when
+both `pdftoppm` and `pdfinfo` are on `PATH`. `pdfpage.require(path)` raises
+`PopplerMissing` on its own, for a PDF only. Both it and `pdfpage.is_pdf(path)`
+read the start of the file, so a PDF is caught whatever it's called.
+
+A PDF that poppler-utils can't read, because it's damaged or locked, doesn't
+raise. It's added as an image with no picture, the same as a damaged JPEG.
 
 ## Running it in your program
 
 Each page is measured with `pdfinfo` and drawn with `pdftoppm`, run as a
 subprocess in the calling thread. A call waits up to 15 seconds for `pdfinfo`
 and 60 seconds for `pdftoppm`. If either fails or runs out of time, the page
-gives no picture, the same as when the tools are missing.
+gives no picture, the same as a damaged PDF.
 
 LinuxZPL's own test suites skip their PDF checks when poppler-utils is
 missing, and print a line saying so. Install it in CI if PDFs matter to your

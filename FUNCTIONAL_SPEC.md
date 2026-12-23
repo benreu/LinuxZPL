@@ -795,8 +795,10 @@ picture, with the same dots, that a resize dithers from its preview.
 The page is measured and drawn by poppler-utils' `pdfinfo` and `pdftoppm`,
 run as programs with a time limit (15 s to measure, 60 s to draw). Without
 them a PDF chosen in + Image or Replace Image gives a message naming the
-package and changes nothing. A PDF they cannot read or draw is an image with
-no picture, as a damaged JPEG is.
+package and changes nothing; in the core, adding a PDF as an image or putting
+one into an image raises `pdfpage.PopplerMissing`, its message that same one,
+and changes nothing (POPPLER_UTILS.md). A PDF they cannot read or draw is an
+image with no picture, as a damaged JPEG is.
 
 ---
 
