@@ -2565,7 +2565,7 @@ def crop_image_dialog(parent, picture, full, crop, pages=None):
 
 def image_usable(parent, document, path) -> bool:
     """False, having said why, for a file an image can't draw: damaged,
-    locked, not a picture, or a PDF without poppler-utils to draw it
+    locked, not a picture, or a PDF with nothing to draw it
     (Document.image_problem). True for one it can."""
     problem = document.image_problem(path)
     if problem is None:

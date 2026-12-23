@@ -2305,7 +2305,7 @@ def _unreadable_reason(path: str, page: int) -> str:
         count = pdfpage.page_count(path)
         if count and page > count:
             return f"{name} has no page {page}."
-        return (f"poppler-utils can't read {name}: it may be damaged, "
+        return (f"{name} isn't a PDF LinuxZPL can read: it may be damaged, "
                 "or locked with a password.")
     return f"{name} isn't a picture LinuxZPL can read, or it is damaged."
 
@@ -3239,8 +3239,9 @@ class Document:
         bigger than the label.
 
         A file it can't draw adds nothing and raises, saying why: a PDF
-        without poppler-utils installed pdfpage.PopplerMissing, and any other
-        UnreadableImage (image_problem). Both are RuntimeErrors."""
+        with nothing to draw it - by default, poppler-utils not installed -
+        pdfpage.PopplerMissing, and any other UnreadableImage
+        (image_problem). Both are RuntimeErrors."""
         element = ImageElement(50, 50, 200, 200, image_path,
                                crop=crop, page=page, ratio_locked=True)
         # The element is its own check, so the picture it decodes stays
@@ -3315,8 +3316,8 @@ class Document:
 
     @staticmethod
     def _require_picture(path: str, page: int = 1, element=None) -> None:
-        """Raise pdfpage.PopplerMissing for a PDF poppler-utils isn't there
-        to draw, or UnreadableImage for any file with no picture to draw:
+        """Raise pdfpage.PopplerMissing for a PDF with no engine there to
+        draw it, or UnreadableImage for any file with no picture to draw:
         what ImageElement.has_picture decides, so a file is refused exactly
         when it would draw as a broken image. `element`, if given, is an
         image of that file to ask."""

@@ -104,7 +104,8 @@ disagree.
 - optional: `apt install poppler-utils`, whose `pdftoppm` and `pdfinfo` draw a
   PDF page as an image; without it + Image and Replace Image say so when given
   a PDF, and JPEG and PNG work as before. A program that uses LinuxZPL as a
-  library must install it itself: see [POPPLER_UTILS.md](POPPLER_UTILS.md)
+  library must install it itself, or give LinuxZPL its own way to draw PDF
+  pages: see [POPPLER_UTILS.md](POPPLER_UTILS.md)
 - **one** GUI toolkit:
   - GTK: `apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0`
   - Qt: `apt install python3-pyside2.qtcore python3-pyside2.qtgui python3-pyside2.qtwidgets`
@@ -151,9 +152,14 @@ F1 inside it, opens the page about that window.
 ### From Python
 
 `pip install -e .` makes the core importable. No GUI toolkit is needed.
-pip can't install poppler-utils, which draws PDF pages: a program using
-LinuxZPL as a library installs it itself, as
-[POPPLER_UTILS.md](POPPLER_UTILS.md) describes.
+pip can't install poppler-utils, which draws PDF pages. A program using
+LinuxZPL as a library either installs it itself or gives LinuxZPL a PDF engine
+of its own, as [POPPLER_UTILS.md](POPPLER_UTILS.md) describes:
+
+```python
+from zplcore import pdfpage
+pdfpage.set_engine(MyEngine())      # a pdfpage.PdfEngine; None for poppler-utils
+```
 
 ```python
 from zplcore import Label           # also: from linuxzpl import Label
@@ -197,9 +203,9 @@ a save would not keep.
 A program can open the designer as one of its own windows -
 `qtui.window.ZPLDesignerWindow` or `gtkui.window.ZPLViewerWindow` - and keep
 its labels somewhere other than in files. Both windows take the same calls,
-and with none of them made the window behaves as it does on its own. The
-program must install poppler-utils for + Image to take PDFs: see
-[POPPLER_UTILS.md](POPPLER_UTILS.md).
+and with none of them made the window behaves as it does on its own. For + Image
+to take PDFs, the program must install poppler-utils or give LinuxZPL its own
+PDF engine: see [POPPLER_UTILS.md](POPPLER_UTILS.md).
 
 ```python
 from zplcore.embedding import DocumentHandler
@@ -403,6 +409,8 @@ covers the GTK element editors, which nothing else reaches.
 against both frontends. Those three need a display: they run under `xvfb-run` (`apt install xvfb`), so their windows stay
 off your screen, and use `$DISPLAY` when there is no xvfb.
 `LINUXZPL_TEST_DISPLAY=real ./tests/run.sh` puts them on `$DISPLAY` to watch.
+`python3 tests/check_pdf_engine.py mymodule:MyEngine` runs `test_core.py`'s PDF
+checks on a PDF engine of your own ([POPPLER_UTILS.md](POPPLER_UTILS.md)).
 
 ## ZPL Commands Supported
 
