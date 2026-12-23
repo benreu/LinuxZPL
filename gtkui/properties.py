@@ -24,7 +24,6 @@ command, click or undo before something else can act on the edited elements.
 Escape throws the burst in progress away instead.
 """
 
-from pathlib import Path
 
 import gi
 gi.require_version('Gtk', '3.0')
@@ -523,14 +522,14 @@ class PropertiesPanel(Gtk.Box):
 
     def _image_row(self, element):
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        name = Gtk.Label(label=Path(element.image_path).name if element.image_path
-                         else "(no file)", xalign=0)
+        name = Gtk.Label(label=element.file_label(), xalign=0)
         name.set_name("image_path")
         name.set_ellipsize(3)       # PANGO_ELLIPSIZE_END: a long name gives way
         name.set_tooltip_text(element.image_path or "")
         row.pack_start(name, True, True, 0)
         button = Gtk.Button(label="Replace Image…")
         button.set_name("replace_image")
+        gtk_editors.set_tip(button, 'replace_image')
         button.connect("clicked", lambda _b: self._replace_image(element))
         row.pack_start(button, False, False, 0)
         return row

@@ -329,8 +329,9 @@ class DesignCanvas(Gtk.DrawingArea):
     def add_barcode_element(self, at=None):
         return self._added(self.document.add_barcode_element(at=at))
 
-    def add_image_element(self, image_path: str, at=None):
-        return self._added(self.document.add_image_element(image_path, at=at))
+    def add_image_element(self, image_path: str, at=None, **page_and_crop):
+        return self._added(self.document.add_image_element(image_path, at=at,
+                                                           **page_and_crop))
 
     def add_stored_graphic_element(self, command: str = 'XG',
                                    device_spec: str = 'R:UNKNOWN.GRF', at=None):

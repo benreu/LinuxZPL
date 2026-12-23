@@ -1028,6 +1028,150 @@ _c_dialog, _c_finish = gtk_main._build_crop_dialog(
 check("GTK Crop window: Cancel answers nothing",
       _c_finish(Gtk.ResponseType.CANCEL) is None)
 
+# A PDF's pages: a Page row for several, each page its own size, another
+# page starting uncropped, and OK answering the crop and the page
+import pdf_samples
+_c_dialog, _c_finish = gtk_main._build_pdf_part_dialog(pw, pdf_samples.FakePages(3))
+_ppump()
+_c_named = {w.get_name(): w for w in gtk_props._descendants(_c_dialog)}
+_c_view, _c_page = _c_named['crop_view'], _c_named['crop_page']
+_c_of = [w.get_text() for w in gtk_props._descendants(_c_dialog)
+         if isinstance(w, Gtk.Label) and w.get_text().startswith("of ")]
+_c_adjust = _c_page.get_adjustment()
+check("GTK Crop window: a PDF of several pages has a Page row, from 1 to how many",
+      (int(_c_adjust.get_lower()), int(_c_adjust.get_upper()), _c_page.get_value_as_int(),
+       _c_of) == (1, 3, 1, ["of 3"]), (_c_adjust.get_upper(), _c_of))
+_c_named['crop_left'].set_value(10)
+_c_page.set_value(2)
+check("GTK Crop window: another page shows at its own size, uncropped",
+      (_c_view.trims, _c_view.full, _c_named['crop_result'].get_text(),
+       int(_c_named['crop_right'].get_adjustment().get_upper()))
+      == ((0, 0, 0, 0), (200.0, 50.0), "Result: 200 \u00d7 50 dots", 199),
+      (_c_view.trims, _c_view.full, _c_named['crop_result'].get_text()))
+_c_named['crop_bottom'].set_value(5)
+_c_answer = _c_finish(Gtk.ResponseType.OK)
+check("GTK Crop window: OK answers the crop of the page chosen, and the page",
+      _c_answer == ((0.0, 0.0, 1.0, 0.9), 2), _c_answer)
+_c_dialog, _c_finish = gtk_main._build_pdf_part_dialog(pw, pdf_samples.FakePages(1))
+_c_one_page = [w for w in gtk_props._descendants(_c_dialog) if w.get_name() == 'crop_page']
+check("GTK Crop window: a PDF of one page has no Page row, and an untouched OK "
+      "answers it whole",
+      not _c_one_page and _c_finish(Gtk.ResponseType.OK) == (_PImage.FULL_CROP, 1))
+_c_dialog, _c_finish = gtk_main._build_pdf_part_dialog(pw, pdf_samples.FakePages(3, 2))
+check("GTK Crop window: Cancel over a PDF's pages answers nothing",
+      _c_finish(Gtk.ResponseType.CANCEL) is None)
+
+# + Image and Replace Image with a PDF, in a window of their own
+_q_filters = []
+_q_real_run = Gtk.FileChooserDialog.run
+Gtk.FileChooserDialog.run = lambda self: (
+    _q_filters.append([f.get_name() for f in self.list_filters()]),
+    Gtk.ResponseType.CANCEL)[1]
+try:
+    pw._choose_image_file("Load Image")
+finally:
+    Gtk.FileChooserDialog.run = _q_real_run
+check("GTK + Image and Replace Image offer PDFs alongside pictures",
+      len(_q_filters) == 1 and '*.pdf' in _q_filters[0][0] and '*.png' in _q_filters[0][0],
+      _q_filters)
+from zplcore import pdfpage as _qpp
+if not _qpp.available():
+    print("SKIPPED: adding PDF pages in the GTK window - poppler-utils is not installed")
+else:
+    _qpdfs = pdf_samples.make(tempfile.mkdtemp(prefix="linuxzpl-gpdf-"))
+    _qw = ZPLViewerWindow()
+    _qw._save_settings = lambda *a: None
+    _qdoc = _qw.design_canvas.document
+    _q_file = [None]
+    _q_asked = []
+    _q_answer = [None]
+    def _q_choose_part(parent, pages):
+        _q_asked.append((pages.count, pages.page, pages.full(pages.page)))
+        return _q_answer[0]
+    _qw._choose_image_file = lambda title: _q_file[0]
+    _q_real_part = gtk_main._choose_pdf_part
+    gtk_main._choose_pdf_part = _q_choose_part
+    def _q_add(name, answer=None):
+        """+ Image with a sample PDF: (what the Crop window was asked, the
+        element added or None, undo entries made)."""
+        del _q_asked[:]
+        _q_file[0], _q_answer[0] = _qpdfs[name], answer
+        before, depth = list(_qdoc.elements), len(_qw._undo_stack)
+        _qw.on_add_image_clicked(None)
+        added = [el for el in _qdoc.elements if el not in before]
+        return (list(_q_asked), added[0] if added else None,
+                len(_qw._undo_stack) - depth)
+    def _q_name():
+        _ppump()
+        return next(w for w in gtk_props._descendants(_qw.properties._area)
+                    if w.get_name() == 'image_path').get_text()
+    try:
+        _q_asked_, _q_el, _q_steps = _q_add('label')
+        check("GTK + Image: a PDF page that fits goes on at its actual size, "
+              "with no window first",
+              not _q_asked_ and _q_steps == 1
+              and (_q_el.width, _q_el.height, _q_el.page) == (812, 1218, 1),
+              (_q_asked_, _q_el and (_q_el.width, _q_el.height)))
+        _q_asked_, _q_el, _q_steps = _q_add('letter', None)
+        check("GTK + Image: a page bigger than the label opens the Crop window "
+              "at actual size, and its Cancel adds nothing",
+              [(a[0], a[1], tuple(round(v, 6) for v in a[2])) for a in _q_asked_]
+              == [(1, 1, (1725.5, 2233.0))] and _q_el is None and _q_steps == 0,
+              (_q_asked_, _q_el, _q_steps))
+        _q_kept = (0.5 / 8.5, 0.5 / 11, 4.5 / 8.5, 6.5 / 11)
+        _q_asked_, _q_el, _q_steps = _q_add('letter', (_q_kept, 1))
+        check("GTK + Image: its OK adds the part kept, at its actual size",
+              _q_el is not None and _q_el.crop == _q_kept and _q_steps == 1
+              and (_q_el.width, _q_el.height) == (812, 1218),
+              _q_el and (_q_el.crop, _q_el.width, _q_el.height))
+        _q_asked_, _q_el, _q_steps = _q_add('pages', (_PImage.FULL_CROP, 2))
+        check("GTK + Image: a PDF of several pages asks which, and adds that one",
+              [a[:2] for a in _q_asked_] == [(3, 1)] and _q_steps == 1
+              and (_q_el.page, _q_el.width, _q_el.height) == (2, 609, 406),
+              (_q_asked_, _q_el and (_q_el.page, _q_el.width, _q_el.height)))
+
+        # Replace Image: the box stays, and a page is chosen
+        _q_el.x, _q_el.y, _q_el.width, _q_el.height = 20, 30, 300, 200
+        _qw.on_canvas_changed()
+        del _q_asked[:]
+        _q_file[0] = _qpdfs['pages']
+        _q_answer[0] = (_ic.crop_from_trims((0, 0, 100, 0), (300.0, 200.0)), 3)
+        _q_depth = len(_qw._undo_stack)
+        _qw.replace_image(_q_el)
+        _q_named = _q_name()
+        check("GTK Replace Image: a PDF of several pages asks which, measured in the "
+              "box, and crops it there as one undo entry",
+              [(a[0], a[2]) for a in _q_asked] == [(3, (300.0, 200.0))]
+              and (_q_el.page, _q_el.x, _q_el.y, _q_el.width, _q_el.height) == (3, 20, 30, 200, 200)
+              and len(_qw._undo_stack) == _q_depth + 1 and _q_named == "pages.pdf, page 3",
+              (_q_asked, (_q_el.page, _q_el.x, _q_el.y, _q_el.width, _q_el.height), _q_named))
+        del _q_asked[:]
+        _q_file[0] = _qpdfs['label']
+        _qw.replace_image(_q_el)
+        check("GTK Replace Image: a PDF of one page goes straight into the box, whole",
+              not _q_asked and (_q_el.page, _q_el.crop, _q_el.width, _q_el.height)
+              == (1, _PImage.FULL_CROP, 200, 200) and _q_name() == "label.pdf",
+              (_q_asked, _q_el.page, _q_el.width))
+
+        # Without poppler-utils, a PDF says what to install and adds nothing
+        _q_warned = []
+        _q_real_available = _qpp.available
+        _qpp.available = lambda: False
+        _qw._warn_pdf_missing = lambda: _q_warned.append(_qpp.MISSING)
+        try:
+            _q_asked_, _q_added, _q_steps = _q_add('label')
+            _q_file[0] = _qpdfs['pages']
+            _q_before = (_q_el.image_path, len(_qw._undo_stack))
+            _qw.replace_image(_q_el)
+        finally:
+            _qpp.available = _q_real_available
+        check("GTK: without poppler-utils, a PDF says what to install, and neither "
+              "+ Image nor Replace Image changes anything",
+              _q_warned == [_qpp.MISSING] * 2 and _q_added is None and _q_steps == 0
+              and (_q_el.image_path, len(_qw._undo_stack)) == _q_before, _q_warned)
+    finally:
+        gtk_main._choose_pdf_part = _q_real_part
+
 # A barcode that draws a placeholder says why under the title, and stops
 # saying so as soon as an edit makes it drawable - both ways by themselves.
 # The Qt half is in test_core.
@@ -3980,8 +4124,8 @@ tdoc.elements.append(_t_image)
 tdoc.select(_t_image)
 tw.properties.sync()
 _t_image_found, _t_image_wrong = _gtk_tips(tw.properties)
-check("GTK: an image's Crop… says what it does",
-      'crop_image' in _t_image_found and not _t_image_wrong,
+check("GTK: an image's Replace Image… and Crop… say what they do",
+      {'replace_image', 'crop_image'} <= set(_t_image_found) and not _t_image_wrong,
       (sorted(_t_image_found), _t_image_wrong))
 _tip_seen |= set(_t_image_found)
 check("GTK: two frames', two texts' and two barcodes' shared rows carry "
@@ -4033,6 +4177,14 @@ _t_found, _t_wrong = _gtk_tips(_c_dialog)
 _c_wanted = {'crop_left', 'crop_top', 'crop_right', 'crop_bottom', 'crop_reset'}
 if set(_t_found) != _c_wanted or _t_wrong:
     _t_window_tips['Crop Image'] = (sorted(set(_t_found) ^ _c_wanted), _t_wrong)
+_tip_seen |= set(_t_found)
+_c_dialog.destroy()
+import pdf_samples
+_c_dialog, _c_finish = gtk_main._build_pdf_part_dialog(tw, pdf_samples.FakePages(3))
+_t_found, _t_wrong = _gtk_tips(_c_dialog)
+if set(_t_found) != _c_wanted | {'crop_page'} or _t_wrong:
+    _t_window_tips['Crop Image, a PDF of several pages'] = (
+        sorted(set(_t_found) ^ (_c_wanted | {'crop_page'})), _t_wrong)
 _tip_seen |= set(_t_found)
 _c_dialog.destroy()
 

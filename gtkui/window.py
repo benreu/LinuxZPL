@@ -20,6 +20,7 @@ from zplcore import fonts as zpl_fonts
 from zplcore import geometry
 from zplcore import helpdocs
 from zplcore import imagecrop
+from zplcore import pdfpage
 from zplcore import graphic_store
 from zplcore import grid as zpl_grid
 from zplcore import local_port as zpl_local
@@ -866,6 +867,13 @@ class _CropView(Gtk.DrawingArea):
         self.trims = imagecrop.clamp(trims, self.full)
         self.queue_draw()
 
+    def set_picture(self, picture, full):
+        """Show another picture, at its own size, with nothing trimmed."""
+        self.full = full
+        self._pixbuf = to_pixbuf(picture) if picture is not None else None
+        self._press = None
+        self.set_trims((0, 0, 0, 0))
+
     def placement(self):
         """Screen pixels per dot, and where the source's top-left corner is
         drawn: centred, a margin clear for the handles."""
@@ -949,13 +957,17 @@ class _CropView(Gtk.DrawingArea):
         return True
 
 
-def _build_crop_dialog(parent, picture, full, crop):
+def _build_crop_dialog(parent, picture, full, crop, pages=None):
     """The Crop window, built but not run: (dialog, finish).
 
     `picture` is the whole source, shown at `full`, its printed size in
     dots, with `crop` marked on it. `finish(response)` destroys the window
     and returns the crop chosen, or None if cancelled. The GTK twin of
-    qtui.dialogs.crop_image_dialog."""
+    qtui.dialogs.crop_image_dialog.
+
+    With `pages`, a PDF's (zplcore.pdfpage.Pages), it shows the page
+    `pages.page` and `finish` returns (crop, page); a PDF of several pages
+    gets a Page row, and choosing another page starts it uncropped."""
     dialog = Gtk.Dialog(title="Crop Image", parent=parent, flags=0)
     dialog.set_name("crop_image")
     dialog.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL,
@@ -975,7 +987,6 @@ def _build_crop_dialog(parent, picture, full, crop):
         getattr(content, "set_margin_" + side)(8)
 
     order = ('left', 'top', 'right', 'bottom')
-    across, down = imagecrop.span(full)
     spins = {}
     result = Gtk.Label()
     result.set_name("crop_result")
@@ -984,6 +995,7 @@ def _build_crop_dialog(parent, picture, full, crop):
     def show(trims):
         """Put the trims into the boxes, each allowed only as far as leaves
         a dot between it and the one opposite, and say what is kept."""
+        across, down = imagecrop.span(view.full)
         left, top, right, bottom = trims
         limits = {'left': across - 1 - right, 'right': across - 1 - left,
                   'top': down - 1 - bottom, 'bottom': down - 1 - top}
@@ -993,11 +1005,31 @@ def _build_crop_dialog(parent, picture, full, crop):
             spin.set_range(0, max(0, limits[side]))
             spin.set_value(value)
             spin.handler_unblock(spin.crop_handler)
-        width, height = imagecrop.kept_size(trims, full)
+        width, height = imagecrop.kept_size(trims, view.full)
         result.set_text(f"Result: {width} \u00d7 {height} dots")
 
     view = _CropView(picture, full, imagecrop.trims_in_dots(crop, full),
                      lambda: show(view.trims))
+    page_spin = None
+    if pages is not None and pages.count > 1:
+        page_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        page_label = Gtk.Label.new_with_mnemonic("_Page:")
+        page_spin = Gtk.SpinButton.new_with_range(1, pages.count, 1)
+        page_spin.set_name("crop_page")
+        page_spin.set_numeric(True)
+        page_spin.set_value(pages.page)
+        page_label.set_mnemonic_widget(page_spin)
+        set_tip(page_spin, "crop_page", page_label)
+        page_row.pack_start(page_label, False, False, 0)
+        page_row.pack_start(page_spin, False, False, 0)
+        page_row.pack_start(Gtk.Label(label=f"of {pages.count}"), False, False, 0)
+        content.pack_start(page_row, False, False, 0)
+
+        def to_page(spin):
+            number = spin.get_value_as_int()
+            view.set_picture(pages.picture(number), pages.full(number) or view.full)
+            show(view.trims)
+        page_spin.connect("value-changed", to_page)
     content.pack_start(view, True, True, 0)
 
     table = Gtk.Grid(column_spacing=8, row_spacing=6)
@@ -1028,16 +1060,23 @@ def _build_crop_dialog(parent, picture, full, crop):
     dialog.show_all()
 
     def finish(response):
+        if page_spin is not None:
+            page_spin.update()
         for spin in spins.values():
             spin.update()   # what is half typed counts, as it would on Enter
+        page = (page_spin.get_value_as_int() if page_spin is not None
+                else (pages.page if pages else 1))
         chosen = None
         if response == Gtk.ResponseType.OK:
             # An untouched window keeps the crop it was given exactly,
             # rather than one rounded through whole dots.
-            chosen = (crop if imagecrop.trims_in_dots(crop, full) == view.trims
-                      else imagecrop.crop_from_trims(view.trims, full))
+            untouched = (imagecrop.trims_in_dots(crop, view.full) == view.trims
+                         and (pages is None or page == pages.page))
+            chosen = crop if untouched else imagecrop.crop_from_trims(view.trims, view.full)
         dialog.destroy()
-        return chosen
+        if chosen is None or pages is None:
+            return chosen
+        return chosen, page
 
     return dialog, finish
 
@@ -1045,6 +1084,20 @@ def _build_crop_dialog(parent, picture, full, crop):
 def _crop_dialog(parent, picture, full, crop):
     """The Crop window: the crop chosen, or None."""
     dialog, finish = _build_crop_dialog(parent, picture, full, crop)
+    return finish(dialog.run())
+
+
+def _build_pdf_part_dialog(parent, pages):
+    """The Crop window over a PDF's pages, opening on `pages.page`
+    uncropped, built but not run: (dialog, finish), finish answering
+    (crop, page) or None."""
+    return _build_crop_dialog(parent, pages.picture(pages.page), pages.full(pages.page),
+                              imagecrop.FULL, pages=pages)
+
+
+def _choose_pdf_part(parent, pages):
+    """The Crop window over a PDF's pages: (crop, page), or None."""
+    dialog, finish = _build_pdf_part_dialog(parent, pages)
     return finish(dialog.run())
 
 
@@ -4824,8 +4877,9 @@ class ZPLViewerWindow(Gtk.Window):
                            Gtk.STOCK_OPEN, Gtk.ResponseType.OK)
 
         filter_img = Gtk.FileFilter()
-        filter_img.set_name("Image files (*.jpg, *.jpeg, *.png)")
-        for pat in ("*.jpg", "*.jpeg", "*.JPG", "*.JPEG", "*.png", "*.PNG"):
+        filter_img.set_name("Images and PDFs (*.jpg, *.jpeg, *.png, *.pdf)")
+        for pat in ("*.jpg", "*.jpeg", "*.JPG", "*.JPEG", "*.png", "*.PNG",
+                    "*.pdf", "*.PDF"):
             filter_img.add_pattern(pat)
         dialog.add_filter(filter_img)
 
@@ -4845,8 +4899,35 @@ class ZPLViewerWindow(Gtk.Window):
     def on_add_image_clicked(self, widget, at=None):
         """Handle add image element button click."""
         filepath = self._choose_image_file("Load Image")
-        if filepath:
+        if not filepath or not self._pdf_usable(filepath):
+            return
+        document = self.design_canvas.document
+        if document.pdf_crop_first(filepath):
+            # A page to choose, or one bigger than the label: what to keep
+            # of it first, rather than all of it shrunk to fit
+            chosen = _choose_pdf_part(self, document.pdf_pages(filepath))
+            if chosen is None:
+                return
+            crop, page = chosen
+            self.design_canvas.add_image_element(filepath, at=at, page=page, crop=crop)
+        else:
             self.design_canvas.add_image_element(filepath, at=at)
+
+    def _pdf_usable(self, filepath):
+        """False, having said why, for a PDF this computer can't draw
+        because poppler-utils is missing. True for any other file."""
+        if pdfpage.is_pdf(filepath) and not pdfpage.available():
+            self._warn_pdf_missing()
+            return False
+        return True
+
+    def _warn_pdf_missing(self):
+        dialog = Gtk.MessageDialog(
+            parent=self, flags=0, message_type=Gtk.MessageType.WARNING,
+            buttons=Gtk.ButtonsType.OK, text=pdfpage.MISSING)
+        dialog.set_title("PDF")
+        dialog.run()
+        dialog.destroy()
 
     def on_add_stored_graphic_clicked(self, widget, at=None):
         """Handle add stored graphic element button click."""
@@ -5058,10 +5139,21 @@ class ZPLViewerWindow(Gtk.Window):
         """Choose a new file for an image, as one undo entry - the Properties
         panel's Replace Image."""
         filepath = self._choose_image_file("Replace Image")
-        if filepath:
-            element.replace(filepath)
-            self.design_canvas.queue_draw()
-            self.on_canvas_changed()
+        if not filepath or not self._pdf_usable(filepath):
+            return
+        document = self.design_canvas.document
+        if pdfpage.several_pages(filepath):
+            # Which page, measured in the box the new file goes into
+            chosen = _choose_pdf_part(
+                self, document.pdf_pages(filepath, box=(element.width, element.height)))
+            if chosen is None:
+                return
+            crop, page = chosen
+            document.replace_image(element, filepath, page, crop)
+        else:
+            document.replace_image(element, filepath)
+        self.design_canvas.queue_draw()
+        self.on_canvas_changed()
 
     def crop_image(self, element):
         """The Crop window over an image - the Properties panel's Crop…. Its
