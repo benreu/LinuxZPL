@@ -53,31 +53,54 @@ In code, `Document.add_image_element` and `Document.replace_image` raise
 `zplcore.pdfpage.PopplerMissing` when given a PDF without poppler-utils.
 Nothing is added and the image is left as it was. `PopplerMissing` is a
 `RuntimeError` whose message is `pdfpage.MISSING`, so it can be shown to the
-person as it is:
+person as it is.
+
+poppler-utils counts as missing when `pdftoppm` or `pdfinfo` isn't on `PATH`,
+and also when either is found but won't run. `pdfpage.available()` runs each
+once with `-v`, and keeps the answer until `PATH` finds other programs or the
+ones it found change.
+
+## Files that can't be drawn
+
+The same two methods refuse any file they can't draw, PDF or not, rather than
+add an image with no picture, which the saved label would leave out. They
+raise `zplcore.model.UnreadableImage` for:
+
+- a PDF poppler-utils can't read, because it's damaged or locked with a
+  password
+- a page past a PDF's last
+- a damaged or cut-off JPEG or PNG, or a file that isn't a picture
+- a path with no file
+
+`UnreadableImage` is a `RuntimeError` too, and its message names the file and
+says why. The embedded windows show that message and change nothing.
 
 ```python
 from zplcore import pdfpage
+from zplcore.model import UnreadableImage
 
 try:
     element = document.add_image_element(path)
-except pdfpage.PopplerMissing as error:
+except (pdfpage.PopplerMissing, UnreadableImage) as error:
     show_message(str(error))
 ```
 
-To find out before offering PDFs at all, `pdfpage.available()` is true when
-both `pdftoppm` and `pdfinfo` are on `PATH`. `pdfpage.require(path)` raises
-`PopplerMissing` on its own, for a PDF only. Both it and `pdfpage.is_pdf(path)`
-read the start of the file, so a PDF is caught whatever it's called.
-
-A PDF that poppler-utils can't read, because it's damaged or locked, doesn't
-raise. It's added as an image with no picture, the same as a damaged JPEG.
+To check first, `document.image_problem(path)`, or `image_problem(path, page)`
+for a PDF, gives the same message, or `None` for a file that can be drawn. The
+windows ask it before opening the Crop window on a PDF. `pdfpage.available()`
+says only whether poppler-utils is there and runs, and `pdfpage.require(path)`
+raises `PopplerMissing` on its own, for a PDF only. Both it and
+`pdfpage.is_pdf(path)` read the start of the file, so a PDF is caught whatever
+it's called.
 
 ## Running it in your program
 
 Each page is measured with `pdfinfo` and drawn with `pdftoppm`, run as a
 subprocess in the calling thread. A call waits up to 15 seconds for `pdfinfo`
-and 60 seconds for `pdftoppm`. If either fails or runs out of time, the page
-gives no picture, the same as a damaged PDF.
+and 60 seconds for `pdftoppm`. If `pdfinfo` fails or runs out of time when a
+PDF is added or put into an image, the PDF is refused with `UnreadableImage`.
+If `pdftoppm` fails or runs out of time drawing a page, the image shows no
+picture at that size.
 
 LinuxZPL's own test suites skip their PDF checks when poppler-utils is
 missing, and print a line saying so. Install it in CI if PDFs matter to your

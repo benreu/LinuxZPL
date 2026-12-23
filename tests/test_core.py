@@ -369,9 +369,12 @@ check("hidden element survives round trip",
 
 # --- new elements land on the label even when it's too small for their
 #     default offset, rather than off the edge where nothing can reach them
+# A square picture, so an image goes on 200 dots by 200, as a click adds it
+_square_png = os.path.join(tempfile.mkdtemp(prefix="linuxzpl-square-"), 'square.png')
+Image.new('RGB', (20, 20), (255, 255, 255)).save(_square_png)
 small = Document(60, 60)
 added = [small.add_text_element('hi'), small.add_frame_element(),
-         small.add_barcode_element(), small.add_image_element('unused.png')]
+         small.add_barcode_element(), small.add_image_element(_square_png)]
 on_label = [(0 <= el.x and 0 <= el.y
              and el.x + el.width <= small.label_width
              and el.y + el.height <= small.label_height) for el in added]
@@ -394,7 +397,7 @@ dropped = Document(812, 1218)
 centred = [dropped.add_frame_element(at=(400, 600)),
            dropped.add_text_element('drop', at=(400, 600)),
            dropped.add_barcode_element(at=(400, 600)),
-           dropped.add_image_element('unused.png', at=(400, 600))]
+           dropped.add_image_element(_square_png, at=(400, 600))]
 check("a dropped element is centred on the drop point",
       all(abs(el.x + el.width / 2 - 400) <= 1 and abs(el.y + el.height / 2 - 600) <= 1
           for el in centred),
@@ -593,14 +596,14 @@ check("a frame dropped on the Qt canvas is centred where it was let go, in dots"
 check("a drop is one undo entry", len(w._undo_stack) == 1, len(w._undo_stack))
 
 real_choose_image = qt_dialogs.choose_image_file
-qt_dialogs.choose_image_file = lambda parent, title, start_dir=None: 'unused.png'
+qt_dialogs.choose_image_file = lambda parent, title, start_dir=None: _square_png
 try:
     drop_on_canvas('image', 100, 100)
 finally:
     qt_dialogs.choose_image_file = real_choose_image
 dropped_image = w.document.elements[-1]
 check("+ Image dropped on the Qt canvas asks for its file, then lands where it was let go",
-      dropped_image.element_type == 'image' and dropped_image.image_path == 'unused.png'
+      dropped_image.element_type == 'image' and dropped_image.image_path == _square_png
       and abs(dropped_image.x + dropped_image.width / 2 - 200) <= 1
       and abs(dropped_image.y + dropped_image.height / 2 - 200) <= 1,
       (dropped_image.element_type, dropped_image.x, dropped_image.y))
@@ -4920,6 +4923,40 @@ else:
               "+ Image nor Replace Image changes anything",
               _q_warned == [_qpp.MISSING] * 2 and _q_el is None and _q_steps == 0
               and _qdoc.selected_element.image_path == _q_replaced, _q_warned)
+
+        # A file an image can't draw says why, in the core's words, and
+        # neither + Image nor Replace Image changes anything
+        _q_bad_dir = tempfile.mkdtemp(prefix="linuxzpl-qbad-")
+        _qpdfs['text'] = os.path.join(_q_bad_dir, 'broken.png')
+        with open(_qpdfs['text'], 'w') as _f:
+            _f.write("not a picture\n")
+        _qpdfs['damaged'] = os.path.join(_q_bad_dir, 'damaged.pdf')
+        with open(_qpdfs['damaged'], 'wb') as _f:
+            _f.write(b'%PDF-1.4\n%%EOF\n')
+        _q_warned = []
+        _q_real_warning = qt_dialogs.QMessageBox.warning
+        qt_dialogs.QMessageBox.warning = staticmethod(
+            lambda parent, title, text, *a: _q_warned.append((title, text)))
+        try:
+            _q_tried = [_q_add(name) for name in ('text', 'damaged', 'locked')]
+            _q_replaced = _qdoc.selected_element.image_path
+            _q_depth = len(_qw._undo_stack)
+            for _name in ('text', 'locked'):
+                _q_file[0] = _qpdfs[_name]
+                _qw.properties._content.findChild(_PButton, 'replace_image').click()
+        finally:
+            qt_dialogs.QMessageBox.warning = _q_real_warning
+        _q_why = {name: _qdoc.image_problem(_qpdfs[name])
+                  for name in ('text', 'damaged', 'locked')}
+        check("Qt: a file + Image or Replace Image can't draw says why, titled Image or "
+              "PDF, and changes nothing",
+              _q_warned == [("Image", _q_why['text']), ("PDF", _q_why['damaged']),
+                            ("PDF", _q_why['locked']), ("Image", _q_why['text']),
+                            ("PDF", _q_why['locked'])]
+              and all(why for why in _q_why.values())
+              and _q_tried == [([], None, 0)] * 3
+              and _qdoc.selected_element.image_path == _q_replaced
+              and len(_qw._undo_stack) == _q_depth, (_q_warned, _q_tried))
     finally:
         qt_dialogs.choose_image_file, qt_dialogs.choose_pdf_part = _q_real
 
@@ -15590,6 +15627,59 @@ check("with poppler-utils, require lets a PDF through, and any other file always
       _pp.require(_nopng) is None
       and (not _pp.available() or _pp.require(_nopdf) is None))
 
+# A file an image can't draw is refused, saying why, and nothing changes:
+# added, it would be a broken image that the saved label leaves out, so the
+# label would print without it and nobody would be told.
+_ur_dir = tempfile.mkdtemp(prefix="linuxzpl-unreadable-")
+_ur_text = os.path.join(_ur_dir, 'broken.png')
+with open(_ur_text, 'w') as _f:
+    _f.write("not a picture\n")
+_ur_good = os.path.join(_ur_dir, 'good.png')
+Image.new('RGB', (40, 20), (0, 0, 0)).save(_ur_good)
+# A JPEG cut off halfway, as a download that stopped would leave it
+_ur_cut = os.path.join(_ur_dir, 'cut.jpg')
+Image.effect_noise((200, 200), 64).convert('RGB').save(_ur_cut, quality=95)
+with open(_ur_cut, 'rb') as _f:
+    _ur_bytes = _f.read()
+with open(_ur_cut, 'wb') as _f:
+    _f.write(_ur_bytes[:len(_ur_bytes) // 2])
+_ur_doc = Document(812, 1218, dpi=203)
+_ur_zpl = _ur_doc.to_zpl()
+_ur_errs = []
+for _path in (_ur_text, _ur_cut):
+    try:
+        _ur_doc.add_image_element(_path)
+    except zpl_model.UnreadableImage as _e:
+        _ur_errs.append(_e)
+check("adding a file that isn't a picture, or a damaged one, raises UnreadableImage, "
+      "a RuntimeError naming the file, and the label is as it was",
+      [str(e) for e in _ur_errs]
+      == [f"{n} isn't a picture LinuxZPL can read, or it is damaged."
+          for n in ('broken.png', 'cut.jpg')]
+      and all(isinstance(e, RuntimeError) for e in _ur_errs)
+      and _ur_doc.elements == [] and _ur_doc.to_zpl() == _ur_zpl,
+      (_ur_errs, _ur_doc.elements))
+_ur_missing = os.path.join(_ur_dir, 'gone.png')
+check("image_problem says why first, and nothing for a picture it can draw",
+      _ur_doc.image_problem(_ur_text) == str(_ur_errs[0])
+      and _ur_doc.image_problem(_ur_cut) == str(_ur_errs[1])
+      and _ur_doc.image_problem(_ur_missing) == f"There is no file {_ur_missing}."
+      and _ur_doc.image_problem(_ur_good) is None)
+_ur_kept = _ur_doc.add_image_element(_ur_good)
+_ur_doc.crop_image(_ur_kept, (0.25, 0.0, 1.0, 1.0))
+_ur_before = (_ur_kept.image_path, _ur_kept.page, _ur_kept.crop, _ur_kept.x,
+              _ur_kept.y, _ur_kept.width, _ur_kept.height)
+_ur_err = None
+try:
+    _ur_doc.replace_image(_ur_kept, _ur_cut)
+except zpl_model.UnreadableImage as _e:
+    _ur_err = _e
+check("putting a damaged picture into an image raises UnreadableImage and leaves "
+      "the image as it was, crop and all",
+      str(_ur_err) == str(_ur_errs[1]) and _ur_kept.has_picture()
+      and (_ur_kept.image_path, _ur_kept.page, _ur_kept.crop, _ur_kept.x, _ur_kept.y,
+           _ur_kept.width, _ur_kept.height) == _ur_before, (_ur_err, _ur_before))
+
 
 if not _pp.available():
     print("SKIPPED: PDF pages - poppler-utils (pdftoppm, pdfinfo) is not installed")
@@ -15749,15 +15839,68 @@ else:
           and _pback[0].get_print_bitmap().tobytes() == _pdots.tobytes()
           and _pback[2].get_print_bitmap().tobytes() == _pkept_dots.tobytes())
 
-    # A PDF that can't be drawn is a broken image, not an error
+    # A PDF poppler-utils can't read is refused, saying why, as a damaged
+    # picture is, rather than added as a broken image the label leaves out
     _broken = os.path.join(_pdir, 'broken.pdf')
     with open(_broken, 'wb') as _f:
-        _f.write(b'%PDF-1.4\nnot really\n')
-    _pbroken = Document(812, 1218, dpi=203).add_image_element(_broken)
-    check("a damaged PDF adds a placeholder image, as a damaged picture does",
-          (_pbroken.width, _pbroken.height) == (200, 200) and not _pbroken.has_picture()
-          and _pbroken.get_print_bitmap() is None and _pbroken.to_zpl() == ""
-          and not Document(812, 1218).pdf_crop_first(_broken))
+        _f.write(b'%PDF-1.4\n%%EOF\n')
+    _pbroken_doc = Document(812, 1218, dpi=203)
+    _pbroken_errs = []
+    for _path in (_broken, _pdfs['locked']):
+        try:
+            _pbroken_doc.add_image_element(_path)
+        except zpl_model.UnreadableImage as _e:
+            _pbroken_errs.append(str(_e))
+    check("a damaged PDF, or one locked with a password, raises UnreadableImage "
+          "saying poppler-utils can't read it, and adds nothing",
+          _pbroken_errs == [f"poppler-utils can't read {n}: it may be damaged, "
+                            "or locked with a password."
+                            for n in ('broken.pdf', 'locked.pdf')]
+          and _pbroken_doc.elements == []
+          and not Document(812, 1218).pdf_crop_first(_broken), _pbroken_errs)
+    check("a page past a PDF's last is refused as not there",
+          _pbroken_doc.image_problem(_pdfs['pages'], 4) == "pages.pdf has no page 4."
+          and _pbroken_doc.image_problem(_pdfs['pages'], 3) is None)
+    _pbroken_kept = _pbroken_doc.add_image_element(_pdfs['label'])
+    _pbroken_before = (_pbroken_kept.image_path, _pbroken_kept.page, _pbroken_kept.crop,
+                       _pbroken_kept.width, _pbroken_kept.height)
+    _pbroken_err = None
+    try:
+        _pbroken_doc.replace_image(_pbroken_kept, _pdfs['locked'])
+    except zpl_model.UnreadableImage as _e:
+        _pbroken_err = _e
+    check("putting a locked PDF into an image raises and leaves the image as it was",
+          _pbroken_err is not None
+          and (_pbroken_kept.image_path, _pbroken_kept.page, _pbroken_kept.crop,
+               _pbroken_kept.width, _pbroken_kept.height) == _pbroken_before)
+
+    # pdftoppm and pdfinfo found on PATH but not programs count as missing,
+    # rather than letting a PDF through to an image with no picture
+    _fake_dir = tempfile.mkdtemp(prefix="linuxzpl-fakepoppler-")
+    for _name in _pp.PROGRAMS:
+        _fake = os.path.join(_fake_dir, _name)
+        with open(_fake, 'w') as _f:
+            _f.write("not a program\n")
+        os.chmod(_fake, 0o755)
+    _real_path = os.environ.get('PATH', '')
+    _fake_doc = Document(812, 1218, dpi=203)
+    _fake_err = None
+    os.environ['PATH'] = _fake_dir
+    try:
+        _fake_on = _pp.available()
+        try:
+            _fake_doc.add_image_element(_pdfs['label'])
+        except _pp.PopplerMissing as _e:
+            _fake_err = _e
+    finally:
+        os.environ['PATH'] = _real_path
+        _pp._pages.clear()
+    check("poppler-utils on PATH that won't run counts as missing: adding a PDF raises "
+          "PopplerMissing, saying so, and adds nothing",
+          not _fake_on and str(_fake_err) == _pp.MISSING and "won't run" in _pp.MISSING
+          and _fake_doc.elements == [], (_fake_on, _fake_err))
+    check("and with PATH finding the real ones again, they count as there",
+          _pp.available() and _fake_doc.image_problem(_pdfs['label']) is None)
 
 # --- an image's proportions: Lock Ratio, and Actual Size ---------------------
 from zplcore import properties as _lk_props

@@ -2290,6 +2290,26 @@ STORED_GRAPHIC_DEVICES = tuple(
     for d in graphic_store.DEVICES)
 
 
+class UnreadableImage(RuntimeError):
+    """A file given as an image's picture can't be drawn: missing, damaged,
+    locked with a password, or not a picture. Its message names the file and
+    says why, to show the person as it is (Document.image_problem)."""
+
+
+def _unreadable_reason(path: str, page: int) -> str:
+    """Why a file an image can't draw has no picture, as a sentence."""
+    name = os.path.basename(path) or path
+    if not os.path.isfile(path):
+        return f"There is no file {path}."
+    if pdfpage.is_pdf(path):
+        count = pdfpage.page_count(path)
+        if count and page > count:
+            return f"{name} has no page {page}."
+        return (f"poppler-utils can't read {name}: it may be damaged, "
+                "or locked with a password.")
+    return f"{name} isn't a picture LinuxZPL can read, or it is damaged."
+
+
 class ImageElement(DesignElement):
     """Image element for the designer: a JPEG or PNG, or a page of a PDF.
 
@@ -3218,12 +3238,16 @@ class Document:
         the page an inch of label - shrunk, its shape kept, only if it is
         bigger than the label.
 
-        A PDF without poppler-utils installed raises pdfpage.PopplerMissing,
-        adding nothing."""
-        pdfpage.require(image_path)
-        offset = self._stagger(20)
-        element = ImageElement(50 + offset, 50 + offset, 200, 200, image_path,
+        A file it can't draw adds nothing and raises, saying why: a PDF
+        without poppler-utils installed pdfpage.PopplerMissing, and any other
+        UnreadableImage (image_problem). Both are RuntimeErrors."""
+        element = ImageElement(50, 50, 200, 200, image_path,
                                crop=crop, page=page, ratio_locked=True)
+        # The element is its own check, so the picture it decodes stays
+        # decoded for drawing
+        self._require_picture(image_path, page, element)
+        offset = self._stagger(20)
+        element.x = element.y = 50 + offset
         size = element.actual_size(self.dpi)
         if size is not None:
             element.width, element.height = size
@@ -3277,6 +3301,31 @@ class Document:
         self.fit_keeping_shape(element)
         return before != (element.x, element.y, element.width, element.height)
 
+    def image_problem(self, path: str, page: int = 1) -> Optional[str]:
+        """Why `path` - page `page` of a PDF - can't be an image's picture,
+        as a sentence to show; None when it can. + Image and Replace Image
+        ask before anything else, so a file they can't use is refused before
+        the Crop window opens on it; add_image_element and replace_image
+        raise with the same sentence."""
+        try:
+            self._require_picture(path, page)
+        except (pdfpage.PopplerMissing, UnreadableImage) as error:
+            return str(error)
+        return None
+
+    @staticmethod
+    def _require_picture(path: str, page: int = 1, element=None) -> None:
+        """Raise pdfpage.PopplerMissing for a PDF poppler-utils isn't there
+        to draw, or UnreadableImage for any file with no picture to draw:
+        what ImageElement.has_picture decides, so a file is refused exactly
+        when it would draw as a broken image. `element`, if given, is an
+        image of that file to ask."""
+        pdfpage.require(path)
+        if element is None:
+            element = ImageElement(image_path=path, page=page)
+        if not element.has_picture():
+            raise UnreadableImage(_unreadable_reason(path, page))
+
     def pdf_crop_first(self, path: str) -> bool:
         """Whether adding a PDF opens the Crop window first: to choose one
         of its pages, or to choose what to keep of a page bigger than the
@@ -3316,9 +3365,9 @@ class Document:
         proportions locked, as wide as the box and as tall as the new
         picture's shape makes it, shrunk if that is bigger than the label.
 
-        A PDF without poppler-utils installed raises pdfpage.PopplerMissing,
-        changing nothing."""
-        pdfpage.require(path)
+        A file it can't draw changes nothing and raises, as
+        add_image_element does."""
+        self._require_picture(path, page)
         element.replace(path, page)
         if element.ratio_locked:
             element.height = element.natural_height(element.width)

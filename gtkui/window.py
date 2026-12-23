@@ -4899,7 +4899,7 @@ class ZPLViewerWindow(Gtk.Window):
     def on_add_image_clicked(self, widget, at=None):
         """Handle add image element button click."""
         filepath = self._choose_image_file("Load Image")
-        if not filepath or not self._pdf_usable(filepath):
+        if not filepath or not self._image_usable(filepath):
             return
         document = self.design_canvas.document
         if document.pdf_crop_first(filepath):
@@ -4913,19 +4913,21 @@ class ZPLViewerWindow(Gtk.Window):
         else:
             self.design_canvas.add_image_element(filepath, at=at)
 
-    def _pdf_usable(self, filepath):
-        """False, having said why, for a PDF this computer can't draw
-        because poppler-utils is missing. True for any other file."""
-        if pdfpage.is_pdf(filepath) and not pdfpage.available():
-            self._warn_pdf_missing()
-            return False
-        return True
+    def _image_usable(self, filepath):
+        """False, having said why, for a file an image can't draw: damaged,
+        locked, not a picture, or a PDF without poppler-utils to draw it
+        (Document.image_problem). True for one it can."""
+        problem = self.design_canvas.document.image_problem(filepath)
+        if problem is None:
+            return True
+        self._warn_unusable("PDF" if pdfpage.is_pdf(filepath) else "Image", problem)
+        return False
 
-    def _warn_pdf_missing(self):
+    def _warn_unusable(self, title, text):
         dialog = Gtk.MessageDialog(
             parent=self, flags=0, message_type=Gtk.MessageType.WARNING,
-            buttons=Gtk.ButtonsType.OK, text=pdfpage.MISSING)
-        dialog.set_title("PDF")
+            buttons=Gtk.ButtonsType.OK, text=text)
+        dialog.set_title(title)
         dialog.run()
         dialog.destroy()
 
@@ -5139,7 +5141,7 @@ class ZPLViewerWindow(Gtk.Window):
         """Choose a new file for an image, as one undo entry - the Properties
         panel's Replace Image."""
         filepath = self._choose_image_file("Replace Image")
-        if not filepath or not self._pdf_usable(filepath):
+        if not filepath or not self._image_usable(filepath):
             return
         document = self.design_canvas.document
         if pdfpage.several_pages(filepath):
