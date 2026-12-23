@@ -4923,6 +4923,40 @@ else:
               "+ Image nor Replace Image changes anything",
               _q_warned == [_qpp.MISSING] * 2 and _q_el is None and _q_steps == 0
               and _qdoc.selected_element.image_path == _q_replaced, _q_warned)
+
+        # A file an image can't draw says why, in the core's words, and
+        # neither + Image nor Replace Image changes anything
+        _q_bad_dir = tempfile.mkdtemp(prefix="linuxzpl-qbad-")
+        _qpdfs['text'] = os.path.join(_q_bad_dir, 'broken.png')
+        with open(_qpdfs['text'], 'w') as _f:
+            _f.write("not a picture\n")
+        _qpdfs['damaged'] = os.path.join(_q_bad_dir, 'damaged.pdf')
+        with open(_qpdfs['damaged'], 'wb') as _f:
+            _f.write(b'%PDF-1.4\n%%EOF\n')
+        _q_warned = []
+        _q_real_warning = qt_dialogs.QMessageBox.warning
+        qt_dialogs.QMessageBox.warning = staticmethod(
+            lambda parent, title, text, *a: _q_warned.append((title, text)))
+        try:
+            _q_tried = [_q_add(name) for name in ('text', 'damaged', 'locked')]
+            _q_replaced = _qdoc.selected_element.image_path
+            _q_depth = len(_qw._undo_stack)
+            for _name in ('text', 'locked'):
+                _q_file[0] = _qpdfs[_name]
+                _qw.properties._content.findChild(_PButton, 'replace_image').click()
+        finally:
+            qt_dialogs.QMessageBox.warning = _q_real_warning
+        _q_why = {name: _qdoc.image_problem(_qpdfs[name])
+                  for name in ('text', 'damaged', 'locked')}
+        check("Qt: a file + Image or Replace Image can't draw says why, titled Image or "
+              "PDF, and changes nothing",
+              _q_warned == [("Image", _q_why['text']), ("PDF", _q_why['damaged']),
+                            ("PDF", _q_why['locked']), ("Image", _q_why['text']),
+                            ("PDF", _q_why['locked'])]
+              and all(why for why in _q_why.values())
+              and _q_tried == [([], None, 0)] * 3
+              and _qdoc.selected_element.image_path == _q_replaced
+              and len(_qw._undo_stack) == _q_depth, (_q_warned, _q_tried))
     finally:
         qt_dialogs.choose_image_file, qt_dialogs.choose_pdf_part = _q_real
 

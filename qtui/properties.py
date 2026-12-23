@@ -476,9 +476,9 @@ class PropertiesPanel(QDockWidget):
         self.finish_edit()
         path = qt_dialogs.choose_image_file(self.window(), "Replace Image",
                                             self._window.image_start_dir)
-        if not path or not qt_dialogs.pdf_usable(self.window(), path):
-            return
         document = self._window.document
+        if not path or not qt_dialogs.image_usable(self.window(), document, path):
+            return
         if pdfpage.several_pages(path):
             # Which page, measured in the box the new file goes into
             chosen = qt_dialogs.choose_pdf_part(

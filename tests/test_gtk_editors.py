@@ -1214,7 +1214,7 @@ else:
         _q_warned = []
         _q_real_available = _qpp.available
         _qpp.available = lambda: False
-        _qw._warn_pdf_missing = lambda: _q_warned.append(_qpp.MISSING)
+        _qw._warn_unusable = lambda title, text: _q_warned.append(text)
         try:
             _q_asked_, _q_added, _q_steps = _q_add('label')
             _q_file[0] = _qpdfs['pages']
@@ -1226,6 +1226,34 @@ else:
               "+ Image nor Replace Image changes anything",
               _q_warned == [_qpp.MISSING] * 2 and _q_added is None and _q_steps == 0
               and (_q_el.image_path, len(_qw._undo_stack)) == _q_before, _q_warned)
+
+        # A file an image can't draw says why, in the core's words, and
+        # neither + Image nor Replace Image changes anything
+        _q_bad_dir = tempfile.mkdtemp(prefix="linuxzpl-gbad-")
+        _qpdfs['text'] = os.path.join(_q_bad_dir, 'broken.png')
+        with open(_qpdfs['text'], 'w') as _f:
+            _f.write("not a picture\n")
+        _qpdfs['damaged'] = os.path.join(_q_bad_dir, 'damaged.pdf')
+        with open(_qpdfs['damaged'], 'wb') as _f:
+            _f.write(b'%PDF-1.4\n%%EOF\n')
+        _q_warned = []
+        _qw._warn_unusable = lambda title, text: _q_warned.append((title, text))
+        _q_tried = [_q_add(name) for name in ('text', 'damaged', 'locked')]
+        _q_before = (_q_el.image_path, _q_el.page, _q_el.crop, len(_qw._undo_stack))
+        for _name in ('text', 'locked'):
+            _q_file[0] = _qpdfs[_name]
+            _qw.replace_image(_q_el)
+        _q_why = {name: _qdoc.image_problem(_qpdfs[name])
+                  for name in ('text', 'damaged', 'locked')}
+        check("GTK: a file + Image or Replace Image can't draw says why, titled Image or "
+              "PDF, and changes nothing",
+              _q_warned == [("Image", _q_why['text']), ("PDF", _q_why['damaged']),
+                            ("PDF", _q_why['locked']), ("Image", _q_why['text']),
+                            ("PDF", _q_why['locked'])]
+              and all(why for why in _q_why.values())
+              and _q_tried == [([], None, 0)] * 3
+              and (_q_el.image_path, _q_el.page, _q_el.crop,
+                   len(_qw._undo_stack)) == _q_before, (_q_warned, _q_tried))
     finally:
         gtk_main._choose_pdf_part = _q_real_part
 

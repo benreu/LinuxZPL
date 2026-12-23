@@ -1020,7 +1020,7 @@ class ZPLDesignerWindow(QMainWindow):
 
     def on_add_image(self, _checked=False, at=None):
         path = qt_dialogs.choose_image_file(self, "Load Image", self.image_start_dir)
-        if not path or not qt_dialogs.pdf_usable(self, path):
+        if not path or not qt_dialogs.image_usable(self, self.document, path):
             return
         if self.document.pdf_crop_first(path):
             # A page to choose, or one bigger than the label: what to keep

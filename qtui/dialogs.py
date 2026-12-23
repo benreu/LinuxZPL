@@ -2563,13 +2563,15 @@ def crop_image_dialog(parent, picture, full, crop, pages=None):
     return chosen if pages is None else (chosen, page)
 
 
-def pdf_usable(parent, path) -> bool:
-    """False, having said why, for a PDF this computer can't draw because
-    poppler-utils is missing. True for any other file."""
-    if pdfpage.is_pdf(path) and not pdfpage.available():
-        QMessageBox.warning(parent, "PDF", pdfpage.MISSING)
-        return False
-    return True
+def image_usable(parent, document, path) -> bool:
+    """False, having said why, for a file an image can't draw: damaged,
+    locked, not a picture, or a PDF without poppler-utils to draw it
+    (Document.image_problem). True for one it can."""
+    problem = document.image_problem(path)
+    if problem is None:
+        return True
+    QMessageBox.warning(parent, "PDF" if pdfpage.is_pdf(path) else "Image", problem)
+    return False
 
 
 def choose_pdf_part(parent, pages):
