@@ -4902,6 +4902,7 @@ class ZPLViewerWindow(Gtk.Window):
         if not filepath or not self._image_usable(filepath):
             return
         document = self.design_canvas.document
+        crop, page = imagecrop.FULL, 1
         if document.pdf_crop_first(filepath):
             # A page to choose, or one bigger than the label: what to keep
             # of it first, rather than all of it shrunk to fit
@@ -4909,15 +4910,30 @@ class ZPLViewerWindow(Gtk.Window):
             if chosen is None:
                 return
             crop, page = chosen
-            self.design_canvas.add_image_element(filepath, at=at, page=page, crop=crop)
-        else:
-            self.design_canvas.add_image_element(filepath, at=at)
+        filepath = self.image_to_use(filepath, page)
+        if filepath is None:
+            return
+        self.design_canvas.add_image_element(filepath, at=at, page=page, crop=crop)
 
-    def _image_usable(self, filepath):
+    def image_to_use(self, filepath, page=1):
+        """The file + Image and Replace Image put in an image, once the
+        person has chosen `filepath` - and, for a PDF, page `page`: the
+        document handler's answer (DocumentHandler.image_chosen), checked
+        again if it names another file. None to add or change nothing,
+        having said why if that file can't be drawn."""
+        answer = self._document_handler.image_chosen(filepath)
+        if not answer:
+            return None
+        answer = os.fspath(answer)
+        if answer != filepath and not self._image_usable(answer, page):
+            return None
+        return answer
+
+    def _image_usable(self, filepath, page=1):
         """False, having said why, for a file an image can't draw: damaged,
-        locked, not a picture, or a PDF with nothing to draw it
-        (Document.image_problem). True for one it can."""
-        problem = self.design_canvas.document.image_problem(filepath)
+        locked, not a picture, or a PDF with nothing to draw it, or no page
+        `page` (Document.image_problem). True for one it can."""
+        problem = self.design_canvas.document.image_problem(filepath, page)
         if problem is None:
             return True
         self._warn_unusable("PDF" if pdfpage.is_pdf(filepath) else "Image", problem)
@@ -5144,6 +5160,7 @@ class ZPLViewerWindow(Gtk.Window):
         if not filepath or not self._image_usable(filepath):
             return
         document = self.design_canvas.document
+        crop, page = imagecrop.FULL, 1
         if pdfpage.several_pages(filepath):
             # Which page, measured in the box the new file goes into
             chosen = _choose_pdf_part(
@@ -5151,9 +5168,10 @@ class ZPLViewerWindow(Gtk.Window):
             if chosen is None:
                 return
             crop, page = chosen
-            document.replace_image(element, filepath, page, crop)
-        else:
-            document.replace_image(element, filepath)
+        filepath = self.image_to_use(filepath, page)
+        if filepath is None:
+            return
+        document.replace_image(element, filepath, page, crop)
         self.design_canvas.queue_draw()
         self.on_canvas_changed()
 

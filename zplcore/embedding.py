@@ -1,11 +1,12 @@
 """
 What a program that embeds the designer window hears about the label, and
-the two answers it may give in the window's place.
+the answers it may give in the window's place.
 
 Either frontend's window takes one with set_document_handler(): a program
 that keeps labels somewhere other than files - a database, say - learns when
-one is opened, saved or edited, names it in the title bar, and asks its own
-question before unsaved work is lost. Subclass DocumentHandler and override
+one is opened, saved or edited, names it in the title bar, asks its own
+question before unsaved work is lost, and chooses which file a picture
+added to the label comes from. Subclass DocumentHandler and override
 what is needed; every default leaves the window doing what the standalone
 designer does, so a window with no handler and one with a bare
 DocumentHandler behave alike.
@@ -46,3 +47,18 @@ class DocumentHandler:
         there, or None for the window's own question (asked only when the
         label has unsaved changes)."""
         return None
+
+    def image_chosen(self, path):
+        """The file + Image or Replace Image is about to put in an image,
+        as the person chose it: asked once everything is chosen - for a
+        PDF, its page and what to keep of it too - just before the image is
+        added or changed. Return the path to use instead (a copy in a folder
+        every computer can reach, say), `path` itself, or None to add or
+        change nothing.
+
+        Never asked about a file an image can't draw. Another path given
+        back is checked the same way, for the page chosen, and refused,
+        saying why, if it can't be drawn. A saved label names the file of
+        a JPEG or PNG (^FXDESIGNER_PATH) unless it is cropped, and never a
+        PDF's, so a handler may leave PDFs alone (pdfpage.is_pdf)."""
+        return path
