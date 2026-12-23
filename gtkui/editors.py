@@ -640,6 +640,29 @@ def _padlock(locked: bool) -> Optional[str]:
     return None
 
 
+def padlock_button(name: str, locked: bool, tip_key: str) -> Gtk.ToggleButton:
+    """A padlock toggle, shut while pressed; "Lock Ratio" in words where the
+    theme has no padlock. A text's font sizes and an image's sides have
+    one, at the end of their two rows."""
+    lock = Gtk.ToggleButton()
+    lock.set_name(name)
+    lock.set_active(locked)
+    lock.get_accessible().set_name("Lock Ratio")
+    set_tip(lock, tip_key)
+
+    def show_padlock(*_args):
+        icon = _padlock(lock.get_active())
+        if icon is None:
+            lock.set_label("Lock Ratio")
+        else:
+            lock.set_image(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON))
+            lock.set_always_show_image(True)
+
+    show_padlock()
+    lock.connect("toggled", show_padlock)
+    return lock
+
+
 def _font_size_rows(editor: EditorForm, content, element,
                     document) -> SimpleNamespace:
     """Font Height, Font Width and Lock Ratio, the rows every text editor
@@ -672,23 +695,7 @@ def _font_size_rows(editor: EditorForm, content, element,
     _make_row(rows, "Font Height:", height_spin)
     _make_row(rows, "Font Width:", width_spin, tip='font_width')
 
-    lock = Gtk.ToggleButton()
-    lock.set_name("ratio_locked")
-    lock.set_active(element.ratio_locked)
-    lock.get_accessible().set_name("Lock Ratio")
-    set_tip(lock, 'ratio_locked')
-
-    def show_padlock(*_args):
-        name = _padlock(lock.get_active())
-        if name is None:
-            lock.set_label("Lock Ratio")
-        else:
-            lock.set_image(Gtk.Image.new_from_icon_name(name,
-                                                        Gtk.IconSize.BUTTON))
-            lock.set_always_show_image(True)
-
-    show_padlock()
-    lock.connect("toggled", show_padlock)
+    lock = padlock_button("ratio_locked", element.ratio_locked, 'ratio_locked')
 
     sizes = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     sizes.pack_start(rows, True, True, 0)

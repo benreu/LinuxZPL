@@ -1130,7 +1130,9 @@ else:
               and (_q_el.page, _q_el.width, _q_el.height) == (2, 609, 406),
               (_q_asked_, _q_el and (_q_el.page, _q_el.width, _q_el.height)))
 
-        # Replace Image: the box stays, and a page is chosen
+        # Replace Image: the box stays, and a page is chosen. Unlocked, so
+        # the new page fills the box as it is.
+        _qdoc.set_image_locked(_q_el, False)
         _q_el.x, _q_el.y, _q_el.width, _q_el.height = 20, 30, 300, 200
         _qw.on_canvas_changed()
         del _q_asked[:]
@@ -1152,6 +1154,61 @@ else:
               not _q_asked and (_q_el.page, _q_el.crop, _q_el.width, _q_el.height)
               == (1, _PImage.FULL_CROP, 200, 200) and _q_name() == "label.pdf",
               (_q_asked, _q_el.page, _q_el.width))
+
+        # Width, Height and the padlock; Actual Size beside Crop…
+        def _q_w(name):
+            _ppump()
+            return next((w for w in gtk_props._descendants(_qw.properties._area)
+                         if w.get_name() == name), None)
+        _q_lock, _q_actual = _q_w('image_ratio_locked'), _q_w('actual_size')
+        check("GTK: an image has Width and Height, a padlock at their end, and "
+              "Actual Size for a PDF page",
+              _q_w('prop_width').get_value_as_int() == 200
+              and _q_w('prop_height').get_value_as_int() == 200
+              and isinstance(_q_lock, Gtk.ToggleButton) and not _q_lock.get_active()
+              and _q_actual is not None and _q_actual.get_sensitive())
+        _q_depth = len(_qw._undo_stack)
+        _q_lock.set_active(True)
+        _qw.properties.finish_edit()
+        check("GTK: pressing the padlock puts a stretched page's height back in shape, "
+              "as one undo entry",
+              _q_el.ratio_locked and (_q_el.width, _q_el.height) == (200, 300)
+              and _q_w('prop_height').get_value_as_int() == 300
+              and len(_qw._undo_stack) == _q_depth + 1,
+              ((_q_el.width, _q_el.height), len(_qw._undo_stack) - _q_depth))
+        _q_w('prop_width').set_value(400)
+        check("GTK: locked, a typed Width brings the Height along, in its box too",
+              (_q_el.width, _q_el.height) == (400, 600)
+              and _q_w('prop_height').get_value_as_int() == 600,
+              (_q_el.width, _q_el.height))
+        _qw.properties.finish_edit()
+        _q_depth = len(_qw._undo_stack)
+        _q_w('actual_size').clicked()
+        check("GTK: Actual Size puts the page back to its true size, as one undo entry",
+              (_q_el.width, _q_el.height) == (812, 1218)
+              and len(_qw._undo_stack) == _q_depth + 1, (_q_el.width, _q_el.height))
+        _q_w('image_ratio_locked').set_active(False)
+        _qw.properties.finish_edit()
+        _q_el.width, _q_el.height = 300, 200
+        _qw.on_canvas_changed()
+        _q_w('image_ratio_locked').set_active(True)
+        _qw.properties.finish_edit()
+        del _q_asked[:]
+        _q_file[0], _q_answer[0] = _qpdfs['pages'], (_PImage.FULL_CROP, 2)
+        _qw.replace_image(_q_el)
+        check("GTK Replace Image, locked: the page chosen is measured as wide as the box, "
+              "in the shape of the page it opens on (page 1, 2 by 1 inches), and the page "
+              "chosen goes in so",
+              [a[2] for a in _q_asked] == [(300.0, 150.0)] and _q_el.ratio_locked
+              and (_q_el.page, _q_el.width, _q_el.height) == (2, 300, 200),
+              (_q_asked, (_q_el.page, _q_el.width, _q_el.height)))
+        _q_png = os.path.join(tempfile.mkdtemp(), 'wide.png')
+        _PILImage.new('RGB', (400, 100)).save(_q_png)
+        _q_pic = _qw.design_canvas.add_image_element(_q_png)
+        check("GTK: a new picture comes locked, and has no Actual Size",
+              _q_w('image_ratio_locked').get_active()
+              and not _q_w('actual_size').get_sensitive()
+              and (_q_pic.width, _q_pic.height) == (200, 50))
 
         # Without poppler-utils, a PDF says what to install and adds nothing
         _q_warned = []
@@ -4124,8 +4181,9 @@ tdoc.elements.append(_t_image)
 tdoc.select(_t_image)
 tw.properties.sync()
 _t_image_found, _t_image_wrong = _gtk_tips(tw.properties)
-check("GTK: an image's Replace Image… and Crop… say what they do",
-      {'replace_image', 'crop_image'} <= set(_t_image_found) and not _t_image_wrong,
+check("GTK: an image's Replace Image…, padlock, Crop… and Actual Size say what they do",
+      {'replace_image', 'image_ratio_locked', 'crop_image', 'actual_size'}
+      <= set(_t_image_found) and not _t_image_wrong,
       (sorted(_t_image_found), _t_image_wrong))
 _tip_seen |= set(_t_image_found)
 check("GTK: two frames', two texts' and two barcodes' shared rows carry "

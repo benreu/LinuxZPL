@@ -498,6 +498,7 @@ class PropertiesPanel(Gtk.Box):
         elif isinstance(element, ImageElement):
             self._set_title("Image")
             self._area.pack_start(self._image_row(element), False, False, 0)
+            self._area.pack_start(self._size_rows(element), False, False, 0)
             self._area.pack_start(self._crop_row(element), False, False, 0)
         else:
             self._set_title(type(element).__name__)
@@ -534,10 +535,35 @@ class PropertiesPanel(Gtk.Box):
         row.pack_start(button, False, False, 0)
         return row
 
+    def _size_rows(self, element):
+        """Width and Height, with Lock Ratio as a padlock at the end of the
+        two rows, as a text's font sizes have it. The rows are the shared
+        Width and Height rows; locked, the other follows when the panel next
+        reads them."""
+        selection = (element,)
+        rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        for key in ('width', 'height'):
+            self._add_row(rows, zpl_props.find(key), selection)
+        lock = gtk_editors.padlock_button("image_ratio_locked", element.ratio_locked,
+                                          'image_ratio_locked')
+        lock.connect("toggled", lambda button: self._lock_image(element, button.get_active()))
+        sizes = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        sizes.pack_start(rows, True, True, 0)
+        sizes.pack_start(lock, False, False, 0)
+        return sizes
+
+    def _lock_image(self, element, locked):
+        """Lock or unlock the image's proportions, an edit like a typed
+        value: locking a stretched one brings its height back into shape."""
+        self._window.design_canvas.document.set_image_locked(element, locked)
+        self._edited()
+        self._refresh_rows()
+
     def _crop_row(self, element):
         """Crop…, on a row of its own: a feature in its own right rather than
         a setting of the file row's. Greyed out while there is no picture to
-        crop."""
+        crop. Actual Size beside it, for a PDF page, which has a true size
+        to go back to."""
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         button = Gtk.Button(label="Crop…")
         button.set_name("crop_image")
@@ -545,7 +571,22 @@ class PropertiesPanel(Gtk.Box):
         button.set_sensitive(element.has_picture())
         button.connect("clicked", lambda _b: self._crop_image(element))
         row.pack_start(button, False, False, 0)
+        actual = Gtk.Button(label="Actual Size")
+        actual.set_name("actual_size")
+        gtk_editors.set_tip(actual, 'actual_size')
+        actual.set_sensitive(element.actual_size(self._window.design_canvas.document.dpi)
+                             is not None)
+        actual.connect("clicked", lambda _b: self._actual_size(element))
+        row.pack_start(actual, False, False, 0)
         return row
+
+    def _actual_size(self, element):
+        """Back to the PDF page's true size, as one change; none if it is
+        there already."""
+        self.finish_edit()
+        if self._window.design_canvas.document.actual_size_image(element):
+            self._window.design_canvas.queue_draw()
+            self._window.on_canvas_changed()
 
     def _replace_image(self, element):
         self.finish_edit()
@@ -663,6 +704,9 @@ class PropertiesPanel(Gtk.Box):
                 return
         prop.write(self._window.design_canvas.document, self._bound, value)
         self._edited()
+        # A row can move another - a locked image's Width its Height - so
+        # the others are read again now rather than at the next paint
+        self._refresh_rows()
 
     # --- the element's own rows ---------------------------------------------
 

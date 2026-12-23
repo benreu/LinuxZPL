@@ -5145,7 +5145,7 @@ class ZPLViewerWindow(Gtk.Window):
         if pdfpage.several_pages(filepath):
             # Which page, measured in the box the new file goes into
             chosen = _choose_pdf_part(
-                self, document.pdf_pages(filepath, box=(element.width, element.height)))
+                self, document.pdf_pages(filepath, into=element))
             if chosen is None:
                 return
             crop, page = chosen
