@@ -34,7 +34,7 @@ from zplcore import (connection as zpl_connection,
                      fields as zpl_fields, firmware as zpl_firmware,
                      fonts as zpl_fonts, geometry, graphic_store, helpdocs,
                      grid as zpl_grid, imagecrop, local_port as zpl_local,
-                     print_settings as zpl_print, printer_io,
+                     pdfpage, print_settings as zpl_print, printer_io,
                      printer_objects, printer_status, textraster,
                      tips as zpl_tips, workflow)
 from zplcore.connection import Connection, PortProblem
@@ -58,7 +58,8 @@ from zplcore.model import (BARCODE_CHECK_DIGIT, BARCODE_CONTROL_CHARACTERS,
 from .busy import BusyBar
 from .canvas import to_qimage
 
-IMAGE_FILTER = "Image files (*.jpg *.jpeg *.png *.JPG *.JPEG *.PNG);;All files (*)"
+IMAGE_FILTER = ("Images and PDFs (*.jpg *.jpeg *.png *.pdf *.JPG *.JPEG *.PNG *.PDF);;"
+                "All files (*)")
 ZPL_FILTER = "ZPL files (*.zpl);;All files (*)"
 
 PRESET_SIZES = [("4x6", 4, 6), ("5x7", 5, 7), ("6x4", 6, 4),
@@ -2357,6 +2358,13 @@ class CropView(QWidget):
         self.trims = imagecrop.clamp(trims, self.full)
         self.update()
 
+    def set_picture(self, picture, full):
+        """Show another picture, at its own size, with nothing trimmed."""
+        self.full = full
+        self._image = to_qimage(picture.convert('RGBA')) if picture is not None else None
+        self._press = None
+        self.set_trims((0, 0, 0, 0))
+
     def placement(self):
         """Screen pixels per dot, and where the source's top-left corner is
         drawn: centred in the widget, a margin clear for the handles."""
@@ -2428,16 +2436,35 @@ class CropView(QWidget):
         self._press = None
 
 
-def crop_image_dialog(parent, picture, full, crop):
+def crop_image_dialog(parent, picture, full, crop, pages=None):
     """The Crop window: `picture`, the whole source, shown at `full`, its
     printed size in dots, with `crop` marked on it. Returns the crop chosen,
     or None if cancelled. Modal: a crop is chosen and then applied whole,
-    as one change."""
+    as one change.
+
+    With `pages`, a PDF's (zplcore.pdfpage.Pages), it shows the page
+    `pages.page` and returns (crop, page); a PDF of several pages gets a
+    Page row, and choosing another page starts it uncropped."""
     dialog = QDialog(parent)
     dialog.setObjectName("crop_image")
     dialog.setWindowTitle("Crop Image")
     layout = QVBoxLayout(dialog)
     view = CropView(picture, full, imagecrop.trims_in_dots(crop, full))
+    page_spin = None
+    if pages is not None and pages.count > 1:
+        page_row = QHBoxLayout()
+        page_spin = QSpinBox()
+        page_spin.setObjectName("crop_page")
+        page_spin.setRange(1, pages.count)
+        page_spin.setValue(pages.page)
+        page_spin.setSuffix(f" of {pages.count}")
+        page_label = QLabel("&Page:")
+        page_label.setBuddy(page_spin)
+        set_tip(page_spin, "crop_page", label=page_label)
+        page_row.addWidget(page_label)
+        page_row.addWidget(page_spin)
+        page_row.addStretch(1)
+        layout.addLayout(page_row)
     layout.addWidget(view, 1)
 
     grid = QGridLayout()
@@ -2458,11 +2485,11 @@ def crop_image_dialog(parent, picture, full, crop):
     result.setObjectName("crop_result")
     layout.addWidget(result)
     order = ('left', 'top', 'right', 'bottom')
-    across, down = imagecrop.span(full)
 
     def show(trims):
         """Put the trims into the boxes, each allowed only as far as leaves
         a dot between it and the one opposite, and say what is kept."""
+        across, down = imagecrop.span(view.full)
         left, top, right, bottom = trims
         limits = {'left': across - 1 - right, 'right': across - 1 - left,
                   'top': down - 1 - bottom, 'bottom': down - 1 - top}
@@ -2472,7 +2499,7 @@ def crop_image_dialog(parent, picture, full, crop):
             spin.setRange(0, max(0, limits[side]))
             spin.setValue(value)
             spin.blockSignals(False)
-        width, height = imagecrop.kept_size(trims, full)
+        width, height = imagecrop.kept_size(trims, view.full)
         result.setText(f"Result: {width} \u00d7 {height} dots")
 
     def from_boxes(_value=None):
@@ -2484,6 +2511,12 @@ def crop_image_dialog(parent, picture, full, crop):
     view.changed.connect(lambda: show(view.trims))
     show(view.trims)
 
+    if page_spin is not None:
+        def to_page(number):
+            view.set_picture(pages.picture(number), pages.full(number) or view.full)
+            show(view.trims)
+        page_spin.valueChanged.connect(to_page)
+
     buttons = _buttons(dialog)
     reset = buttons.addButton(QDialogButtonBox.Reset)
     reset.setObjectName("crop_reset")
@@ -2494,10 +2527,30 @@ def crop_image_dialog(parent, picture, full, crop):
     dialog.resize(640, 600)
     if dialog.exec_() != QDialog.Accepted:
         return None
-    chosen = imagecrop.crop_from_trims(view.trims, full)
+    page = page_spin.value() if page_spin is not None else (pages.page if pages else 1)
+    chosen = imagecrop.crop_from_trims(view.trims, view.full)
     # An untouched window keeps the crop it was given exactly, rather than
     # one rounded through whole dots.
-    return crop if imagecrop.trims_in_dots(crop, full) == view.trims else chosen
+    if (imagecrop.trims_in_dots(crop, view.full) == view.trims
+            and (pages is None or page == pages.page)):
+        chosen = crop
+    return chosen if pages is None else (chosen, page)
+
+
+def pdf_usable(parent, path) -> bool:
+    """False, having said why, for a PDF this computer can't draw because
+    poppler-utils is missing. True for any other file."""
+    if pdfpage.is_pdf(path) and not pdfpage.available():
+        QMessageBox.warning(parent, "PDF", pdfpage.MISSING)
+        return False
+    return True
+
+
+def choose_pdf_part(parent, pages):
+    """The Crop window over a PDF's pages, opening on `pages.page`
+    uncropped: (crop, page), or None if cancelled."""
+    return crop_image_dialog(parent, pages.picture(pages.page), pages.full(pages.page),
+                             imagecrop.FULL, pages=pages)
 
 
 def store_graphic_dialog(parent) -> Optional[str]:

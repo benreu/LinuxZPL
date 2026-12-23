@@ -12,6 +12,7 @@ import copy
 import io as _io
 import itertools
 import math
+import os
 import re
 from typing import Dict, List, NamedTuple, Optional
 
@@ -2343,6 +2344,16 @@ class ImageElement(DesignElement):
         if self._pdf_check is None or self._pdf_check[0] != path:
             self._pdf_check = (path, pdfpage.is_pdf(path))
         return self._pdf_check[1]
+
+    def file_label(self) -> str:
+        """The file's name as the panel shows it, with the page for a PDF
+        that has more than one; "(no file)" without one."""
+        if not self.image_path:
+            return "(no file)"
+        name = os.path.basename(self.image_path)
+        if self.is_pdf and pdfpage.several_pages(self.image_path):
+            return f"{name}, page {self.page}"
+        return name
 
     def replace(self, image_path: str, page: int = 1) -> None:
         """Show another file, or another page, in the same box: all of it,

@@ -4721,6 +4721,145 @@ check("Crop window: Cancel answers nothing",
       qt_dialogs.crop_image_dialog(None, Image.new('RGB', (40, 40)), (200.0, 100.0),
                                    ImageElement.FULL_CROP) is None)
 
+# A PDF's pages: a Page row for several, each page its own size, another
+# page starting uncropped, and OK answering the crop and the page
+import pdf_samples
+def _c_page_steps(window):
+    view = window.findChild(qt_dialogs.CropView, 'crop_view')
+    page = window.findChild(_CSpin, 'crop_page')
+    _c_seen['page row'] = (page.minimum(), page.maximum(), page.value(), page.text())
+    _c_spin(window, 'left').setValue(10)
+    page.setValue(2)
+    _c_seen['page 2'] = (view.trims, view.full,
+                         window.findChild(_CLabel, 'crop_result').text(),
+                         _c_spin(window, 'right').maximum())
+    _c_spin(window, 'bottom').setValue(5)
+    window.accept()
+
+_c_drive(_c_page_steps)
+_c_paged = qt_dialogs.choose_pdf_part(None, pdf_samples.FakePages(3))
+check("Crop window: a PDF of several pages has a Page row, from 1 to how many",
+      _c_seen['page row'] == (1, 3, 1, "1 of 3"), _c_seen['page row'])
+check("Crop window: another page shows at its own size, uncropped",
+      _c_seen['page 2'] == ((0, 0, 0, 0), (200.0, 50.0), "Result: 200 \u00d7 50 dots", 199),
+      _c_seen['page 2'])
+check("Crop window: OK answers the crop of the page chosen, and the page",
+      _c_paged == ((0.0, 0.0, 1.0, 0.9), 2), _c_paged)
+_c_drive(lambda window: (_c_seen.__setitem__(
+    'one page', window.findChild(_CSpin, 'crop_page')), window.accept()))
+check("Crop window: a PDF of one page has no Page row, and an untouched OK "
+      "answers it whole",
+      qt_dialogs.choose_pdf_part(None, pdf_samples.FakePages(1)) == (ImageElement.FULL_CROP, 1)
+      and _c_seen['one page'] is None)
+_c_drive(lambda window: window.reject())
+check("Crop window: Cancel over a PDF's pages answers nothing",
+      qt_dialogs.choose_pdf_part(None, pdf_samples.FakePages(3, 2)) is None)
+
+# + Image and Replace Image with a PDF, in a window of their own
+check("+ Image and Replace Image offer PDFs alongside pictures",
+      '*.pdf' in qt_dialogs.IMAGE_FILTER and '*.png' in qt_dialogs.IMAGE_FILTER)
+from zplcore import pdfpage as _qpp
+if not _qpp.available():
+    print("SKIPPED: adding PDF pages in the Qt window - poppler-utils is not installed")
+else:
+    _qpdfs = pdf_samples.make(tempfile.mkdtemp(prefix="linuxzpl-qpdf-"))
+    _qw = qt_main.ZPLDesignerWindow()
+    _qw._save_settings = lambda *a: None
+    _qdoc = _qw.document
+    _q_file = [None]
+    _q_asked = []
+    _q_answer = [None]
+    def _q_choose_part(parent, pages):
+        _q_asked.append((pages.count, pages.page, pages.full(pages.page)))
+        return _q_answer[0]
+    _q_real = (qt_dialogs.choose_image_file, qt_dialogs.choose_pdf_part)
+    qt_dialogs.choose_image_file = lambda parent, title, start_dir=None: _q_file[0]
+    qt_dialogs.choose_pdf_part = _q_choose_part
+    def _q_add(name, answer=None):
+        """+ Image with a sample PDF: (what the Crop window was asked, the
+        element added or None, undo entries made)."""
+        del _q_asked[:]
+        _q_file[0], _q_answer[0] = _qpdfs[name], answer
+        before, depth = list(_qdoc.elements), len(_qw._undo_stack)
+        _qw.on_add_image()
+        added = [el for el in _qdoc.elements if el not in before]
+        return (list(_q_asked), added[0] if added else None,
+                len(_qw._undo_stack) - depth)
+    try:
+        _q_asked_, _q_el, _q_steps = _q_add('label')
+        check("Qt + Image: a PDF page that fits goes on at its actual size, "
+              "with no window first",
+              not _q_asked_ and _q_steps == 1
+              and (_q_el.width, _q_el.height, _q_el.page) == (812, 1218, 1),
+              (_q_asked_, _q_el and (_q_el.width, _q_el.height)))
+        _q_asked_, _q_el, _q_steps = _q_add('letter', None)
+        check("Qt + Image: a page bigger than the label opens the Crop window "
+              "at actual size, and its Cancel adds nothing",
+              [(a[0], a[1], tuple(round(v, 6) for v in a[2])) for a in _q_asked_]
+              == [(1, 1, (1725.5, 2233.0))] and _q_el is None and _q_steps == 0,
+              (_q_asked_, _q_el, _q_steps))
+        _q_kept = (0.5 / 8.5, 0.5 / 11, 4.5 / 8.5, 6.5 / 11)
+        _q_asked_, _q_el, _q_steps = _q_add('letter', (_q_kept, 1))
+        check("Qt + Image: its OK adds the part kept, at its actual size",
+              _q_el is not None and _q_el.crop == _q_kept and _q_steps == 1
+              and (_q_el.width, _q_el.height) == (812, 1218),
+              _q_el and (_q_el.crop, _q_el.width, _q_el.height))
+        _q_asked_, _q_el, _q_steps = _q_add('pages', (ImageElement.FULL_CROP, 2))
+        check("Qt + Image: a PDF of several pages asks which, and adds that one",
+              [a[:2] for a in _q_asked_] == [(3, 1)] and _q_steps == 1
+              and (_q_el.page, _q_el.width, _q_el.height) == (2, 609, 406),
+              (_q_asked_, _q_el and (_q_el.page, _q_el.width, _q_el.height)))
+
+        # Replace Image in the panel: the box stays, and a page is chosen
+        _qdoc.select(_q_el)
+        _qw.properties.sync()
+        _q_el.x, _q_el.y, _q_el.width, _q_el.height = 20, 30, 300, 200
+        _qw.canvas.commit()
+        _qw.properties.sync()
+        del _q_asked[:]
+        _q_file[0] = _qpdfs['pages']
+        _q_answer[0] = (_ic.crop_from_trims((0, 0, 100, 0), (300.0, 200.0)), 3)
+        _q_depth = len(_qw._undo_stack)
+        _qw.properties._content.findChild(_PButton, 'replace_image').click()
+        app.processEvents()     # the panel rebuilds after the change, not inside it
+        _q_name = _qw.properties._content.findChild(_CLabel, 'image_path').text()
+        check("Qt Replace Image: a PDF of several pages asks which, measured in the "
+              "box, and crops it there as one undo entry",
+              [(a[0], a[2]) for a in _q_asked] == [(3, (300.0, 200.0))]
+              and (_q_el.page, _q_el.x, _q_el.y, _q_el.width, _q_el.height) == (3, 20, 30, 200, 200)
+              and len(_qw._undo_stack) == _q_depth + 1 and _q_name == "pages.pdf, page 3",
+              (_q_asked, (_q_el.page, _q_el.x, _q_el.y, _q_el.width, _q_el.height), _q_name))
+        del _q_asked[:]
+        _q_file[0] = _qpdfs['label']
+        _qw.properties._content.findChild(_PButton, 'replace_image').click()
+        app.processEvents()
+        check("Qt Replace Image: a PDF of one page goes straight into the box, whole",
+              not _q_asked and (_q_el.page, _q_el.crop, _q_el.width, _q_el.height)
+              == (1, ImageElement.FULL_CROP, 200, 200)
+              and _qw.properties._content.findChild(_CLabel, 'image_path').text()
+              == "label.pdf", (_q_asked, _q_el.page, _q_el.width))
+
+        # Without poppler-utils, a PDF says what to install and adds nothing
+        _q_warned = []
+        _q_real_available, _q_real_warning = _qpp.available, qt_dialogs.QMessageBox.warning
+        _qpp.available = lambda: False
+        qt_dialogs.QMessageBox.warning = staticmethod(
+            lambda parent, title, text, *a: _q_warned.append(text))
+        try:
+            _q_asked_, _q_el, _q_steps = _q_add('label')
+            _q_file[0] = _qpdfs['label']
+            _q_replaced = _qdoc.selected_element.image_path
+            _qw.properties._content.findChild(_PButton, 'replace_image').click()
+        finally:
+            _qpp.available = _q_real_available
+            qt_dialogs.QMessageBox.warning = _q_real_warning
+        check("Qt: without poppler-utils, a PDF says what to install, and neither "
+              "+ Image nor Replace Image changes anything",
+              _q_warned == [_qpp.MISSING] * 2 and _q_el is None and _q_steps == 0
+              and _qdoc.selected_element.image_path == _q_replaced, _q_warned)
+    finally:
+        qt_dialogs.choose_image_file, qt_dialogs.choose_pdf_part = _q_real
+
 # A barcode that draws a placeholder says why under the title, and stops
 # saying so as soon as an edit makes it drawable - both ways by themselves.
 from PySide2.QtWidgets import QLineEdit as _PLine
@@ -14710,8 +14849,8 @@ tdoc.elements.append(_t_image)
 tdoc.select(_t_image)
 tw.properties.sync()
 _t_image_found, _t_image_wrong = _qt_tips(tw.properties._content)
-check("an image's Crop… says what it does",
-      'crop_image' in _t_image_found and not _t_image_wrong,
+check("an image's Replace Image… and Crop… say what they do",
+      {'replace_image', 'crop_image'} <= set(_t_image_found) and not _t_image_wrong,
       (sorted(_t_image_found), _t_image_wrong))
 _tip_seen |= set(_t_image_found)
 check("two frames', two texts' and two barcodes' shared rows carry their "
@@ -14796,6 +14935,9 @@ _t_windows = {
     'Crop Image': (lambda: qt_dialogs.crop_image_dialog(
         None, Image.new('RGB', (40, 40)), (40.0, 40.0), ImageElement.FULL_CROP),
         {'crop_left', 'crop_top', 'crop_right', 'crop_bottom', 'crop_reset'}),
+    'Crop Image, a PDF of several pages': (
+        lambda: qt_dialogs.choose_pdf_part(None, pdf_samples.FakePages(3)),
+        {'crop_page', 'crop_left', 'crop_top', 'crop_right', 'crop_bottom', 'crop_reset'}),
     'Store Graphic As': (lambda: qt_dialogs.store_graphic_dialog(None), {'device'}),
     'Upload Font To': (lambda: qt_dialogs.font_device_dialog(None, 'E'),
                        {'font_device'}),
@@ -15321,6 +15463,7 @@ check("the Crop window's picture is the whole source, shrunk to fit if asked",
 
 # --- PDF pages as images ----------------------------------------------------
 from zplcore import pdfpage as _pp
+import pdf_samples
 
 
 def _black_bbox(image):
@@ -15328,55 +15471,11 @@ def _black_bbox(image):
     return image.convert('L').point(lambda v: 255 - v).getbbox()
 
 
-def _make_test_pdfs(folder):
-    """The PDFs these checks use, drawn with reportlab (already needed for
-    the USPS barcode), so no PDF file is kept in the repository."""
-    from reportlab.pdfgen import canvas as rl_canvas
-    from reportlab.graphics.barcode import code128 as rl_code128
-    inch = 72
-    paths = {name: os.path.join(folder, name + '.pdf')
-             for name in ('label', 'letter', 'pages', 'turned')}
-    # A 4x6 shipping label: a Code 128, a word, and a 50% grey box
-    c = rl_canvas.Canvas(paths['label'], pagesize=(4 * inch, 6 * inch))
-    rl_code128.Code128("ABC-12345", barHeight=inch, barWidth=0.02 * inch).drawOn(
-        c, 0.3 * inch, 3 * inch)
-    c.setFont("Helvetica", 24)
-    c.drawString(0.3 * inch, 5 * inch, "SHIP TO")
-    c.setFillGray(0.5)
-    c.rect(0.3 * inch, 0.5 * inch, 2 * inch, inch, fill=1, stroke=0)
-    c.showPage()
-    c.save()
-    # A letter page holding a 4x6 label at its top left, half an inch in,
-    # as a carrier's site prints one: black square at the label's corner
-    c = rl_canvas.Canvas(paths['letter'], pagesize=(8.5 * inch, 11 * inch))
-    c.rect(0.5 * inch, 10 * inch, 0.5 * inch, 0.5 * inch, fill=1, stroke=0)
-    c.showPage()
-    c.save()
-    # Three pages of three sizes; only the second has a black inch square
-    c = rl_canvas.Canvas(paths['pages'], pagesize=(2 * inch, inch))
-    c.showPage()
-    c.setPageSize((3 * inch, 2 * inch))
-    c.rect(0, inch, inch, inch, fill=1, stroke=0)
-    c.showPage()
-    c.setPageSize((inch, inch))
-    c.showPage()
-    c.save()
-    # A page turned a quarter (/Rotate 90), shown 4 wide by 6 tall. Given
-    # the turn, reportlab writes its media box 6 by 4, so the block drawn
-    # 2 by 1 inches at its bottom left is shown at the top left, 1 by 2.
-    c = rl_canvas.Canvas(paths['turned'], pagesize=(4 * inch, 6 * inch))
-    c.rect(0, 0, 2 * inch, inch, fill=1, stroke=0)
-    c.setPageRotation(90)
-    c.showPage()
-    c.save()
-    return paths
-
-
 if not _pp.available():
     print("SKIPPED: PDF pages - poppler-utils (pdftoppm, pdfinfo) is not installed")
 else:
     _pdir = tempfile.mkdtemp(prefix="linuxzpl-pdf-")
-    _pdfs = _make_test_pdfs(_pdir)
+    _pdfs = pdf_samples.make(_pdir)
 
     check("a PDF page is measured in points as a viewer shows it",
           _pp.page(_pdfs['label']) == (1, 288.0, 432.0, False)

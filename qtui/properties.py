@@ -23,7 +23,6 @@ Escape throws away the burst in progress instead. Like a held arrow key, a
 burst is one entry however many changes it took.
 """
 
-from pathlib import Path
 
 from PySide2.QtCore import Qt, QTimer
 from shiboken2 import isValid
@@ -33,7 +32,7 @@ from PySide2.QtWidgets import (QAbstractSpinBox, QApplication, QCheckBox,
                                QPushButton, QScrollArea, QSizePolicy, QSpinBox,
                                QStyle, QVBoxLayout, QWidget)
 
-from zplcore import geometry, helpdocs, imagecrop
+from zplcore import geometry, helpdocs, imagecrop, pdfpage
 from zplcore import properties as zpl_props
 from zplcore import tips as zpl_tips
 from zplcore.model import ImageElement
@@ -401,8 +400,7 @@ class PropertiesPanel(QDockWidget):
         box = QWidget()
         row = QHBoxLayout(box)
         row.setContentsMargins(0, 0, 0, 0)
-        name = QLabel(Path(element.image_path).name if element.image_path
-                      else "(no file)")
+        name = QLabel(element.file_label())
         name.setObjectName("image_path")
         # A long file name gives way to the button rather than widening the
         # panel; the whole path is on hover
@@ -411,6 +409,7 @@ class PropertiesPanel(QDockWidget):
         row.addWidget(name, 1)
         button = QPushButton("Replace Image…")
         button.setObjectName("replace_image")
+        qt_dialogs.set_tip(button, 'replace_image')
         button.clicked.connect(lambda _checked=False: self._replace_image(element))
         row.addWidget(button)
         return box
@@ -435,10 +434,21 @@ class PropertiesPanel(QDockWidget):
         self.finish_edit()
         path = qt_dialogs.choose_image_file(self.window(), "Replace Image",
                                             self._window.image_start_dir)
-        if path:
-            element.replace(path)
-            # One change of its own, like any other command
-            self._window.canvas.commit()
+        if not path or not qt_dialogs.pdf_usable(self.window(), path):
+            return
+        document = self._window.document
+        if pdfpage.several_pages(path):
+            # Which page, measured in the box the new file goes into
+            chosen = qt_dialogs.choose_pdf_part(
+                self.window(), document.pdf_pages(path, box=(element.width, element.height)))
+            if chosen is None:
+                return
+            crop, page = chosen
+            document.replace_image(element, path, page, crop)
+        else:
+            document.replace_image(element, path)
+        # One change of its own, like any other command
+        self._window.canvas.commit()
 
     def _crop_image(self, element):
         """The Crop window over the image; its OK is one change, and an OK

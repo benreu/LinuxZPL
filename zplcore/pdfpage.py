@@ -86,7 +86,7 @@ def page(path: str, number: int = 1) -> Optional[Page]:
 
 
 def _read_page(path: str, number: int) -> Optional[Page]:
-    if number < 1 or not available():
+    if number < 1 or not is_pdf(path) or not available():
         return None
     try:
         done = subprocess.run(['pdfinfo', '-f', str(number), '-l', str(number), path],
@@ -112,9 +112,14 @@ def _read_page(path: str, number: int) -> Optional[Page]:
 
 
 def page_count(path: str) -> int:
-    """How many pages a PDF has; 0 if it can't be read."""
+    """How many pages a PDF has; 0 if it can't be read or isn't a PDF."""
     first = page(path, 1)
     return first.count if first else 0
+
+
+def several_pages(path: str) -> bool:
+    """Whether a file is a PDF with more than one page to choose from."""
+    return page_count(path) > 1
 
 
 def size_in_dots(path: str, number: int, dpi: int, crop=imagecrop.FULL):

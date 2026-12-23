@@ -130,6 +130,9 @@ TIPS = {
         "shorter side (^GB).",
 
     # --- an image, and its Crop window
+    'replace_image':
+        "Put another JPEG, PNG or PDF page in this box, all of it. For a PDF "
+        "of several pages, the Crop window opens to choose the page.",
     'crop_image':
         "Keep only part of the picture. What's kept stays the size and in "
         "the place it prints now, and the box closes in around it.",
@@ -138,6 +141,7 @@ TIPS = {
     'crop_right': "Dots cut off the picture's right side, at the size it prints.",
     'crop_bottom': "Dots cut off the bottom of the picture, at the size it prints.",
     'crop_reset': "Keep the whole picture again.",
+    'crop_page': "Which page of the PDF to use. Another page starts uncropped.",
 
     # --- a stored graphic
     'command':
