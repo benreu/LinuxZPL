@@ -137,7 +137,10 @@ class Poppler(PdfEngine):
     """poppler-utils' pdfinfo and pdftoppm, run as programs: the engine
     used unless set_engine() was given another."""
 
-    missing = MISSING
+    @property
+    def missing(self) -> str:
+        """`MISSING`, as it is when asked, so a program may reword it."""
+        return MISSING
 
     def available(self) -> bool:
         """Whether the poppler-utils programs this needs are on PATH and

@@ -15817,6 +15817,14 @@ try:
     check("set_engine(None) puts poppler-utils back, its message with it",
           type(_pp.engine()) is _pp.Poppler and str(_pp.PopplerMissing()) == _pp.MISSING
           and _e_doc.image_problem(_eng['label.pdf']) == _pp.MISSING)
+    _real_missing = _pp.MISSING
+    _pp.MISSING = "Ask IT to install poppler-utils."
+    try:
+        _reworded = (str(_pp.PopplerMissing()), _e_doc.image_problem(_eng['label.pdf']))
+    finally:
+        _pp.MISSING = _real_missing
+    check("poppler-utils' message is MISSING as it is when raised, so it can be reworded",
+          _reworded == ("Ask IT to install poppler-utils.",) * 2, _reworded)
 finally:
     os.environ['PATH'] = _eng_real_path
     _pp.set_engine(None)

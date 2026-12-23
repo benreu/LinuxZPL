@@ -60,8 +60,8 @@ In code, `Document.add_image_element` and `Document.replace_image` raise
 `zplcore.pdfpage.PopplerMissing` when given a PDF and nothing can draw it.
 Nothing is added and the image is left as it was. `PopplerMissing` is a
 `RuntimeError` whose message is the engine's `missing`, read when it is
-raised: `pdfpage.MISSING` for poppler-utils. It can be shown to the person as
-it is. `pdfpage.missing_message()` gives the same message.
+raised. For poppler-utils that's `pdfpage.MISSING`, which a program may set to
+reword it. It can be shown to the person as it is. `pdfpage.missing_message()` gives the same message.
 
 poppler-utils counts as missing when `pdftoppm` or `pdfinfo` isn't on `PATH`,
 and also when either is found but won't run. `pdfpage.available()` runs each
