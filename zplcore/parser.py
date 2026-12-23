@@ -478,6 +478,10 @@ def _decode_gfa_image(x: int, y: int, params: str, preview_b64, path_hint):
     def finish(element):
         if raster is not None and raster.size == (element.width, element.height):
             element._print_raster = raster
+        # Locked if it is in its own shape, as an image the user adds starts:
+        # one saved stretched was unlocked to stretch it. Nothing is saved
+        # to say which.
+        element.ratio_locked = element.in_shape()
         return element
 
     # 1. Original file still present - highest quality

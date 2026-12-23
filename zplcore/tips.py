@@ -133,6 +133,14 @@ TIPS = {
     'replace_image':
         "Put another JPEG, PNG or PDF page in this box, all of it. For a PDF "
         "of several pages, the Crop window opens to choose the page.",
+    'image_ratio_locked':
+        "Pressed, the picture keeps its own proportions: change the width or "
+        "the height, here or on the canvas, and the other follows. Pressing "
+        "it puts a stretched picture's height back in proportion.",
+    'actual_size':
+        "Put a PDF page back to its true size, an inch of the page to an "
+        "inch of label. Not for a JPEG or PNG, which has no size in inches, "
+        "nor a PDF image in a label opened again.",
     'crop_image':
         "Keep only part of the picture. What's kept stays the size and in "
         "the place it prints now, and the box closes in around it.",

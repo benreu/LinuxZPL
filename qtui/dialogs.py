@@ -1045,6 +1045,60 @@ def _padlock(locked: bool) -> QIcon:
     return QIcon()
 
 
+def padlock_button(name: str, locked: bool, tip_key: str) -> QToolButton:
+    """A checkable padlock button, shut while pressed, as tall as the rows
+    it is put beside without asking for more; "Lock Ratio" in words where
+    the theme has no padlock. A text's font sizes and an image's sides
+    have one."""
+    lock = QToolButton()
+    lock.setObjectName(name)
+    lock.setCheckable(True)
+    lock.setChecked(locked)
+    lock.setAccessibleName("Lock Ratio")
+    lock.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
+
+    def show_padlock(shut):
+        icon = _padlock(shut)
+        if icon.isNull():
+            lock.setText("Lock Ratio")
+        else:
+            lock.setIcon(icon)
+
+    show_padlock(locked)
+    lock.toggled.connect(show_padlock)
+    set_tip(lock, tip_key)
+    return lock
+
+
+def padlocked_rows(form: QFormLayout, rows, lock: QToolButton) -> list:
+    """Put two (label text, field) rows into `form` with `lock` at their
+    end, spanning both: the labels one widget in the label column, each
+    beside its field, so the column still lines up with the rows around.
+    Returns the labels."""
+    spacing = form.verticalSpacing()
+    boxes = QWidget()
+    grid = QGridLayout(boxes)
+    grid.setContentsMargins(0, 0, 0, 0)
+    grid.setVerticalSpacing(spacing)
+    names = QWidget()
+    column = QVBoxLayout(names)
+    column.setContentsMargins(0, 0, 0, 0)
+    column.setSpacing(spacing)
+    side = form.labelAlignment() & Qt.AlignHorizontal_Mask
+    labels = []
+    for index, (text, field) in enumerate(rows):
+        grid.addWidget(field, index, 0)
+        label = QLabel(text)
+        label.setBuddy(field)
+        label.setAlignment(side | Qt.AlignVCenter)
+        label.setFixedHeight(field.sizeHint().height())
+        column.addWidget(label)
+        labels.append(label)
+    grid.addWidget(lock, 0, 1, len(rows), 1)
+    form.addRow(names, boxes)
+    return labels
+
+
 def _font_size_rows(editor: EditorForm, form, element: TextElement,
                     document: Document) -> SimpleNamespace:
     """Font Height, Font Width and Lock Ratio, the rows every text editor
@@ -1076,49 +1130,9 @@ def _font_size_rows(editor: EditorForm, form, element: TextElement,
     width_spin.setRange(TextElement.MIN_FONT_SIZE, TextElement.MAX_FONT_SIZE)
     width_spin.setValue(element.font_width)
 
-    lock = QToolButton()
-    lock.setObjectName("ratio_locked")
-    lock.setCheckable(True)
-    lock.setChecked(element.ratio_locked)
-    lock.setAccessibleName("Lock Ratio")
-    # As tall as the two boxes it spans, without asking for more
-    lock.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
-
-    def show_padlock(locked):
-        icon = _padlock(locked)
-        if icon.isNull():
-            lock.setText("Lock Ratio")
-        else:
-            lock.setIcon(icon)
-
-    show_padlock(element.ratio_locked)
-    lock.toggled.connect(show_padlock)
-    set_tip(lock, 'ratio_locked')
-
-    spacing = form.verticalSpacing()
-    boxes = QWidget()
-    grid = QGridLayout(boxes)
-    grid.setContentsMargins(0, 0, 0, 0)
-    grid.setVerticalSpacing(spacing)
-    grid.addWidget(height_spin, 0, 0)
-    grid.addWidget(width_spin, 1, 0)
-    grid.addWidget(lock, 0, 1, 2, 1)
-
-    names = QWidget()
-    column = QVBoxLayout(names)
-    column.setContentsMargins(0, 0, 0, 0)
-    column.setSpacing(spacing)
-    side = form.labelAlignment() & Qt.AlignHorizontal_Mask
-    labels = []
-    for text, spin in (("Font Height:", height_spin),
-                       ("Font Width:", width_spin)):
-        label = QLabel(text)
-        label.setBuddy(spin)
-        label.setAlignment(side | Qt.AlignVCenter)
-        label.setFixedHeight(spin.sizeHint().height())
-        column.addWidget(label)
-        labels.append(label)
-    form.addRow(names, boxes)
+    lock = padlock_button("ratio_locked", element.ratio_locked, 'ratio_locked')
+    labels = padlocked_rows(form, (("Font Height:", height_spin),
+                                   ("Font Width:", width_spin)), lock)
     set_tip(width_spin, 'font_width', label=labels[1])
 
     # Which box the user changed since the last apply. Connected before

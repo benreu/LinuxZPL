@@ -28,7 +28,7 @@ from typing import Any, Callable, Optional, Sequence, Tuple
 
 from . import geometry
 from .model import (BarcodeElement, CircleElement, DiagonalLineElement,
-                    EllipseElement, FrameElement, GraphicSymbolElement,
+                    EllipseElement, FrameElement, GraphicSymbolElement, ImageElement,
                     TextElement, BARCODE_FEATURES, FRAME_COLOURS, ORIENTATIONS)
 
 
@@ -163,7 +163,7 @@ def _features(element):
 _INKED = (TextElement, FrameElement, CircleElement, EllipseElement,
           DiagonalLineElement, GraphicSymbolElement, BarcodeElement)
 _SHAPES = (FrameElement, CircleElement, EllipseElement, DiagonalLineElement)
-_SIDED = (FrameElement, EllipseElement, DiagonalLineElement)
+_SIDED = (FrameElement, EllipseElement, DiagonalLineElement, ImageElement)
 
 
 def _is(*classes):
@@ -188,7 +188,11 @@ def _side_limits(axis):
 
 
 def _put_side(axis):
-    def put(_document, element, value):
+    def put(document, element, value):
+        if isinstance(element, ImageElement):
+            # A locked image's other side follows, keeping its shape
+            document.size_image(element, **{axis: value})
+            return
         setattr(element, axis, value)
         _hold_thickness(element)
     return put

@@ -4810,9 +4810,11 @@ else:
               and (_q_el.page, _q_el.width, _q_el.height) == (2, 609, 406),
               (_q_asked_, _q_el and (_q_el.page, _q_el.width, _q_el.height)))
 
-        # Replace Image in the panel: the box stays, and a page is chosen
+        # Replace Image in the panel: the box stays, and a page is chosen.
+        # Unlocked, so the new page fills the box as it is.
         _qdoc.select(_q_el)
         _qw.properties.sync()
+        _qdoc.set_image_locked(_q_el, False)
         _q_el.x, _q_el.y, _q_el.width, _q_el.height = 20, 30, 300, 200
         _qw.canvas.commit()
         _qw.properties.sync()
@@ -4838,6 +4840,67 @@ else:
               == (1, ImageElement.FULL_CROP, 200, 200)
               and _qw.properties._content.findChild(_CLabel, 'image_path').text()
               == "label.pdf", (_q_asked, _q_el.page, _q_el.width))
+
+        # Width, Height and the padlock; Actual Size beside Crop…
+        from PySide2.QtWidgets import QAbstractButton as _QLockButton
+        _q_panel = _qw.properties._content
+        _q_lock = _q_panel.findChild(_QLockButton, 'image_ratio_locked')
+        _q_actual = _q_panel.findChild(_PButton, 'actual_size')
+        check("Qt: an image has Width and Height, a padlock at their end, and "
+              "Actual Size for a PDF page",
+              _q_panel.findChild(_CSpin, 'prop_width').value() == 200
+              and _q_panel.findChild(_CSpin, 'prop_height').value() == 200
+              and _q_lock is not None and _q_lock.isCheckable() and not _q_lock.isChecked()
+              and _q_actual is not None and _q_actual.isEnabled())
+        _q_depth = len(_qw._undo_stack)
+        _q_lock.click()
+        _qw.properties.finish_edit()
+        app.processEvents()
+        check("Qt: pressing the padlock puts a stretched page's height back in shape, "
+              "as one undo entry",
+              _q_el.ratio_locked and (_q_el.width, _q_el.height) == (200, 300)
+              and _q_panel.findChild(_CSpin, 'prop_height').value() == 300
+              and len(_qw._undo_stack) == _q_depth + 1,
+              ((_q_el.width, _q_el.height), len(_qw._undo_stack) - _q_depth))
+        _q_panel.findChild(_CSpin, 'prop_width').setValue(400)
+        app.processEvents()
+        check("Qt: locked, a typed Width brings the Height along, in its box too",
+              (_q_el.width, _q_el.height) == (400, 600)
+              and _q_panel.findChild(_CSpin, 'prop_height').value() == 600,
+              (_q_el.width, _q_el.height))
+        _qw.properties.finish_edit()
+        _q_depth = len(_qw._undo_stack)
+        _q_actual.click()
+        app.processEvents()
+        check("Qt: Actual Size puts the page back to its true size, as one undo entry",
+              (_q_el.width, _q_el.height) == (812, 1218)
+              and len(_qw._undo_stack) == _q_depth + 1, (_q_el.width, _q_el.height))
+        _q_lock = _qw.properties._content.findChild(_QLockButton, 'image_ratio_locked')
+        _q_lock.click()
+        _qw.properties.finish_edit()
+        _q_el.width, _q_el.height = 300, 200
+        _qw.canvas.commit()
+        _qw.properties._content.findChild(_QLockButton, 'image_ratio_locked').click()
+        _qw.properties.finish_edit()
+        del _q_asked[:]
+        _q_file[0], _q_answer[0] = _qpdfs['pages'], (ImageElement.FULL_CROP, 2)
+        _qw.properties._content.findChild(_PButton, 'replace_image').click()
+        app.processEvents()
+        check("Qt Replace Image, locked: the page chosen is measured as wide as the box, "
+              "in the shape of the page it opens on (page 1, 2 by 1 inches), and the page "
+              "chosen goes in so",
+              [a[2] for a in _q_asked] == [(300.0, 150.0)] and _q_el.ratio_locked
+              and (_q_el.page, _q_el.width, _q_el.height) == (2, 300, 200),
+              (_q_asked, (_q_el.page, _q_el.width, _q_el.height)))
+        _q_png = os.path.join(tempfile.mkdtemp(), 'wide.png')
+        Image.new('RGB', (400, 100)).save(_q_png)
+        _q_pic = _qdoc.add_image_element(_q_png)
+        _qw.canvas.commit()
+        app.processEvents()
+        check("Qt: a new picture comes locked, and has no Actual Size",
+              _qw.properties._content.findChild(_QLockButton, 'image_ratio_locked').isChecked()
+              and not _qw.properties._content.findChild(_PButton, 'actual_size').isEnabled()
+              and (_q_pic.width, _q_pic.height) == (200, 50))
 
         # Without poppler-utils, a PDF says what to install and adds nothing
         _q_warned = []
@@ -14849,8 +14912,9 @@ tdoc.elements.append(_t_image)
 tdoc.select(_t_image)
 tw.properties.sync()
 _t_image_found, _t_image_wrong = _qt_tips(tw.properties._content)
-check("an image's Replace Image… and Crop… say what they do",
-      {'replace_image', 'crop_image'} <= set(_t_image_found) and not _t_image_wrong,
+check("an image's Replace Image…, padlock, Crop… and Actual Size say what they do",
+      {'replace_image', 'image_ratio_locked', 'crop_image', 'actual_size'}
+      <= set(_t_image_found) and not _t_image_wrong,
       (sorted(_t_image_found), _t_image_wrong))
 _tip_seen |= set(_t_image_found)
 check("two frames', two texts' and two barcodes' shared rows carry their "
@@ -15578,11 +15642,15 @@ else:
           _black_bbox(_pp1.get_print_bitmap()) is not None)
     _pp1.page = 1
     _ppages = _pd203.pdf_pages(_pdfs['pages'], 2)
-    _pboxed = _pd203.pdf_pages(_pdfs['pages'], box=(100, 50))
-    check("the Crop window's pages: how many, each at its actual size or the box's",
+    _pboxed = _pd203.pdf_pages(_pdfs['pages'], into=ImageElement(0, 0, 100, 50))
+    _plocked_box = _pd203.pdf_pages(_pdfs['pages'],
+                                    into=ImageElement(0, 0, 100, 50, ratio_locked=True))
+    check("the Crop window's pages: how many, each at its actual size, the box's, "
+          "or as wide as a locked box in the page's own shape",
           (_ppages.count, _ppages.page) == (3, 2)
           and _ppages.full(1) == (406.0, 203.0) and _ppages.full(3) == (203.0, 203.0)
           and _pboxed.full(2) == (100.0, 50.0) and _pboxed.page == 1
+          and _plocked_box.full(2) == (100.0, 100 * 144 / 216)
           and max(_ppages.picture(2).size) == _ic.PICTURE_PX
           and _ppages.picture(2).mode == 'RGB')
     check("a placed page's Crop window picture is the whole page, in grey",
@@ -15601,6 +15669,7 @@ else:
     # Replace: another page into the same box, then cropped there
     _prd = Document(812, 1218, dpi=203)
     _prl = _prd.add_image_element(_pdfs['label'])
+    _prd.set_image_locked(_prl, False)
     _prl.x, _prl.y, _prl.width, _prl.height = 100, 100, 300, 200
     _prd.replace_image(_prl, _pdfs['pages'], 2,
                        _ic.crop_from_trims((0, 0, 200, 100), (300.0, 200.0)))
@@ -15633,6 +15702,134 @@ else:
           (_pbroken.width, _pbroken.height) == (200, 200) and not _pbroken.has_picture()
           and _pbroken.get_print_bitmap() is None and _pbroken.to_zpl() == ""
           and not Document(812, 1218).pdf_crop_first(_broken))
+
+# --- an image's proportions: Lock Ratio, and Actual Size ---------------------
+from zplcore import properties as _lk_props
+_lk_dir = tempfile.mkdtemp(prefix="linuxzpl-lock-")
+_lk_wide = os.path.join(_lk_dir, 'wide.png')
+Image.new('RGB', (400, 100), (255, 255, 255)).save(_lk_wide)
+_lk_tall = os.path.join(_lk_dir, 'tall.png')
+Image.new('RGB', (100, 300), (255, 255, 255)).save(_lk_tall)
+_lk_doc = Document(812, 1218, dpi=203)
+_lk = _lk_doc.add_image_element(_lk_wide)
+_lk_t = _lk_doc.add_image_element(_lk_tall)
+check("a new picture starts locked, in its own shape, 200 dots on its longer side",
+      _lk.ratio_locked and (_lk.width, _lk.height) == (200, 50)
+      and _lk_t.ratio_locked and (_lk_t.width, _lk_t.height) == (67, 200),
+      ((_lk.width, _lk.height), (_lk_t.width, _lk_t.height)))
+check("an image made in code starts unlocked, as it always did",
+      not ImageElement(0, 0, 40, 40).ratio_locked)
+_lk_props.find('width').write(_lk_doc, [_lk], 300)
+_lk_w_then = (_lk.width, _lk.height)
+_lk_props.find('height').write(_lk_doc, [_lk], 100)
+check("locked, a typed Width or Height brings the other along",
+      _lk_w_then == (300, 75) and (_lk.width, _lk.height) == (400, 100),
+      (_lk_w_then, (_lk.width, _lk.height)))
+check("unlocking changes nothing, and then a side stretches on its own",
+      _lk_doc.set_image_locked(_lk, False) and (_lk.width, _lk.height) == (400, 100))
+_lk_props.find('height').write(_lk_doc, [_lk], 300)
+check("...so the picture can be stretched", (_lk.width, _lk.height) == (400, 300)
+      and not _lk.in_shape())
+_lk_doc.set_image_locked(_lk, True)
+check("locking a stretched picture puts its height back in proportion to its width",
+      _lk.ratio_locked and (_lk.width, _lk.height) == (400, 100) and _lk.in_shape())
+_lk_snap = _lk_doc.snapshot()
+_lk_doc.set_image_locked(_lk, False)
+_lk_doc.restore(_lk_snap)
+_lk = [el for el in _lk_doc.elements if el.image_path == _lk_wide][0]
+check("the lock is part of the label's history", _lk.ratio_locked)
+
+# The canvas's handles, locked: the side the handle moves decides, and at a
+# corner the side moved further; the edges the handle leaves stay put
+_lk.x, _lk.y, _lk.width, _lk.height = 100, 100, 400, 100
+_lk_o = geometry.resize_origin(_lk)
+geometry.resize_by_handle(_lk_doc, _lk, 'mr', 200, 0, _lk_o)
+_lk_mr = (_lk.x, _lk.y, _lk.width, _lk.height)
+geometry.resize_by_handle(_lk_doc, _lk, 'bm', 0, 50, _lk_o)
+_lk_bm = (_lk.x, _lk.y, _lk.width, _lk.height)
+geometry.resize_by_handle(_lk_doc, _lk, 'tl', 40, 0, _lk_o)
+_lk_tl = (_lk.x, _lk.y, _lk.width, _lk.height)
+check("locked, a side handle's side decides and the other follows the shape",
+      _lk_mr == (100, 100, 600, 150) and _lk_bm == (100, 100, 600, 150),
+      (_lk_mr, _lk_bm))
+check("locked, a corner keeps the opposite corner where it was",
+      _lk_tl == (140, 110, 360, 90), _lk_tl)
+geometry.resize_by_handle(_lk_doc, _lk, 'br', 5000, 5000, _lk_o)
+check("locked, a drag past the label stops where the label stops either side",
+      (_lk.x, _lk.y, _lk.width, _lk.height) == (100, 100, 712, 178)
+      and _lk.in_shape(), (_lk.x, _lk.y, _lk.width, _lk.height))
+_lk.width, _lk.height = 400, 100
+_lk_doc.set_image_locked(_lk, False)
+_lk_o = geometry.resize_origin(_lk)
+geometry.resize_by_handle(_lk_doc, _lk, 'bm', 0, 50, _lk_o)
+check("unlocked, a handle still stretches it", (_lk.width, _lk.height) == (400, 150))
+_lk_doc.set_image_locked(_lk, True)
+
+# A group scaled out of shape, and a smaller label: a locked image keeps its
+# own, an unlocked one goes with the box
+_lk_free = ImageElement(0, 0, 100, 100, image_path=_lk_tall)
+geometry.scale_element(_lk_doc, _lk, 0, 0, 2.0, 1.0)
+geometry.scale_element(_lk_doc, _lk_free, 0, 0, 2.0, 1.0)
+check("scaled with a group, a locked image follows the height in its own shape",
+      (_lk.width, _lk.height) == (400, 100) and (_lk_free.width, _lk_free.height) == (200, 100),
+      ((_lk.width, _lk.height), (_lk_free.width, _lk_free.height)))
+_lk.x, _lk.y = 100, 100
+_lk_doc.set_label_size(300, 1218)
+check("a smaller label shrinks a locked image with its shape kept",
+      (_lk.x, _lk.y, _lk.width, _lk.height) == (100, 100, 200, 50),
+      (_lk.x, _lk.y, _lk.width, _lk.height))
+_lk_doc.set_label_size(812, 1218)
+
+# Replace keeps a locked image's width and takes the new picture's shape
+_lk.x, _lk.y, _lk.width, _lk.height = 100, 100, 400, 100
+_lk_doc.replace_image(_lk, _lk_tall)
+# 400 wide, three times as tall: 1200, so up the label until it ends on it
+check("replacing a locked image keeps its width, in the new picture's shape",
+      (_lk.x, _lk.y, _lk.width, _lk.height) == (100, 18, 400, 1200),
+      (_lk.x, _lk.y, _lk.width, _lk.height))
+
+# Reopened: locked if saved in its own shape, unlocked if saved stretched
+_lk_save = Document(812, 1218, dpi=203)
+_lk_in = _lk_save.add_image_element(_lk_wide)
+_lk_out = _lk_save.add_image_element(_lk_tall)
+_lk_save.set_image_locked(_lk_out, False)
+_lk_out.width = 150
+_lk_back = [el for el in zpl_parser.parse_zpl(_lk_save.to_zpl())[0].elements
+            if isinstance(el, ImageElement)]
+check("reopened, an image saved in its own shape is locked, one saved stretched isn't",
+      [el.ratio_locked for el in _lk_back] == [True, False],
+      [(el.width, el.height, el.ratio_locked) for el in _lk_back])
+
+if _pp.available():
+    _lk_pdfs = pdf_samples.make(tempfile.mkdtemp(prefix="linuxzpl-lockpdf-"))
+    _lk_pd = Document(812, 1218, dpi=203)
+    _lk_page = _lk_pd.add_image_element(_lk_pdfs['pages'], page=2)
+    check("a PDF page starts locked, at its actual size",
+          _lk_page.ratio_locked and (_lk_page.width, _lk_page.height) == (609, 406)
+          and _lk_page.actual_size(203) == (609, 406))
+    _lk_pd.set_image_locked(_lk_page, False)
+    _lk_page.x, _lk_page.y, _lk_page.width, _lk_page.height = 30, 40, 200, 500
+    check("Actual Size puts a stretched PDF page back to its true size, where it is",
+          _lk_pd.actual_size_image(_lk_page)
+          and (_lk_page.x, _lk_page.y, _lk_page.width, _lk_page.height) == (30, 40, 609, 406))
+    check("...and changes nothing when it is there already",
+          not _lk_pd.actual_size_image(_lk_page))
+    _lk_pd.crop_image(_lk_page, (0.0, 0.0, 0.5, 0.5))
+    _lk_page.width, _lk_page.height = 100, 100
+    _lk_pd.actual_size_image(_lk_page)
+    # Half of 609 dots is 304.5, which rounds to the even 304
+    check("a cropped page's Actual Size is the part kept at its true size",
+          (_lk_page.width, _lk_page.height) == (304, 203), (_lk_page.width, _lk_page.height))
+    _lk_big = _lk_pd.add_image_element(_lk_pdfs['letter'])
+    _lk_pd.actual_size_image(_lk_big)
+    check("Actual Size of a page bigger than the label fits it, its shape kept",
+          (_lk_big.x, _lk_big.width, _lk_big.height) == (0, 812, 1050), (_lk_big.width, _lk_big.height))
+    _lk_reopened = [el for el in zpl_parser.parse_zpl(_lk_pd.to_zpl())[0].elements
+                    if isinstance(el, ImageElement)]
+    check("a picture, or a PDF image opened again, has no actual size to go back to",
+          _lk.actual_size(203) is None
+          and all(el.actual_size(203) is None for el in _lk_reopened)
+          and not _lk_pd.actual_size_image(_lk_reopened[0]))
 
 print()
 print(("ALL CHECKS PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))

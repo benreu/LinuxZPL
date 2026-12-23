@@ -2297,10 +2297,13 @@ class ImageElement(DesignElement):
     (zplcore/pdfpage.py), rather than from a picture of it scaled."""
 
     FULL_CROP = imagecrop.FULL
+    # What the Width and Height rows offer: ^GF sets no limit of its own, so
+    # the one ^GB gives a side, which no label comes near
+    MIN_SIDE, MAX_SIDE = 1, 32000
 
     def __init__(self, x: int = 50, y: int = 50, width: int = 200, height: int = 200,
                  image_path: str = "", _pil_image=None, crop=imagecrop.FULL,
-                 page: int = 1):
+                 page: int = 1, ratio_locked: bool = False):
         self.x = x
         self.y = y
         self.width = width
@@ -2313,6 +2316,11 @@ class ImageElement(DesignElement):
         self.crop = imagecrop.normalise(crop)
         # Which page of a PDF, from 1; ignored for any other file
         self.page = max(1, int(page))
+        # Whether every change of size keeps the picture's own proportions
+        # (shape()). Off for an element made here; an image the user adds
+        # starts locked (Document.add_image_element), and a reopened one is
+        # locked if it is in its own shape (parser), so no key is saved.
+        self.ratio_locked = bool(ratio_locked)
         self._pil_image = _pil_image  # set when element is decoded from ZPL data
         self._pdf_check = None        # (path, whether it is a PDF)
         self._source_image = None     # cached decode of the original
@@ -2354,6 +2362,52 @@ class ImageElement(DesignElement):
         if self.is_pdf and pdfpage.several_pages(self.image_path):
             return f"{name}, page {self.page}"
         return name
+
+    def shape(self) -> Optional[float]:
+        """The kept part's own width over its height: the picture's pixels,
+        or the PDF page's points, that the crop keeps. None without a
+        picture, when there is no shape to keep."""
+        left, top, right, bottom = self.crop
+        if self.is_pdf:
+            shown = pdfpage.page(self.image_path, self.page)
+            if shown is None:
+                return None
+            across, down = shown.width, shown.height
+        else:
+            src = self._get_source_image()
+            if src is None:
+                return None
+            across, down = src.size
+        return (right - left) * across / ((bottom - top) * down)
+
+    def natural_height(self, width: int) -> int:
+        """The height that keeps the picture's own shape at `width`; the
+        height it has, without a picture."""
+        ratio = self.shape()
+        return self.height if ratio is None else max(1, int(round(width / ratio)))
+
+    def natural_width(self, height: int) -> int:
+        """The width that keeps the picture's own shape at `height`."""
+        ratio = self.shape()
+        return self.width if ratio is None else max(1, int(round(height * ratio)))
+
+    def in_shape(self) -> bool:
+        """Whether the box has the picture's own proportions, give or take
+        the dot either side can round by."""
+        return (abs(self.height - self.natural_height(self.width)) <= 1
+                or abs(self.width - self.natural_width(self.height)) <= 1)
+
+    def actual_size(self, dpi: int):
+        """(width, height) in dots of the part kept of a PDF page at its
+        true size, an inch of page to an inch of label; None for anything
+        else - a picture has no size in inches, and a reopened PDF image is
+        a picture."""
+        if not self.is_pdf:
+            return None
+        size = pdfpage.size_in_dots(self.image_path, self.page, dpi, self.crop)
+        if size is None:
+            return None
+        return max(1, int(round(size[0]))), max(1, int(round(size[1])))
 
     def replace(self, image_path: str, page: int = 1) -> None:
         """Show another file, or another page, in the same box: all of it,
@@ -3165,14 +3219,59 @@ class Document:
         bigger than the label."""
         offset = self._stagger(20)
         element = ImageElement(50 + offset, 50 + offset, 200, 200, image_path,
-                               crop=crop, page=page)
-        if element.is_pdf:
-            size = pdfpage.size_in_dots(image_path, element.page, self.dpi, element.crop)
-            if size is not None:
-                element.width = max(1, round(size[0]))
-                element.height = max(1, round(size[1]))
-                self.fit_keeping_shape(element)
+                               crop=crop, page=page, ratio_locked=True)
+        size = element.actual_size(self.dpi)
+        if size is not None:
+            element.width, element.height = size
+        else:
+            # A picture: its own shape, 200 dots on its longer side
+            ratio = element.shape()
+            if ratio is not None and ratio >= 1:
+                element.height = element.natural_height(200)
+            elif ratio is not None:
+                element.width = element.natural_width(200)
+        self.fit_keeping_shape(element)
         return self._append(element, at)
+
+    def set_image_locked(self, element: ImageElement, locked: bool) -> bool:
+        """Lock or unlock an image's proportions. Locking one that has been
+        stretched puts its height back in proportion to its width, and
+        shrinks it, its shape kept, if that leaves it bigger than the label.
+        False when nothing changed."""
+        before = (element.ratio_locked, element.x, element.y, element.width, element.height)
+        element.ratio_locked = bool(locked)
+        if element.ratio_locked and not element.in_shape():
+            element.height = element.natural_height(element.width)
+            self.fit_keeping_shape(element)
+        return before != (element.ratio_locked, element.x, element.y,
+                          element.width, element.height)
+
+    def size_image(self, element: ImageElement, width: int = None,
+                   height: int = None) -> None:
+        """Give an image a width or a height, as the Width and Height rows
+        do; a locked image's other side follows, keeping its shape."""
+        if width is not None:
+            element.width = max(element.MIN_SIDE, int(width))
+            if element.ratio_locked:
+                element.height = element.natural_height(element.width)
+        if height is not None:
+            element.height = max(element.MIN_SIDE, int(height))
+            if element.ratio_locked:
+                element.width = element.natural_width(element.height)
+
+    def actual_size_image(self, element: ImageElement) -> bool:
+        """Put an image of a PDF page back to the page's true size, the
+        part kept an inch of page to an inch of label, where it is - moved
+        and shrunk with its shape kept only as far as the label needs.
+        False when it already is, or has no true size (ImageElement
+        .actual_size)."""
+        size = element.actual_size(self.dpi)
+        if size is None:
+            return False
+        before = (element.x, element.y, element.width, element.height)
+        element.width, element.height = size
+        self.fit_keeping_shape(element)
+        return before != (element.x, element.y, element.width, element.height)
 
     def pdf_crop_first(self, path: str) -> bool:
         """Whether adding a PDF opens the Crop window first: to choose one
@@ -3185,24 +3284,37 @@ class Document:
         return (first.count > 1 or round(width) > self.label_width
                 or round(height) > self.label_height)
 
-    def pdf_pages(self, path: str, page: int = 1, box=None) -> pdfpage.Pages:
+    def pdf_pages(self, path: str, page: int = 1, into=None) -> pdfpage.Pages:
         """A PDF's pages as the Crop window's Page row offers them, each
-        measured at its actual size on this label - or, given `box`, a
-        (width, height) in dots, stretched into it, as Replace Image puts a
-        new file into the box an image already has."""
-        if box is None:
+        measured at its actual size on this label - or, given `into`, the
+        image Replace Image puts the PDF into, measured in its box: stretched
+        to fill it, or, with its proportions locked, as wide as the box and
+        as tall as that page's shape makes it."""
+        if into is None:
             def full(number):
                 return pdfpage.size_in_dots(path, number, self.dpi)
         else:
-            def full(_number):
-                return (float(box[0]), float(box[1]))
+            width, height = into.width, into.height
+            locked = into.ratio_locked
+
+            def full(number):
+                shown = pdfpage.page(path, number)
+                if not locked or shown is None:
+                    return (float(width), float(height))
+                return (float(width), width * shown.height / shown.width)
         return pdfpage.Pages(path, page, full)
 
     def replace_image(self, element: ImageElement, path: str, page: int = 1,
                       crop=imagecrop.FULL) -> None:
         """Put another file, or another page, into an image's box, then keep
-        only `crop` of it as cropping does: at the scale the box gives it."""
+        only `crop` of it as cropping does: at the scale the box gives it.
+        Into the box as it is, stretched to fill it - or, with the image's
+        proportions locked, as wide as the box and as tall as the new
+        picture's shape makes it, shrunk if that is bigger than the label."""
         element.replace(path, page)
+        if element.ratio_locked:
+            element.height = element.natural_height(element.width)
+            self.fit_keeping_shape(element)
         self.crop_image(element, crop)
 
     def crop_image(self, element: ImageElement, crop) -> bool:
@@ -3721,6 +3833,14 @@ class Document:
     def _clamp_element_to_bounds(self, element) -> None:
         element.x = max(0, min(element.x, self.label_width - 1))
         element.y = max(0, min(element.y, self.label_height - 1))
+        if getattr(element, 'ratio_locked', False) and element.element_type == 'image':
+            # Shrunk into the room left, both sides by one factor, so a
+            # locked image keeps its shape on a smaller label
+            scale = min(1.0, (self.label_width - element.x) / max(1, element.width),
+                        (self.label_height - element.y) / max(1, element.height))
+            if scale < 1.0:
+                element.width = max(1, int(element.width * scale))
+                element.height = max(1, int(element.height * scale))
         element.width = min(element.width, self.label_width - element.x)
         element.height = min(element.height, self.label_height - element.y)
         if element.element_type in ('circle', 'graphic_symbol'):

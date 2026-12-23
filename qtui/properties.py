@@ -371,6 +371,7 @@ class PropertiesPanel(QDockWidget):
         elif isinstance(element, ImageElement):
             self._title.setText("Image")
             self._area.addWidget(self._image_row(element))
+            self._area.addWidget(self._size_rows(element))
             self._area.addWidget(self._crop_row(element))
         else:
             self._title.setText(type(element).__name__)
@@ -414,10 +415,38 @@ class PropertiesPanel(QDockWidget):
         row.addWidget(button)
         return box
 
+    def _size_rows(self, element):
+        """Width and Height, with Lock Ratio as a padlock at the end of the
+        two boxes, as tall as both, as a text's font sizes have it. The
+        boxes are the shared Width and Height rows, so typing in one writes
+        through the same Property as a multi-selection's; locked, the other
+        follows when the panel next reads the rows."""
+        selection = (element,)
+        box = QWidget()
+        form = QFormLayout(box)
+        form.setContentsMargins(0, 0, 0, 0)
+        _narrow(form)
+        spins = [self._int_field(zpl_props.find(key), selection)
+                 for key in ('width', 'height')]
+        lock = qt_dialogs.padlock_button("image_ratio_locked", element.ratio_locked,
+                                         'image_ratio_locked')
+        lock.toggled.connect(lambda on: self._lock_image(element, on))
+        qt_dialogs.padlocked_rows(form, (("Width:", spins[0]), ("Height:", spins[1])),
+                                  lock)
+        return box
+
+    def _lock_image(self, element, locked):
+        """Lock or unlock the image's proportions, an edit like a typed
+        value: locking a stretched one brings its height back into shape."""
+        self._window.document.set_image_locked(element, locked)
+        self._edited()
+        self._refresh_rows()
+
     def _crop_row(self, element):
         """Crop…, on a row of its own: a feature in its own right rather than
         a setting of the file row's. Greyed out while there is no picture to
-        crop."""
+        crop. Actual Size beside it, for a PDF page, which has a true size
+        to go back to."""
         box = QWidget()
         row = QHBoxLayout(box)
         row.setContentsMargins(0, 0, 0, 0)
@@ -427,8 +456,21 @@ class PropertiesPanel(QDockWidget):
         button.setEnabled(element.has_picture())
         button.clicked.connect(lambda _checked=False: self._crop_image(element))
         row.addWidget(button)
+        actual = QPushButton("Actual Size")
+        actual.setObjectName("actual_size")
+        qt_dialogs.set_tip(actual, 'actual_size')
+        actual.setEnabled(element.actual_size(self._window.document.dpi) is not None)
+        actual.clicked.connect(lambda _checked=False: self._actual_size(element))
+        row.addWidget(actual)
         row.addStretch(1)
         return box
+
+    def _actual_size(self, element):
+        """Back to the PDF page's true size, as one change; none if it is
+        there already."""
+        self.finish_edit()
+        if self._window.document.actual_size_image(element):
+            self._window.canvas.commit()
 
     def _replace_image(self, element):
         self.finish_edit()
@@ -440,7 +482,7 @@ class PropertiesPanel(QDockWidget):
         if pdfpage.several_pages(path):
             # Which page, measured in the box the new file goes into
             chosen = qt_dialogs.choose_pdf_part(
-                self.window(), document.pdf_pages(path, box=(element.width, element.height)))
+                self.window(), document.pdf_pages(path, into=element))
             if chosen is None:
                 return
             crop, page = chosen
@@ -461,6 +503,18 @@ class PropertiesPanel(QDockWidget):
             self._window.canvas.commit()
 
     # --- the X / Y / Print rows and the shared rows -------------------------
+
+    def _int_field(self, prop, selection):
+        """A number box for `prop`, read and written as a row of the panel's
+        is, for a layout of the caller's own."""
+        widget = QSpinBox()
+        widget.valueChanged.connect(
+            lambda value, prop=prop, widget=widget: self._row_changed(prop, widget, value))
+        widget.setObjectName("prop_" + prop.key)
+        row = [prop, widget, None]
+        self._rows.append(row)
+        self._show_row(row, selection)
+        return widget
 
     def _add_row(self, layout, prop, selection):
         if prop.kind == zpl_props.INT:
@@ -554,6 +608,9 @@ class PropertiesPanel(QDockWidget):
             value = raw
         prop.write(self._window.document, self._bound, value)
         self._edited()
+        # A row can move another - a locked image's Width its Height - so
+        # the others are read again now rather than at the next paint
+        self._refresh_rows()
 
     # --- the element's own rows ---------------------------------------------
 

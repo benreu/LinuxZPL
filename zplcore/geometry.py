@@ -637,6 +637,10 @@ def scale_element(document, element, ax: int, ay: int, sx: float, sy: float) -> 
     element.y = ay + int(round((element.y - ay) * sy))
     element.width = _scaled(element.width, sx)
     element.height = _scaled(element.height, sy)
+    if element.element_type == 'image' and element.ratio_locked:
+        # Its height scales and its width follows its shape, as a locked
+        # text's font height does and its width follows the font
+        element.width = element.natural_width(element.height)
 
     kind = element.element_type
     if kind in ('text', 'barcode', 'graphic_symbol'):
@@ -808,6 +812,39 @@ def _clamp_resized(document, element, handle=None, box=None) -> None:
     element.y = min(element.y, document.label_height - element.height)
 
 
+def _resize_locked_image(document, element, handle: str, dx: int, dy: int,
+                         box: dict) -> None:
+    """Resize an image whose proportions are locked: one side decides and
+    the other follows its shape. A side handle's side decides; at a corner,
+    the side the pointer has moved further, for its size. The edges the
+    handle leaves stay put - a side handle keeps the top or the left - and
+    the image grows only as far as the label lets both sides grow, and
+    shrinks no further than MIN_SIZE on the side that decides."""
+    bx, by, bw, bh = box['x'], box['y'], box['width'], box['height']
+    left, right = handle in ('tl', 'ml', 'bl'), handle in ('tr', 'mr', 'br')
+    top, bottom = handle in ('tl', 'tm', 'tr'), handle in ('bl', 'bm', 'br')
+    width = bw - dx if left else bw + dx if right else bw
+    height = bh - dy if top else bh + dy if bottom else bh
+    across = (left or right) and (not (top or bottom)
+                                  or abs(width / max(1, bw) - 1)
+                                  >= abs(height / max(1, bh) - 1))
+    # The room beyond the edges that stay put
+    room_w = bx + bw if left else document.label_width - bx
+    room_h = by + bh if top else document.label_height - by
+    ratio = element.shape() or (bw / max(1, bh))
+    if across:
+        width = max(_floor(bw), width)
+        width = max(1, min(width, room_w, int(room_h * ratio)))
+        height = min(room_h, element.natural_height(width))
+    else:
+        height = max(_floor(bh), height)
+        height = max(1, min(height, room_h, int(room_w / ratio)))
+        width = min(room_w, element.natural_width(height))
+    element.width, element.height = width, height
+    element.x = bx + bw - width if left else bx
+    element.y = by + bh - height if top else by
+
+
 def resize_by_handle(document, element, handle: str, dx: int, dy: int,
                      origin: dict = None) -> None:
     """Resize an element by dragging one of its handles.
@@ -819,6 +856,9 @@ def resize_by_handle(document, element, handle: str, dx: int, dy: int,
     box = origin if origin is not None else resize_origin(element)
     if isinstance(element, GroupBox):
         _resize_group(document, handle, dx, dy, box)
+        return
+    if element.element_type == 'image' and element.ratio_locked:
+        _resize_locked_image(document, element, handle, dx, dy, box)
         return
     x, y = box['x'], box['y']
     width, height = box['width'], box['height']
