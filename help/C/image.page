@@ -26,12 +26,23 @@
     to the printer. Resizing the image makes the pattern again from the
     original picture, at the new size, so it never blurs from being resized
     twice.</p>
-    <p>The picture is stretched to fill its box, and nothing keeps its
-    proportions: dragging a side handle squeezes or widens it. To keep its
-    shape, type both the <gui>Width</gui> and the <gui>Height</gui> in the
-    same proportion as the picture, or drag a corner carefully.</p>
-    <p>To use another file in the same place and size, select the image and
-    press <gui>Replace Image…</gui> in the Properties panel.</p>
+    <p>A new image keeps the picture's own proportions: a JPEG or PNG goes
+    on 200 dots across its longer side, and a PDF page at its true size (see
+    <link xref="#pdf"/>). The Properties panel gives its <gui>Width</gui> and
+    <gui>Height</gui>, with a padlock, <gui>Lock Ratio</gui>, at the end of
+    the two boxes. While the padlock is pressed, which it is for a new image,
+    changing either size changes the other to match, whether you type it or
+    drag a handle on the canvas: a side handle sets that side, and a corner
+    follows whichever way you drag further. The image grows only as far as
+    the label lets it grow both ways.</p>
+    <p>To stretch or squeeze the picture, release the padlock first; the
+    sizes are then your own. Pressing it again puts the height back in
+    proportion to the width, so a stretched picture can always be brought
+    back to its own shape.</p>
+    <p>To use another file in the same place, select the image and press
+    <gui>Replace Image…</gui> in the Properties panel. With the padlock
+    pressed the new picture keeps the width and takes its own height;
+    released, it fills the box as it is.</p>
   </section>
 
   <section id="crop">
@@ -77,6 +88,10 @@
     at that size, straight into the printer's dots and without smoothing, so
     bars and text stay sharp. Grey areas become a fine, even pattern of
     dots.</p>
+    <p><gui>Actual Size</gui>, beside <gui>Crop…</gui> in the Properties
+    panel, puts a PDF page back to its true size, an inch of page to an inch
+    of label, after it has been resized or stretched. It is greyed out for a
+    JPEG or PNG, which has no size in inches.</p>
     <p><gui>Replace Image…</gui> with a PDF of several pages opens the Crop
     window to choose the page, which then fills the image's box as any new
     picture does. To show another page of the same PDF, use <gui>Replace
@@ -91,8 +106,9 @@
       the PDF was, since the label file cannot say which page or part was
       used. Opened again, it prints exactly the same dots, but a later resize
       starts from the full-colour copy rather than the page, so it is no
-      longer drawn sharp at the new size. <gui>Replace Image…</gui> with the
-      PDF draws it from the page again.</p>
+      longer drawn sharp at the new size, and <gui>Actual Size</gui> is
+      greyed out. <gui>Replace Image…</gui> with the PDF draws it from the
+      page again.</p>
     </note>
   </section>
 
@@ -106,6 +122,8 @@
     <list>
       <item><p>the dots are exactly the ones saved, so opening and saving a
       label never changes what it prints;</p></item>
+      <item><p>the padlock is pressed if the image was saved in its own
+      proportions, and released if it was saved stretched;</p></item>
       <item><p>a resize starts from the original file if it is still where
       it was, or else from the full-colour copy. Enlarging the image after
       its file has moved therefore softens it, since the copy is only as big

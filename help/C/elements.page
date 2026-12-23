@@ -74,8 +74,14 @@
         <tr><td><p>Element</p></td><td><p>A handle changes</p></td></tr>
       </thead>
       <tbody>
-        <tr><td><p>Frame, ellipse, diagonal line, image</p></td>
+        <tr><td><p>Frame, ellipse, diagonal line</p></td>
         <td><p>The box itself, exactly as dragged.</p></td></tr>
+        <tr><td><p>Image</p></td>
+        <td><p>The box, keeping the picture's proportions while its
+        <link xref="image#dots">Lock Ratio</link> padlock is pressed, as it
+        is for a new image: the side a side handle moves, or at a corner the
+        side dragged further, and the other to match. Released, the box
+        exactly as dragged.</p></td></tr>
         <tr><td><p>Text</p></td>
         <td><p>The font height (top and bottom handles) and the font width
         (side handles). With <link xref="text#size">Lock Ratio</link>

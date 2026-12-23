@@ -731,9 +731,30 @@ The constant 35 is the start, check and stop modules; each data character is
 | Property | Default |
 |---|---|
 | `image_path` | the file the user chose |
-| `width`, `height` | 200 × 200 dots; a PDF page its actual size |
+| `width`, `height` | the picture's own shape, 200 dots on its longer side; a PDF page its actual size |
 | `crop` | `(0, 0, 1, 1)`: the whole picture |
 | `page` | 1: which page of a PDF |
+| `ratio_locked` | on for an image the user adds |
+
+**Lock Ratio** (`ratio_locked`) keeps the box in the proportions of the part
+of the source the crop keeps - its pixels, or a PDF page's points. While it is
+on, a typed Width brings the height to match and a typed Height the width; a
+canvas handle on a side sets that side, and at a corner the side dragged
+further, relative to its size, decides, the other following, with the edges
+the handle leaves held still and the box stopping where the label stops either
+side; scaled with a group, its height scales and its width follows; and a
+smaller label shrinks it, its shape kept. Turning it on puts the height back
+in proportion to the width, and shrinks it, shape kept, if that leaves it
+bigger than the label. Replacing the file keeps the width and takes the new
+picture's height while it is on, and fills the box as it is while it is off.
+Nothing is saved for it: an image read from a file is locked if its box is
+in its source's proportions to within a dot, and unlocked if it was saved
+stretched.
+
+**Actual Size** puts an image of a PDF page back to the part kept at its true
+size, points × dpi / 72, where it is, moved onto the label and shrunk, shape
+kept, only as far as the label needs. A JPEG or PNG has no size in inches,
+and a PDF image read back from a file is a picture, so neither has one.
 
 Loaded from JPEG, PNG or a page of a PDF. The image is resized to the element's dot dimensions
 (high-quality/Lanczos resampling) and then converted to 1-bit with
@@ -1654,10 +1675,14 @@ back where it was left: its size, and whether it floats (§13).
     Element is half-ticked while only some of the selection prints.
   - For **one element**, its own rows — the table at the end of this section.
     An image has its file, with **Replace Image…**, which opens the file
-    chooser, and **Crop…** on a row of its own, which opens the Crop window
-    (§7.3), greyed out while the image has no picture to crop; a replaced or
-    cropped image is one history entry, and a Crop window cancelled, or
-    accepted unchanged, is none. A barcode whose symbol
+    chooser; its Width and Height, the shared rows, with Lock Ratio (§3.3) as
+    a padlock at the end of the two boxes, as tall as both; and **Crop…** on
+    a row of its own, which opens the Crop window (§7.3), greyed out while
+    the image has no picture to crop, with **Actual Size** beside it, greyed
+    out for anything but a PDF page that has one (§3.3). A replaced, cropped
+    or actual-sized image is one history entry, and a Crop window cancelled,
+    or accepted unchanged, is none; the padlock is an edit like a typed
+    value. A barcode whose symbol
     cannot be built has a warning line under the title that says why — "QR
     Code needs a Python package this machine does not have: qrcode.", or that
     the data is too long — read again after every edit, so it goes as soon
@@ -3538,7 +3563,7 @@ message — never a swallowed exception or a placeholder.
 | Graphic symbol dialog limits | height and width 1–32000 |
 | Barcode | Code 128, `"123456789"`, 100 dot bar height, module width 2, value printed below |
 | Barcode dialog limits | bar height 1–32000 dots (PDF417 and MicroPDF417 rows 1–9999), module width 1–20, interpretation line height 6–200, ratio 2.0–3.0 |
-| Image | 200 × 200 dots, JPEG/PNG source; a PDF page at its actual size |
+| Image | JPEG/PNG in its own shape, 200 dots on its longer side, proportions locked; a PDF page at its actual size, locked |
 | Minimum element size when resizing | 20 dots on each side the handle moves, or that side's size at the press if less; typed values go lower |
 | Resize handle size and hit radius | 8 **screen pixels** — `8 / scale` dots, so it neither shrinks out of reach when zoomed out nor covers the element when zoomed in; where the radius puts two handles in reach, the nearer wins |
 | Resize drag origin | the box the element had at the press — a resize snaps to a derived size, so a delta measured from the previous motion event would be lost |
