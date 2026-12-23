@@ -5,12 +5,13 @@ import os
 
 def make(folder):
     """Write the sample PDFs into `folder`: {name: path} for 'label' (a 4x6
-    page), 'letter', 'pages' (three) and 'turned' (/Rotate 90)."""
+    page), 'letter', 'pages' (three), 'turned' (/Rotate 90) and 'locked'
+    (opened only with the password "secret")."""
     from reportlab.pdfgen import canvas as rl_canvas
     from reportlab.graphics.barcode import code128 as rl_code128
     inch = 72
     paths = {name: os.path.join(folder, name + '.pdf')
-             for name in ('label', 'letter', 'pages', 'turned')}
+             for name in ('label', 'letter', 'pages', 'turned', 'locked')}
     # A 4x6 shipping label: a Code 128, a word, and a 50% grey box
     c = rl_canvas.Canvas(paths['label'], pagesize=(4 * inch, 6 * inch))
     rl_code128.Code128("ABC-12345", barHeight=inch, barWidth=0.02 * inch).drawOn(
@@ -42,6 +43,11 @@ def make(folder):
     c = rl_canvas.Canvas(paths['turned'], pagesize=(4 * inch, 6 * inch))
     c.rect(0, 0, 2 * inch, inch, fill=1, stroke=0)
     c.setPageRotation(90)
+    c.showPage()
+    c.save()
+    # A page that needs a password to open, which poppler-utils isn't given
+    c = rl_canvas.Canvas(paths['locked'], pagesize=(2 * inch, inch), encrypt='secret')
+    c.rect(0, 0, inch, inch, fill=1, stroke=0)
     c.showPage()
     c.save()
     return paths
