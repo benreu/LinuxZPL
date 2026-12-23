@@ -797,8 +797,21 @@ run as programs with a time limit (15 s to measure, 60 s to draw). Without
 them a PDF chosen in + Image or Replace Image gives a message naming the
 package and changes nothing; in the core, adding a PDF as an image or putting
 one into an image raises `pdfpage.PopplerMissing`, its message that same one,
-and changes nothing (POPPLER_UTILS.md). A PDF they cannot read or draw is an
-image with no picture, as a damaged JPEG is.
+and changes nothing (POPPLER_UTILS.md). They count as missing when either is
+found but won't run, as well as when it isn't found: each is run once with
+`-v`.
+
+**A file that can't be drawn** is refused, rather than added as an image with
+no picture that the saved label would leave out, so the label would print
+without it. This covers a damaged or cut-off JPEG or PNG, a file that isn't a
+picture, a PDF poppler-utils can't read (damaged, or locked with a password),
+and a page past a PDF's last. + Image and Replace Image check before anything
+else, the Crop window included: they show a message naming the file and why,
+titled PDF for a PDF and Image otherwise, and change nothing. In the core,
+`Document.image_problem(path, page)` gives that message, or None, and
+`add_image_element` and `replace_image` raise `model.UnreadableImage` with it
+and change nothing. The check is the same one that decides whether an image
+draws as a broken one (`ImageElement.has_picture`).
 
 ---
 
@@ -1418,8 +1431,9 @@ Default Printer.
 
 `+ Text`, `+ Frame`, `+ Circle`, `+ Ellipse`, `+ Diagonal`, `+ Barcode` add an
 element with the defaults from §3.3.
-`+ Image` opens a file chooser (JPEG, PNG or PDF) first, and for some PDFs the
-Crop window after it (§3.3). Each new element is placed at a
+`+ Image` opens a file chooser (JPEG, PNG or PDF) first, refuses a file it
+can't draw with a message saying why, and for some PDFs opens the Crop window
+after it (§3.3). Each new element is placed at a
 staggered offset so successive additions do not stack exactly, and becomes the
 selection. There is no Delete button: Delete is in the Edit menu, on the Delete
 key, and in the element's right-click menu (§6.6).
