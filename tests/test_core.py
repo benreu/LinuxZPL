@@ -4924,6 +4924,23 @@ else:
               _q_warned == [_qpp.MISSING] * 2 and _q_el is None and _q_steps == 0
               and _qdoc.selected_element.image_path == _q_replaced, _q_warned)
 
+        # An engine given to set_engine that can't draw: its own message
+        class _QOff(_qpp.PdfEngine):
+            missing = "Turn PDFs on in Settings."
+        _q_warned = []
+        _qpp.set_engine(_QOff())
+        qt_dialogs.QMessageBox.warning = staticmethod(
+            lambda parent, title, text, *a: _q_warned.append(text))
+        try:
+            _q_asked_, _q_el, _q_steps = _q_add('label')
+        finally:
+            _qpp.set_engine(None)
+            qt_dialogs.QMessageBox.warning = _q_real_warning
+        check("Qt: with an engine given that can't draw, + Image says that engine's "
+              "message, and adds nothing",
+              _q_warned == ["Turn PDFs on in Settings."] and _q_el is None and _q_steps == 0,
+              _q_warned)
+
         # A file an image can't draw says why, in the core's words, and
         # neither + Image nor Replace Image changes anything
         _q_bad_dir = tempfile.mkdtemp(prefix="linuxzpl-qbad-")
@@ -15681,71 +15698,157 @@ check("putting a damaged picture into an image raises UnreadableImage and leaves
            _ur_kept.width, _ur_kept.height) == _ur_before, (_ur_err, _ur_before))
 
 
+# --- a PDF engine of a program's own: pdfpage.set_engine ------------------
+# Run whether or not poppler-utils is here: it is hidden, and ShapesEngine
+# draws without reading the PDFs, going by their names.
+import warnings as _warnings
+_eng_dir = tempfile.mkdtemp(prefix="linuxzpl-engine-")
+_eng = {}
+for _name in ('label.pdf', 'pages.pdf', 'other.pdf'):
+    _eng[_name] = os.path.join(_eng_dir, _name)
+    with open(_eng[_name], 'wb') as _f:
+        _f.write(b'%PDF-1.4\n%%EOF\n')
+_eng_png = os.path.join(_eng_dir, 'picture.png')
+Image.new('RGB', (40, 20), (0, 0, 0)).save(_eng_png)
+_eng_real_path = os.environ.get('PATH', '')
+_shapes = pdf_samples.ShapesEngine()
+os.environ['PATH'] = tempfile.mkdtemp(prefix="linuxzpl-nopoppler-")
+_pp.set_engine(_shapes)
+try:
+    _e_doc = Document(812, 1218, dpi=203)
+    _e_label = _e_doc.add_image_element(_eng['label.pdf'])
+    _e_second = _e_doc.add_image_element(_eng['pages.pdf'], page=2)
+    _e_corner = _e_doc.add_image_element(_eng['label.pdf'], crop=(0, 0, 0.5, 0.5))
+    _e_sizes = [(el.width, el.height) for el in (_e_label, _e_second, _e_corner)]
+    _e_boxes = [_black_bbox(el.get_print_bitmap()) for el in (_e_label, _e_second, _e_corner)]
+    check("an engine given to set_engine draws PDFs without poppler-utils: each page "
+          "placed at the size it measures, in the dots it draws",
+          _pp.engine() is _shapes and not _pp.Poppler().available()
+          and _e_sizes == [(812, 1218), (609, 406), (406, 609)]
+          and _e_boxes == [(0, 0, 203, 203)] * 3, (_e_sizes, _e_boxes))
+    check("its pages are offered in the Crop window, each picture from the engine",
+          _e_doc.pdf_crop_first(_eng['pages.pdf'])
+          and _e_doc.pdf_pages(_eng['pages.pdf']).count == 3
+          and max(_e_doc.pdf_pages(_eng['pages.pdf']).picture(2).size) == _ic.PICTURE_PX
+          and ('preview', _eng['pages.pdf'], 2) in _shapes.calls)
+
+    # An engine is asked only about a PDF, and only from its first page
+    _asked = pdf_samples.ShapesEngine()
+    _pp.set_engine(_asked)
+    _e_doc.add_image_element(_eng_png)
+    _pp.page(_eng_png)
+    _pp.page(_eng['label.pdf'], 0)
+    _pp.render(_eng_png, 1, 10, 10)
+    _pp.preview(_eng_png)
+    check("an engine is asked about no file but a PDF, and no page before the first",
+          _asked.calls == [], _asked.calls)
+
+    # Measured again when the engine changes, though the file hasn't
+    class _Small(pdf_samples.ShapesEngine):
+        PAGES = {'label.pdf': [(144.0, 144.0, False)]}
+    _m_before = _pp.page(_eng['label.pdf'])
+    _pp.set_engine(_Small())
+    check("a new engine measures every page again",
+          _m_before == (1, 288.0, 432.0, False)
+          and _pp.page(_eng['label.pdf']) == (1, 144.0, 144.0, False),
+          (_m_before, _pp.page(_eng['label.pdf'])))
+
+    # What an engine draws in the wrong mode or size is made right
+    class _Sloppy(pdf_samples.ShapesEngine):
+        def render(self, path, number, width, height, crop):
+            drawn = super().render(path, number, width, height, crop)
+            return drawn.convert('L').resize((width // 2, height // 2))
+
+        def preview(self, path, number, max_px):
+            return Image.new('RGB', (10, 15), (255, 255, 255))
+    _pp.set_engine(_Sloppy())
+    _s_dots = _pp.render(_eng['label.pdf'], 1, 812, 1218)
+    _s_shown = _pp.preview(_eng['label.pdf'], 1, 300)
+    check("what an engine draws is made 1-bit at exactly the size asked, and its "
+          "Crop window picture grey at the size asked",
+          _s_dots.mode == '1' and _s_dots.size == (812, 1218)
+          and _s_shown.mode == 'L' and _s_shown.size == (200, 300))
+
+    # An engine that raises has no answer, and a warning says why
+    class _Failing(pdf_samples.ShapesEngine):
+        def page(self, path, number):
+            if os.path.basename(path) == 'other.pdf':
+                raise ValueError("cannot parse")
+            return super().page(path, number)
+
+        def render(self, path, number, width, height, crop):
+            raise MemoryError("page too big")
+    _pp.set_engine(_Failing())
+    with _warnings.catch_warnings(record=True) as _caught:
+        _warnings.simplefilter('always')
+        _fail_problem = _e_doc.image_problem(_eng['other.pdf'])
+        _fail_el = _e_doc.add_image_element(_eng['label.pdf'])
+        _fail_dots = _fail_el.get_print_bitmap()
+    _fail_said = [str(w.message) for w in _caught if issubclass(w.category, RuntimeWarning)]
+    check("an engine that raises counts as having no answer: a PDF it can't measure "
+          "is refused as unreadable, a page it can't draw has no dots, and a "
+          "warning names each failure",
+          _fail_problem == "other.pdf isn't a PDF LinuxZPL can read: it may be damaged, "
+                           "or locked with a password."
+          and _fail_dots is None
+          and any("_Failing.page failed" in s and "cannot parse" in s for s in _fail_said)
+          and any("_Failing.render failed" in s and "page too big" in s for s in _fail_said),
+          (_fail_problem, _fail_said))
+
+    # Without an engine that can draw, its own message
+    class _Off(_pp.PdfEngine):
+        missing = "Turn PDFs on in Settings."
+    _pp.set_engine(_Off())
+    _off_err = None
+    try:
+        _e_doc.add_image_element(_eng['label.pdf'])
+    except _pp.PopplerMissing as _e:
+        _off_err = _e
+    _off_problem = _e_doc.image_problem(_eng['label.pdf'])
+    _pp.set_engine(_pp.PdfEngine())
+    _bare_problem = _e_doc.image_problem(_eng['label.pdf'])
+    check("with an engine that can't draw, a PDF is refused with the engine's own "
+          "message, and a bare PdfEngine refuses every PDF",
+          str(_off_err) == "Turn PDFs on in Settings." == _off_problem
+          and _bare_problem == _pp.PdfEngine.missing
+          and str(_pp.PopplerMissing("given")) == "given",
+          (_off_err, _off_problem, _bare_problem))
+    _pp.set_engine(None)
+    check("set_engine(None) puts poppler-utils back, its message with it",
+          type(_pp.engine()) is _pp.Poppler and str(_pp.PopplerMissing()) == _pp.MISSING
+          and _e_doc.image_problem(_eng['label.pdf']) == _pp.MISSING)
+finally:
+    os.environ['PATH'] = _eng_real_path
+    _pp.set_engine(None)
+
+
 if not _pp.available():
     print("SKIPPED: PDF pages - poppler-utils (pdftoppm, pdfinfo) is not installed")
 else:
+    import pdf_engine_checks
+    pdf_engine_checks.run(check, tempfile.mkdtemp(prefix="linuxzpl-pdf-"), "poppler-utils")
+
+    # The same checks through an engine that hands every call on to
+    # poppler-utils: the core reaches PDFs only through the engine
+    _through = pdf_samples.PassThrough(_pp.Poppler())
+    _pp.set_engine(_through)
+    try:
+        pdf_engine_checks.run(check, tempfile.mkdtemp(prefix="linuxzpl-pdf-"),
+                              "through set_engine")
+    finally:
+        _pp.set_engine(None)
+    check("through set_engine, every call reached the engine given",
+          all(_through.counts.values()), _through.counts)
+
+    # poppler-utils itself
     _pdir = tempfile.mkdtemp(prefix="linuxzpl-pdf-")
     _pdfs = pdf_samples.make(_pdir)
-
-    check("a PDF page is measured in points as a viewer shows it",
-          _pp.page(_pdfs['label']) == (1, 288.0, 432.0, False)
-          and _pp.page(_pdfs['pages'], 2) == (3, 216.0, 144.0, False)
-          and _pp.page(_pdfs['pages'], 4) is None,
-          (_pp.page(_pdfs['label']), _pp.page(_pdfs['pages'], 2)))
-    check("a page turned a quarter is measured turned",
-          _pp.page(_pdfs['turned']) == (1, 288.0, 432.0, True), _pp.page(_pdfs['turned']))
-    # What a file is goes by what it holds, not its name
-    _misnamed_pdf = os.path.join(_pdir, 'label.dat')
-    with open(_pdfs['label'], 'rb') as _src, open(_misnamed_pdf, 'wb') as _dst:
-        _dst.write(_src.read())
-    _misnamed_png = os.path.join(_pdir, 'picture.pdf')
-    Image.new('RGB', (10, 10)).save(_misnamed_png, format='PNG')
-    check("a PDF is told by its contents, whatever it is called",
-          _pp.is_pdf(_misnamed_pdf) and not _pp.is_pdf(_misnamed_png)
-          and ImageElement(image_path=_misnamed_pdf).is_pdf
-          and not ImageElement(image_path=_misnamed_png).is_pdf
-          and _pp.page(_misnamed_png) is None)
-
-    # Placed at actual size: an inch of the page an inch of the label
-    _pd203 = Document(812, 1218, dpi=203)
-    _pl = _pd203.add_image_element(_pdfs['label'])
-    _pd300 = Document(1200, 1800, dpi=300)
-    _pl300 = _pd300.add_image_element(_pdfs['label'])
-    check("a 4x6 PDF page fills a 4x6 label at 203 and at 300 dpi",
-          (_pl.x, _pl.y, _pl.width, _pl.height) == (0, 0, 812, 1218)
-          and (_pl300.width, _pl300.height) == (1200, 1800),
-          ((_pl.x, _pl.y, _pl.width, _pl.height), (_pl300.width, _pl300.height)))
-    check("a page that fits goes straight on; a bigger one, or several, open "
-          "the Crop window first",
-          not _pd203.pdf_crop_first(_pdfs['label'])
-          and _pd203.pdf_crop_first(_pdfs['letter'])
-          and _pd203.pdf_crop_first(_pdfs['pages']))
-    _pwhole = _pd203.add_image_element(_pdfs['letter'])
-    check("a page bigger than the label, added whole, is shrunk with its shape kept",
-          (_pwhole.x, _pwhole.width, _pwhole.height) == (0, 812, 1050)
-          and _pwhole.y + _pwhole.height <= 1218,
-          (_pwhole.x, _pwhole.y, _pwhole.width, _pwhole.height))
-    _label_on_letter = (0.5 / 8.5, 0.5 / 11, 4.5 / 8.5, 6.5 / 11)
-    _pkept = _pd203.add_image_element(_pdfs['letter'], crop=_label_on_letter)
-    _pkept_dots = _pkept.get_print_bitmap()
-    # The half-inch square at its corner is 101.5 dots across, starting
-    # half a dot in: give or take a dot at either edge
-    check("the part kept of a letter page goes on at its actual size",
-          (_pkept.width, _pkept.height) == (812, 1218) and _pkept.crop == _label_on_letter
-          and all(abs(a - b) <= 1 for a, b in zip(_black_bbox(_pkept_dots), (0, 0, 101, 101))),
-          ((_pkept.width, _pkept.height), _black_bbox(_pkept_dots)))
-
-    # Drawn from the page, 1-bit, at the size it prints
-    _pdots = _pl.get_print_bitmap()
-    check("a PDF page is drawn 1-bit at exactly the box's size",
-          _pdots.mode == '1' and _pdots.size == (812, 1218))
-    _grey = list(_pdots.crop((80, 950, 440, 1100)).getdata())
-    _grey_share = sum(1 for v in _grey if not v) / len(_grey)
-    check("a grey fill is halftoned, about half its dots black",
-          0.4 < _grey_share < 0.6, round(_grey_share, 3))
+    check("poppler-utils marks a page turned a quarter, for pdftoppm's sake",
+          _pp.page(_pdfs['turned']).turned and not _pp.page(_pdfs['label']).turned)
     # Dot for dot what pdftoppm draws 1-bit without anti-aliasing at 203
     # dpi, where an inch of the page is exactly 203 dots: the drawing is
     # poppler's, from the page, not a picture of it scaled and dithered
+    _pdots = Document(812, 1218, dpi=203).add_image_element(_pdfs['label']).get_print_bitmap()
     import subprocess as _sp
     import io as _pio
     _direct = Image.open(_pio.BytesIO(_sp.run(
@@ -15754,125 +15857,6 @@ else:
     check("a PDF page's dots are poppler's own, drawn 1-bit and unsmoothed at the "
           "size it prints", _direct.size == (812, 1218)
           and _direct.convert('1').tobytes() == _pdots.tobytes())
-    try:
-        import zxingcpp as _zx
-    except ImportError:
-        print("SKIPPED: reading the PDF's barcode back - pip install zxing-cpp")
-    else:
-        _read = [r.text for r in _zx.read_barcodes(_pdots.convert('L'))]
-        check("the PDF's Code 128, drawn at 203 dpi, reads back", "ABC-12345" in _read, _read)
-
-    _pturn = Document(812, 1218, dpi=203).add_image_element(_pdfs['turned'])
-    _tdots = _pturn.get_print_bitmap()
-    check("a turned page is drawn turned, at its actual size",
-          (_pturn.width, _pturn.height) == (812, 1218)
-          and all(abs(a - b) <= 1 for a, b in zip(_black_bbox(_tdots), (0, 0, 203, 406))),
-          _black_bbox(_tdots))
-    _pturn.width, _pturn.height = 400, 300      # stretched out of shape
-    _tdots = _pturn.get_print_bitmap()
-    _tbox = _black_bbox(_tdots)
-    check("a turned page stretched out of shape is drawn stretched",
-          _tdots.size == (400, 300) and _tbox[0] == 0 and _tbox[1] == 0
-          and abs(_tbox[2] - 100) <= 1 and abs(_tbox[3] - 100) <= 1, _tbox)
-
-    # Page choice
-    _pp1 = _pd203.add_image_element(_pdfs['pages'])
-    _pp2 = _pd203.add_image_element(_pdfs['pages'], page=2)
-    check("the page chosen is the page drawn, at its own size",
-          (_pp1.page, _pp1.width, _pp1.height) == (1, 406, 203)
-          and (_pp2.page, _pp2.width, _pp2.height) == (2, 609, 406)
-          and _black_bbox(_pp1.get_print_bitmap()) is None
-          and _black_bbox(_pp2.get_print_bitmap()) == (0, 0, 203, 203))
-    _pp1.page = 2
-    check("another page is never shown from the last page's drawing",
-          _black_bbox(_pp1.get_print_bitmap()) is not None)
-    _pp1.page = 1
-    _ppages = _pd203.pdf_pages(_pdfs['pages'], 2)
-    _pboxed = _pd203.pdf_pages(_pdfs['pages'], into=ImageElement(0, 0, 100, 50))
-    _plocked_box = _pd203.pdf_pages(_pdfs['pages'],
-                                    into=ImageElement(0, 0, 100, 50, ratio_locked=True))
-    check("the Crop window's pages: how many, each at its actual size, the box's, "
-          "or as wide as a locked box in the page's own shape",
-          (_ppages.count, _ppages.page) == (3, 2)
-          and _ppages.full(1) == (406.0, 203.0) and _ppages.full(3) == (203.0, 203.0)
-          and _pboxed.full(2) == (100.0, 50.0) and _pboxed.page == 1
-          and _plocked_box.full(2) == (100.0, 100 * 144 / 216)
-          and max(_ppages.picture(2).size) == _ic.PICTURE_PX
-          and _ppages.picture(2).mode == 'RGB')
-    check("a placed page's Crop window picture is the whole page, in grey",
-          _pkept.crop_picture(400).size == (310, 400) and _pkept.has_picture(),
-          _pkept.crop_picture(400).size)
-
-    # Cropping a placed page draws the part kept afresh, at the same scale
-    _pcd = Document(812, 1218, dpi=203)
-    _pcl = _pcd.add_image_element(_pdfs['label'])
-    _pcd.crop_image(_pcl, _ic.crop_from_trims((0, 0, 0, 609), _pcl.uncropped_size()))
-    check("a page cropped in place keeps its scale, drawn 1-bit from the page",
-          (_pcl.x, _pcl.y, _pcl.width, _pcl.height) == (0, 0, 812, 609)
-          and _pcl.get_print_bitmap().mode == '1'
-          and _pcl.get_print_bitmap().tobytes() == _pdots.crop((0, 0, 812, 609)).tobytes())
-
-    # Replace: another page into the same box, then cropped there
-    _prd = Document(812, 1218, dpi=203)
-    _prl = _prd.add_image_element(_pdfs['label'])
-    _prd.set_image_locked(_prl, False)
-    _prl.x, _prl.y, _prl.width, _prl.height = 100, 100, 300, 200
-    _prd.replace_image(_prl, _pdfs['pages'], 2,
-                       _ic.crop_from_trims((0, 0, 200, 100), (300.0, 200.0)))
-    check("replacing with a page keeps the box, then crops it at the box's scale",
-          (_prl.x, _prl.y, _prl.width, _prl.height) == (100, 100, 100, 100)
-          and _prl.page == 2 and _prl.image_path == _pdfs['pages']
-          and _black_bbox(_prl.get_print_bitmap()) == (0, 0, 100, 100),
-          ((_prl.x, _prl.y, _prl.width, _prl.height), _prl.page))
-    _prd.replace_image(_prl, _cpng)
-    check("replacing a page with a picture starts it again at page 1, whole",
-          (_prl.page, _prl.crop, _prl.is_pdf) == (1, _ic.FULL, False))
-
-    # Saved and reopened: no path, and the same dots
-    _pzpl = _pl.to_zpl()
-    check("a PDF image saves no path, only its dots and their preview",
-          '^FXDESIGNER_PATH:' not in _pzpl and '^FXDESIGNER_PREVIEW:' in _pzpl)
-    _pback = [el for el in zpl_parser.parse_zpl(_pd203.to_zpl())[0].elements
-              if isinstance(el, ImageElement)]
-    check("reopened, every PDF image is a picture with the same dots and no path",
-          len(_pback) == 5 and not any(el.image_path or el.is_pdf for el in _pback)
-          and _pback[0].get_print_bitmap().tobytes() == _pdots.tobytes()
-          and _pback[2].get_print_bitmap().tobytes() == _pkept_dots.tobytes())
-
-    # A PDF poppler-utils can't read is refused, saying why, as a damaged
-    # picture is, rather than added as a broken image the label leaves out
-    _broken = os.path.join(_pdir, 'broken.pdf')
-    with open(_broken, 'wb') as _f:
-        _f.write(b'%PDF-1.4\n%%EOF\n')
-    _pbroken_doc = Document(812, 1218, dpi=203)
-    _pbroken_errs = []
-    for _path in (_broken, _pdfs['locked']):
-        try:
-            _pbroken_doc.add_image_element(_path)
-        except zpl_model.UnreadableImage as _e:
-            _pbroken_errs.append(str(_e))
-    check("a damaged PDF, or one locked with a password, raises UnreadableImage "
-          "saying it can't be read, and adds nothing",
-          _pbroken_errs == [f"{n} isn't a PDF LinuxZPL can read: it may be damaged, "
-                            "or locked with a password."
-                            for n in ('broken.pdf', 'locked.pdf')]
-          and _pbroken_doc.elements == []
-          and not Document(812, 1218).pdf_crop_first(_broken), _pbroken_errs)
-    check("a page past a PDF's last is refused as not there",
-          _pbroken_doc.image_problem(_pdfs['pages'], 4) == "pages.pdf has no page 4."
-          and _pbroken_doc.image_problem(_pdfs['pages'], 3) is None)
-    _pbroken_kept = _pbroken_doc.add_image_element(_pdfs['label'])
-    _pbroken_before = (_pbroken_kept.image_path, _pbroken_kept.page, _pbroken_kept.crop,
-                       _pbroken_kept.width, _pbroken_kept.height)
-    _pbroken_err = None
-    try:
-        _pbroken_doc.replace_image(_pbroken_kept, _pdfs['locked'])
-    except zpl_model.UnreadableImage as _e:
-        _pbroken_err = _e
-    check("putting a locked PDF into an image raises and leaves the image as it was",
-          _pbroken_err is not None
-          and (_pbroken_kept.image_path, _pbroken_kept.page, _pbroken_kept.crop,
-               _pbroken_kept.width, _pbroken_kept.height) == _pbroken_before)
 
     # pdftoppm and pdfinfo found on PATH but not programs count as missing,
     # rather than letting a PDF through to an image with no picture

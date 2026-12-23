@@ -1227,6 +1227,20 @@ else:
               _q_warned == [_qpp.MISSING] * 2 and _q_added is None and _q_steps == 0
               and (_q_el.image_path, len(_qw._undo_stack)) == _q_before, _q_warned)
 
+        # An engine given to set_engine that can't draw: its own message
+        class _QOff(_qpp.PdfEngine):
+            missing = "Turn PDFs on in Settings."
+        _q_warned = []
+        _qpp.set_engine(_QOff())
+        try:
+            _q_asked_, _q_added, _q_steps = _q_add('label')
+        finally:
+            _qpp.set_engine(None)
+        check("GTK: with an engine given that can't draw, + Image says that engine's "
+              "message, and adds nothing",
+              _q_warned == ["Turn PDFs on in Settings."] and _q_added is None
+              and _q_steps == 0, _q_warned)
+
         # A file an image can't draw says why, in the core's words, and
         # neither + Image nor Replace Image changes anything
         _q_bad_dir = tempfile.mkdtemp(prefix="linuxzpl-gbad-")
