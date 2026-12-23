@@ -15319,6 +15319,222 @@ check("replacing the picture shows all of the new one, in the same box",
 check("the Crop window's picture is the whole source, shrunk to fit if asked",
       cim.crop_picture().size == (400, 100) and cim.crop_picture(200).size == (200, 50))
 
+# --- PDF pages as images ----------------------------------------------------
+from zplcore import pdfpage as _pp
+
+
+def _black_bbox(image):
+    """The box round an image's black dots."""
+    return image.convert('L').point(lambda v: 255 - v).getbbox()
+
+
+def _make_test_pdfs(folder):
+    """The PDFs these checks use, drawn with reportlab (already needed for
+    the USPS barcode), so no PDF file is kept in the repository."""
+    from reportlab.pdfgen import canvas as rl_canvas
+    from reportlab.graphics.barcode import code128 as rl_code128
+    inch = 72
+    paths = {name: os.path.join(folder, name + '.pdf')
+             for name in ('label', 'letter', 'pages', 'turned')}
+    # A 4x6 shipping label: a Code 128, a word, and a 50% grey box
+    c = rl_canvas.Canvas(paths['label'], pagesize=(4 * inch, 6 * inch))
+    rl_code128.Code128("ABC-12345", barHeight=inch, barWidth=0.02 * inch).drawOn(
+        c, 0.3 * inch, 3 * inch)
+    c.setFont("Helvetica", 24)
+    c.drawString(0.3 * inch, 5 * inch, "SHIP TO")
+    c.setFillGray(0.5)
+    c.rect(0.3 * inch, 0.5 * inch, 2 * inch, inch, fill=1, stroke=0)
+    c.showPage()
+    c.save()
+    # A letter page holding a 4x6 label at its top left, half an inch in,
+    # as a carrier's site prints one: black square at the label's corner
+    c = rl_canvas.Canvas(paths['letter'], pagesize=(8.5 * inch, 11 * inch))
+    c.rect(0.5 * inch, 10 * inch, 0.5 * inch, 0.5 * inch, fill=1, stroke=0)
+    c.showPage()
+    c.save()
+    # Three pages of three sizes; only the second has a black inch square
+    c = rl_canvas.Canvas(paths['pages'], pagesize=(2 * inch, inch))
+    c.showPage()
+    c.setPageSize((3 * inch, 2 * inch))
+    c.rect(0, inch, inch, inch, fill=1, stroke=0)
+    c.showPage()
+    c.setPageSize((inch, inch))
+    c.showPage()
+    c.save()
+    # A page turned a quarter (/Rotate 90), shown 4 wide by 6 tall. Given
+    # the turn, reportlab writes its media box 6 by 4, so the block drawn
+    # 2 by 1 inches at its bottom left is shown at the top left, 1 by 2.
+    c = rl_canvas.Canvas(paths['turned'], pagesize=(4 * inch, 6 * inch))
+    c.rect(0, 0, 2 * inch, inch, fill=1, stroke=0)
+    c.setPageRotation(90)
+    c.showPage()
+    c.save()
+    return paths
+
+
+if not _pp.available():
+    print("SKIPPED: PDF pages - poppler-utils (pdftoppm, pdfinfo) is not installed")
+else:
+    _pdir = tempfile.mkdtemp(prefix="linuxzpl-pdf-")
+    _pdfs = _make_test_pdfs(_pdir)
+
+    check("a PDF page is measured in points as a viewer shows it",
+          _pp.page(_pdfs['label']) == (1, 288.0, 432.0, False)
+          and _pp.page(_pdfs['pages'], 2) == (3, 216.0, 144.0, False)
+          and _pp.page(_pdfs['pages'], 4) is None,
+          (_pp.page(_pdfs['label']), _pp.page(_pdfs['pages'], 2)))
+    check("a page turned a quarter is measured turned",
+          _pp.page(_pdfs['turned']) == (1, 288.0, 432.0, True), _pp.page(_pdfs['turned']))
+    # What a file is goes by what it holds, not its name
+    _misnamed_pdf = os.path.join(_pdir, 'label.dat')
+    with open(_pdfs['label'], 'rb') as _src, open(_misnamed_pdf, 'wb') as _dst:
+        _dst.write(_src.read())
+    _misnamed_png = os.path.join(_pdir, 'picture.pdf')
+    Image.new('RGB', (10, 10)).save(_misnamed_png, format='PNG')
+    check("a PDF is told by its contents, whatever it is called",
+          _pp.is_pdf(_misnamed_pdf) and not _pp.is_pdf(_misnamed_png)
+          and ImageElement(image_path=_misnamed_pdf).is_pdf
+          and not ImageElement(image_path=_misnamed_png).is_pdf
+          and _pp.page(_misnamed_png) is None)
+
+    # Placed at actual size: an inch of the page an inch of the label
+    _pd203 = Document(812, 1218, dpi=203)
+    _pl = _pd203.add_image_element(_pdfs['label'])
+    _pd300 = Document(1200, 1800, dpi=300)
+    _pl300 = _pd300.add_image_element(_pdfs['label'])
+    check("a 4x6 PDF page fills a 4x6 label at 203 and at 300 dpi",
+          (_pl.x, _pl.y, _pl.width, _pl.height) == (0, 0, 812, 1218)
+          and (_pl300.width, _pl300.height) == (1200, 1800),
+          ((_pl.x, _pl.y, _pl.width, _pl.height), (_pl300.width, _pl300.height)))
+    check("a page that fits goes straight on; a bigger one, or several, open "
+          "the Crop window first",
+          not _pd203.pdf_crop_first(_pdfs['label'])
+          and _pd203.pdf_crop_first(_pdfs['letter'])
+          and _pd203.pdf_crop_first(_pdfs['pages']))
+    _pwhole = _pd203.add_image_element(_pdfs['letter'])
+    check("a page bigger than the label, added whole, is shrunk with its shape kept",
+          (_pwhole.x, _pwhole.width, _pwhole.height) == (0, 812, 1050)
+          and _pwhole.y + _pwhole.height <= 1218,
+          (_pwhole.x, _pwhole.y, _pwhole.width, _pwhole.height))
+    _label_on_letter = (0.5 / 8.5, 0.5 / 11, 4.5 / 8.5, 6.5 / 11)
+    _pkept = _pd203.add_image_element(_pdfs['letter'], crop=_label_on_letter)
+    _pkept_dots = _pkept.get_print_bitmap()
+    # The half-inch square at its corner is 101.5 dots across, starting
+    # half a dot in: give or take a dot at either edge
+    check("the part kept of a letter page goes on at its actual size",
+          (_pkept.width, _pkept.height) == (812, 1218) and _pkept.crop == _label_on_letter
+          and all(abs(a - b) <= 1 for a, b in zip(_black_bbox(_pkept_dots), (0, 0, 101, 101))),
+          ((_pkept.width, _pkept.height), _black_bbox(_pkept_dots)))
+
+    # Drawn from the page, 1-bit, at the size it prints
+    _pdots = _pl.get_print_bitmap()
+    check("a PDF page is drawn 1-bit at exactly the box's size",
+          _pdots.mode == '1' and _pdots.size == (812, 1218))
+    _grey = list(_pdots.crop((80, 950, 440, 1100)).getdata())
+    _grey_share = sum(1 for v in _grey if not v) / len(_grey)
+    check("a grey fill is halftoned, about half its dots black",
+          0.4 < _grey_share < 0.6, round(_grey_share, 3))
+    # Dot for dot what pdftoppm draws 1-bit without anti-aliasing at 203
+    # dpi, where an inch of the page is exactly 203 dots: the drawing is
+    # poppler's, from the page, not a picture of it scaled and dithered
+    import subprocess as _sp
+    import io as _pio
+    _direct = Image.open(_pio.BytesIO(_sp.run(
+        ['pdftoppm', '-cropbox', '-mono', '-aa', 'no', '-aaVector', 'no', '-r', '203',
+         _pdfs['label']], capture_output=True, check=True).stdout))
+    check("a PDF page's dots are poppler's own, drawn 1-bit and unsmoothed at the "
+          "size it prints", _direct.size == (812, 1218)
+          and _direct.convert('1').tobytes() == _pdots.tobytes())
+    try:
+        import zxingcpp as _zx
+    except ImportError:
+        print("SKIPPED: reading the PDF's barcode back - pip install zxing-cpp")
+    else:
+        _read = [r.text for r in _zx.read_barcodes(_pdots.convert('L'))]
+        check("the PDF's Code 128, drawn at 203 dpi, reads back", "ABC-12345" in _read, _read)
+
+    _pturn = Document(812, 1218, dpi=203).add_image_element(_pdfs['turned'])
+    _tdots = _pturn.get_print_bitmap()
+    check("a turned page is drawn turned, at its actual size",
+          (_pturn.width, _pturn.height) == (812, 1218)
+          and all(abs(a - b) <= 1 for a, b in zip(_black_bbox(_tdots), (0, 0, 203, 406))),
+          _black_bbox(_tdots))
+    _pturn.width, _pturn.height = 400, 300      # stretched out of shape
+    _tdots = _pturn.get_print_bitmap()
+    _tbox = _black_bbox(_tdots)
+    check("a turned page stretched out of shape is drawn stretched",
+          _tdots.size == (400, 300) and _tbox[0] == 0 and _tbox[1] == 0
+          and abs(_tbox[2] - 100) <= 1 and abs(_tbox[3] - 100) <= 1, _tbox)
+
+    # Page choice
+    _pp1 = _pd203.add_image_element(_pdfs['pages'])
+    _pp2 = _pd203.add_image_element(_pdfs['pages'], page=2)
+    check("the page chosen is the page drawn, at its own size",
+          (_pp1.page, _pp1.width, _pp1.height) == (1, 406, 203)
+          and (_pp2.page, _pp2.width, _pp2.height) == (2, 609, 406)
+          and _black_bbox(_pp1.get_print_bitmap()) is None
+          and _black_bbox(_pp2.get_print_bitmap()) == (0, 0, 203, 203))
+    _pp1.page = 2
+    check("another page is never shown from the last page's drawing",
+          _black_bbox(_pp1.get_print_bitmap()) is not None)
+    _pp1.page = 1
+    _ppages = _pd203.pdf_pages(_pdfs['pages'], 2)
+    _pboxed = _pd203.pdf_pages(_pdfs['pages'], box=(100, 50))
+    check("the Crop window's pages: how many, each at its actual size or the box's",
+          (_ppages.count, _ppages.page) == (3, 2)
+          and _ppages.full(1) == (406.0, 203.0) and _ppages.full(3) == (203.0, 203.0)
+          and _pboxed.full(2) == (100.0, 50.0) and _pboxed.page == 1
+          and max(_ppages.picture(2).size) == _ic.PICTURE_PX
+          and _ppages.picture(2).mode == 'RGB')
+    check("a placed page's Crop window picture is the whole page, in grey",
+          _pkept.crop_picture(400).size == (310, 400) and _pkept.has_picture(),
+          _pkept.crop_picture(400).size)
+
+    # Cropping a placed page draws the part kept afresh, at the same scale
+    _pcd = Document(812, 1218, dpi=203)
+    _pcl = _pcd.add_image_element(_pdfs['label'])
+    _pcd.crop_image(_pcl, _ic.crop_from_trims((0, 0, 0, 609), _pcl.uncropped_size()))
+    check("a page cropped in place keeps its scale, drawn 1-bit from the page",
+          (_pcl.x, _pcl.y, _pcl.width, _pcl.height) == (0, 0, 812, 609)
+          and _pcl.get_print_bitmap().mode == '1'
+          and _pcl.get_print_bitmap().tobytes() == _pdots.crop((0, 0, 812, 609)).tobytes())
+
+    # Replace: another page into the same box, then cropped there
+    _prd = Document(812, 1218, dpi=203)
+    _prl = _prd.add_image_element(_pdfs['label'])
+    _prl.x, _prl.y, _prl.width, _prl.height = 100, 100, 300, 200
+    _prd.replace_image(_prl, _pdfs['pages'], 2,
+                       _ic.crop_from_trims((0, 0, 200, 100), (300.0, 200.0)))
+    check("replacing with a page keeps the box, then crops it at the box's scale",
+          (_prl.x, _prl.y, _prl.width, _prl.height) == (100, 100, 100, 100)
+          and _prl.page == 2 and _prl.image_path == _pdfs['pages']
+          and _black_bbox(_prl.get_print_bitmap()) == (0, 0, 100, 100),
+          ((_prl.x, _prl.y, _prl.width, _prl.height), _prl.page))
+    _prd.replace_image(_prl, _cpng)
+    check("replacing a page with a picture starts it again at page 1, whole",
+          (_prl.page, _prl.crop, _prl.is_pdf) == (1, _ic.FULL, False))
+
+    # Saved and reopened: no path, and the same dots
+    _pzpl = _pl.to_zpl()
+    check("a PDF image saves no path, only its dots and their preview",
+          '^FXDESIGNER_PATH:' not in _pzpl and '^FXDESIGNER_PREVIEW:' in _pzpl)
+    _pback = [el for el in zpl_parser.parse_zpl(_pd203.to_zpl())[0].elements
+              if isinstance(el, ImageElement)]
+    check("reopened, every PDF image is a picture with the same dots and no path",
+          len(_pback) == 5 and not any(el.image_path or el.is_pdf for el in _pback)
+          and _pback[0].get_print_bitmap().tobytes() == _pdots.tobytes()
+          and _pback[2].get_print_bitmap().tobytes() == _pkept_dots.tobytes())
+
+    # A PDF that can't be drawn is a broken image, not an error
+    _broken = os.path.join(_pdir, 'broken.pdf')
+    with open(_broken, 'wb') as _f:
+        _f.write(b'%PDF-1.4\nnot really\n')
+    _pbroken = Document(812, 1218, dpi=203).add_image_element(_broken)
+    check("a damaged PDF adds a placeholder image, as a damaged picture does",
+          (_pbroken.width, _pbroken.height) == (200, 200) and not _pbroken.has_picture()
+          and _pbroken.get_print_bitmap() is None and _pbroken.to_zpl() == ""
+          and not Document(812, 1218).pdf_crop_first(_broken))
+
 print()
 print(("ALL CHECKS PASSED" if not fails else f"{len(fails)} FAILED: {fails}"))
 sys.exit(1 if fails else 0)

@@ -46,6 +46,7 @@ from . import graphic_store
 from . import graphic_symbols
 from . import graphics
 from . import imagecrop
+from . import pdfpage
 from . import transforms as zpl_transforms
 from . import geometry
 from . import symbology as symbologies
@@ -2289,12 +2290,16 @@ STORED_GRAPHIC_DEVICES = tuple(
 
 
 class ImageElement(DesignElement):
-    """Image element for the designer, rendered from a JPG/PNG file."""
+    """Image element for the designer: a JPEG or PNG, or a page of a PDF.
+
+    A PDF page is drawn afresh from the page at every size it is given
+    (zplcore/pdfpage.py), rather than from a picture of it scaled."""
 
     FULL_CROP = imagecrop.FULL
 
     def __init__(self, x: int = 50, y: int = 50, width: int = 200, height: int = 200,
-                 image_path: str = "", _pil_image=None, crop=imagecrop.FULL):
+                 image_path: str = "", _pil_image=None, crop=imagecrop.FULL,
+                 page: int = 1):
         self.x = x
         self.y = y
         self.width = width
@@ -2305,7 +2310,10 @@ class ImageElement(DesignElement):
         # fractions of the whole source (zplcore/imagecrop.py). A tuple, so
         # the shallow copy a snapshot takes is already independent.
         self.crop = imagecrop.normalise(crop)
+        # Which page of a PDF, from 1; ignored for any other file
+        self.page = max(1, int(page))
         self._pil_image = _pil_image  # set when element is decoded from ZPL data
+        self._pdf_check = None        # (path, whether it is a PDF)
         self._source_image = None     # cached decode of the original
         self._sized_cache = None      # ((w, h), resized image)
         self._render_cache = None     # ((w, h), frontend image)
@@ -2326,10 +2334,21 @@ class ImageElement(DesignElement):
     def cropped(self) -> bool:
         return self.crop != imagecrop.FULL
 
-    def replace(self, image_path: str) -> None:
-        """Show another file in the same box: all of it, since a crop is of
-        the picture it was made on."""
+    @property
+    def is_pdf(self) -> bool:
+        """Whether the file is a PDF, by what it holds, not its name."""
+        path = self.image_path
+        if not path:
+            return False
+        if self._pdf_check is None or self._pdf_check[0] != path:
+            self._pdf_check = (path, pdfpage.is_pdf(path))
+        return self._pdf_check[1]
+
+    def replace(self, image_path: str, page: int = 1) -> None:
+        """Show another file, or another page, in the same box: all of it,
+        since a crop is of the picture it was made on."""
         self.image_path = image_path
+        self.page = max(1, int(page))
         self._pil_image = None
         self.crop = imagecrop.FULL
         self.reload()
@@ -2344,11 +2363,18 @@ class ImageElement(DesignElement):
     def has_picture(self) -> bool:
         """Whether there is a source to show and crop: a broken or missing
         file has none, and draws as a placeholder."""
+        if self.is_pdf:
+            return pdfpage.page(self.image_path, self.page) is not None
         return self._get_source_image() is not None
 
     def crop_picture(self, max_px: Optional[int] = None):
         """The whole source, uncropped, as RGB, for the Crop window to show;
-        shrunk to fit `max_px` each way if given. None without a source."""
+        shrunk to fit `max_px` each way if given. None without a source.
+        A PDF page is drawn to fit `max_px`, or imagecrop.PICTURE_PX."""
+        if self.is_pdf:
+            picture = pdfpage.preview(self.image_path, self.page,
+                                      max_px or imagecrop.PICTURE_PX)
+            return picture.convert('RGB') if picture is not None else None
         src = self._get_source_image()
         if src is None:
             return None
@@ -2360,12 +2386,13 @@ class ImageElement(DesignElement):
 
     def _cache_key(self):
         """What a rendering depends on, so a cached one is never shown for
-        another size or another crop - undo hands an element's caches to the
+        another size, crop or page - undo hands an element's caches to the
         copy it restores."""
-        return (self.width, self.height, self.crop)
+        return (self.width, self.height, self.crop, self.page)
 
     def _get_source_image(self):
-        """Decoded source image, cached so redraws do not re-read the file."""
+        """Decoded source image, cached so redraws do not re-read the file.
+        None for a PDF, which has no one picture: each size is drawn."""
         if self._source_image is None:
             try:
                 if self.image_path:
@@ -2386,15 +2413,22 @@ class ImageElement(DesignElement):
         """Source resized to the element size - the resolution the printer gets.
 
         Always from the original source, never from the previous rendering: a
-        re-dither of an already dithered bitmap compounds its error.
+        re-dither of an already dithered bitmap compounds its error. A PDF
+        page is drawn at this size, already 1-bit: the dots it prints.
         """
         key = self._cache_key()
         if self._sized_cache is not None and self._sized_cache[0] == key:
             return self._sized_cache[1]
+        size = (max(1, self.width), max(1, self.height))
+        if self.is_pdf:
+            sized = pdfpage.render(self.image_path, self.page, *size, self.crop)
+            if sized is None:
+                return None
+            self._sized_cache = (key, sized)
+            return sized
         src = self._get_source_image()
         if src is None:
             return None
-        size = (max(1, self.width), max(1, self.height))
         if self.cropped:
             left, top, right, bottom = self.crop
             sized = src.resize(size, PILImage.LANCZOS,
@@ -2484,8 +2518,9 @@ class ImageElement(DesignElement):
         zpl += f"^FXDESIGNER_PREVIEW:{b64_preview}\n"
         # Not for a cropped image: a reopened file loads the path's whole
         # picture into the box, and nothing in the file says what was cut
-        # off. The preview is the kept part already.
-        if self.image_path and not self.cropped:
+        # off. The preview is the kept part already. Nor for a PDF, which
+        # a reopened file couldn't load at all, nor say which page.
+        if self.image_path and not self.cropped and not self.is_pdf:
             zpl += f"^FXDESIGNER_PATH:{self.image_path}\n"
         # ^FR immediately before ^GF, not right after ^FO - the comment
         # lines above carry no ink and must not sit between the two.
@@ -3111,9 +3146,53 @@ class Document:
             element.sync_box()
         return self._append(element, at)
 
-    def add_image_element(self, image_path: str, at=None) -> ImageElement:
+    def add_image_element(self, image_path: str, at=None, page: int = 1,
+                          crop=imagecrop.FULL) -> ImageElement:
+        """An image of a file: a JPEG or PNG in a 200-dot box, or the part
+        `crop` keeps of page `page` of a PDF at its actual size - an inch of
+        the page an inch of label - shrunk, its shape kept, only if it is
+        bigger than the label."""
         offset = self._stagger(20)
-        return self._append(ImageElement(50 + offset, 50 + offset, 200, 200, image_path), at)
+        element = ImageElement(50 + offset, 50 + offset, 200, 200, image_path,
+                               crop=crop, page=page)
+        if element.is_pdf:
+            size = pdfpage.size_in_dots(image_path, element.page, self.dpi, element.crop)
+            if size is not None:
+                element.width = max(1, round(size[0]))
+                element.height = max(1, round(size[1]))
+                self.fit_keeping_shape(element)
+        return self._append(element, at)
+
+    def pdf_crop_first(self, path: str) -> bool:
+        """Whether adding a PDF opens the Crop window first: to choose one
+        of its pages, or to choose what to keep of a page bigger than the
+        label rather than have all of it shrunk to fit."""
+        first = pdfpage.page(path, 1)
+        if first is None:
+            return False
+        width, height = pdfpage.size_in_dots(path, 1, self.dpi)
+        return (first.count > 1 or round(width) > self.label_width
+                or round(height) > self.label_height)
+
+    def pdf_pages(self, path: str, page: int = 1, box=None) -> pdfpage.Pages:
+        """A PDF's pages as the Crop window's Page row offers them, each
+        measured at its actual size on this label - or, given `box`, a
+        (width, height) in dots, stretched into it, as Replace Image puts a
+        new file into the box an image already has."""
+        if box is None:
+            def full(number):
+                return pdfpage.size_in_dots(path, number, self.dpi)
+        else:
+            def full(_number):
+                return (float(box[0]), float(box[1]))
+        return pdfpage.Pages(path, page, full)
+
+    def replace_image(self, element: ImageElement, path: str, page: int = 1,
+                      crop=imagecrop.FULL) -> None:
+        """Put another file, or another page, into an image's box, then keep
+        only `crop` of it as cropping does: at the scale the box gives it."""
+        element.replace(path, page)
+        self.crop_image(element, crop)
 
     def crop_image(self, element: ImageElement, crop) -> bool:
         """Keep only `crop` of an image's source, at the scale it prints now.
