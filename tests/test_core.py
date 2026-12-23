@@ -15024,7 +15024,18 @@ _t_stubs = (qt_dialogs.PrinterGraphicsDialog.refresh,
             qt_dialogs.PrinterFirmwareDialog._ask_version, zpl_local.list_ports)
 qt_dialogs.PrinterGraphicsDialog.refresh = lambda self: None
 qt_dialogs.PrinterObjectsDialog.refresh = lambda self: None
-qt_dialogs.PrinterFirmwareDialog._ask_version = lambda self, *a: None
+
+
+# Kept in a name, as _ur_no_version is: the dialog's QTimer.singleShot keeps
+# this function without a reference to it and fires at the next
+# processEvents, after the real method is put back. A stub nothing else kept
+# would be freed by then, and the timer would call whatever function had
+# taken its memory - the text Lock Ratio block's padlock, which crashed.
+def _t_no_version(self, *a):
+    pass
+
+
+qt_dialogs.PrinterFirmwareDialog._ask_version = _t_no_version
 zpl_local.list_ports = lambda: []
 try:
     _t_managers = {
