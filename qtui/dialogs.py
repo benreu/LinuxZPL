@@ -2350,6 +2350,7 @@ class CropView(QWidget):
         self.full = full
         self.trims = imagecrop.clamp(trims, full)
         self._image = to_qimage(picture.convert('RGBA')) if picture is not None else None
+        self._shown = None   # ((width, height), the picture scaled to it)
         self._press = None   # (handle, pointer, trims at the press)
         self.setMinimumSize(320, 240)
         self.setMouseTracking(True)
@@ -2362,6 +2363,7 @@ class CropView(QWidget):
         """Show another picture, at its own size, with nothing trimmed."""
         self.full = full
         self._image = to_qimage(picture.convert('RGBA')) if picture is not None else None
+        self._shown = None
         self._press = None
         self.set_trims((0, 0, 0, 0))
 
@@ -2380,8 +2382,7 @@ class CropView(QWidget):
         across, down = imagecrop.span(self.full)
         whole = QRectF(ox, oy, across * scale, down * scale)
         if self._image is not None and not self._image.isNull():
-            painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
-            painter.drawImage(whole, self._image)
+            painter.drawImage(whole, self._picture_at(whole.width(), whole.height()))
         x, y, width, height = imagecrop.kept_rect(self.trims, self.full, scale, (ox, oy))
         kept = QRectF(x, y, width, height)
         shade = QColor(0, 0, 0, 120)
@@ -2405,6 +2406,17 @@ class CropView(QWidget):
         for hx, hy in imagecrop.handle_points((x, y, width, height)).values():
             painter.drawRect(QRectF(hx - half, hy - half, 2 * half, 2 * half))
         painter.end()
+
+    def _picture_at(self, width, height):
+        """The picture scaled to the size it is shown, averaging rather than
+        sampling - a page's thin lines would vanish from a picture shrunk
+        several times over by painting it smoothed - and kept until the
+        window changes size."""
+        size = (max(1, round(width)), max(1, round(height)))
+        if self._shown is None or self._shown[0] != size:
+            self._shown = (size, self._image.scaled(size[0], size[1], Qt.IgnoreAspectRatio,
+                                                    Qt.SmoothTransformation))
+        return self._shown[1]
 
     def _grab(self, event):
         scale, origin = self.placement()
