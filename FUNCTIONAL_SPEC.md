@@ -731,10 +731,11 @@ The constant 35 is the start, check and stop modules; each data character is
 | Property | Default |
 |---|---|
 | `image_path` | the file the user chose |
-| `width`, `height` | 200 × 200 dots |
+| `width`, `height` | 200 × 200 dots; a PDF page its actual size |
 | `crop` | `(0, 0, 1, 1)`: the whole picture |
+| `page` | 1: which page of a PDF |
 
-Loaded from JPEG or PNG. The image is resized to the element's dot dimensions
+Loaded from JPEG, PNG or a page of a PDF. The image is resized to the element's dot dimensions
 (high-quality/Lanczos resampling) and then converted to 1-bit with
 Floyd–Steinberg dithering. That dithered bitmap is what is displayed, what is
 saved, and what is printed. Resizing the element re-dithers from the original
@@ -751,6 +752,30 @@ its proportions kept, only if it is bigger than the label. Replacing the file
 shows the whole of the new picture. A cropped image is saved without
 `^FXDESIGNER_PATH` (§8.2), so reopened it is the kept part at its printed size
 and the crop can no longer be widened.
+
+**A PDF page** is told by the file's contents (`%PDF-` in its first 1024
+bytes), not its name, and is measured as a PDF viewer shows it: its crop box,
+turned by its `/Rotate`. It is not resized from a picture: at every size the
+box is given, the part the crop keeps is drawn afresh from the page straight
+to 1-bit, without anti-aliasing, so bars and text land whole on the dot grid
+and greys come out as the renderer's halftone rather than Floyd–Steinberg
+dithering. Added, the kept part goes on at its actual size, the page's points
+× dpi / 72 - a 4 × 6 inch page fills a 4 × 6 inch label - and is shrunk, its
+proportions kept, only if it is bigger than the label. A PDF of more than one
+page, or whose page at actual size is bigger than the label, opens the Crop
+window first, with a Page row for several pages (§7.3); its Cancel adds
+nothing. Replacing the file with a PDF keeps the box, as for a picture; for a
+PDF of several pages the Crop window opens first to choose the page, measured
+in that box, and the page chosen is cropped as Crop does. The panel names the
+page after the file's name for a PDF of several pages. An image from a PDF is
+saved without `^FXDESIGNER_PATH`, like a cropped one: reopened, it is a
+picture, with the same dots, that a resize dithers from its preview.
+
+The page is measured and drawn by poppler-utils' `pdfinfo` and `pdftoppm`,
+run as programs with a time limit (15 s to measure, 60 s to draw). Without
+them a PDF chosen in + Image or Replace Image gives a message naming the
+package and changes nothing. A PDF they cannot read or draw is an image with
+no picture, as a damaged JPEG is.
 
 ---
 
@@ -1370,7 +1395,8 @@ Default Printer.
 
 `+ Text`, `+ Frame`, `+ Circle`, `+ Ellipse`, `+ Diagonal`, `+ Barcode` add an
 element with the defaults from §3.3.
-`+ Image` opens a file chooser (JPEG/PNG) first. Each new element is placed at a
+`+ Image` opens a file chooser (JPEG, PNG or PDF) first, and for some PDFs the
+Crop window after it (§3.3). Each new element is placed at a
 staggered offset so successive additions do not stack exactly, and becomes the
 selection. There is no Delete button: Delete is in the Edit menu, on the Delete
 key, and in the element's right-click menu (§6.6).
@@ -1749,7 +1775,7 @@ file choosers and the prompts — are modal.
 | **Edit Symbol** | Symbol; Height; Width; Orientation; Reverse; ID | Symbol is the five of §3.3, each named as `+ Symbol ▾` names it, after the character it prints or the initials of the mark ("®  Registered trademark", "UL  Underwriters Laboratories approval"). Data that is not one of the five - `^GS^FDAB` is two symbols - is offered first, as "As written: AB", and selected, so accepting the editor unchanged does not rewrite it. Height and width 1–32000, `^GS`'s own range, for the same reason. Orientation is the four of Edit Text. Reverse as Edit Text's. |
 | **Edit Barcode** | Symbology; Value; Insert; Bar Height; Module Width; Ratio; Orientation; Value Text; Text Height; Check Digit; Mode; Reverse; ID; and the chosen symbology's own rows | Bar height 1–32000 dots, `^BC`'s and its kin's own range (1–9999 dots for PDF417 and MicroPDF417, whose row height it is), module width 1–20, text height 6–200, ratio 2.0–3.0 in tenths. A height below its symbology's range is clamped only once that range is known, so opening a PDF417 with rows 3 dots tall and pressing OK leaves it 3. Symbology is the choices of §3.3; the rest are that symbology's own parameters, and every row is shown only for the symbologies that have one — Check Digit's own label changes with it, and Module Width is called Magnification for a matrix symbology. A parameter two symbologies share takes each one's own label and choices: a Data Matrix's columns and rows are Least Columns and Least Rows from 10 up, and a PDF417's are Columns, 1–30, and Rows, 3–90, so a row never offers, or writes back, a value from the other's list. Their tooltips are each symbology's too, as is Check Digit's, whose label names three different checksums and three choices of showing one (§7.1). A matrix symbology hides Bar Height (its size is its grid) and both interpretation-line rows (it has no line). PDF417 and MicroPDF417 show **Positions**, `^FM`'s origins, as an X, a Y and a Print tick per symbol, with Add and Remove (§3.3). TLC39 shows Ratio for its Code 39, and its MicroPDF417's module and row height as number boxes, 1–10 and 1–255 dots — a parameter with too many values to list is a number box rather than a choice. MaxiCode hides Module Width and Orientation as well, since `^BD` has neither, and shows Mode, Symbol Number and Total Symbols, and **Insert**: GS, RS and EOT buttons that put the character in at the cursor as a `^FH` escape (`_1D`, `_1E`, `_04`), because no keyboard types them. A field with no `^FH` yet has it switched on, and any `_` already typed is escaped as `_5F` first so it goes on meaning itself. Like every other row, an insert applies at once. The extra rows come from the catalogue rather than from either toolkit, so a parameter cannot arrive with no way to set it, and which rows to *write* is read from the catalogue too rather than from whether a row is on screen — a dialog driven rather than clicked has no visible widgets at all. Width is derived from the symbol, never entered. |
 | **Edit Image** | file chooser | Replaces the source file, keeping position and size |
-| **Crop Image** | the picture; Left; Top; Right; Bottom; Reset | The whole source drawn at the shape it prints, filling the window - a small image enlarged so each dot can be taken off - with the part the crop trims off dimmed. The kept part's edges and corners drag, and its inside moves it whole, as far as the source's edges. Left, Top, Right and Bottom are the dots trimmed off each side at the size the image prints, each limited to what leaves one dot between it and the side opposite; the boxes and the picture follow each other, and a line under them gives the result in dots. An edge dragged past the opposite one stops a dot short of it. Reset keeps the whole picture. OK applies the crop (§3.3) and Cancel changes nothing; OK with nothing moved keeps the crop exactly as it was rather than one rounded through whole dots. |
+| **Crop Image** | Page (a PDF of several pages); the picture; Left; Top; Right; Bottom; Reset | The whole source drawn at the shape it prints, filling the window - a small image enlarged so each dot can be taken off - with the part the crop trims off dimmed. The kept part's edges and corners drag, and its inside moves it whole, as far as the source's edges. Left, Top, Right and Bottom are the dots trimmed off each side at the size the image prints, each limited to what leaves one dot between it and the side opposite; the boxes and the picture follow each other, and a line under them gives the result in dots. An edge dragged past the opposite one stops a dot short of it. Reset keeps the whole picture. OK applies the crop (§3.3) and Cancel changes nothing; OK with nothing moved keeps the crop exactly as it was rather than one rounded through whole dots. Opened on a PDF being added or replaced, it shows the page drawn in grey, anti-aliased, and a PDF of several pages has a Page row, "n of N"; another page is shown at its own size with nothing trimmed, and OK answers the page with the crop. |
 | **Label Size** | Presets 4×6, 5×7, 6×4, 3×5, 2×3; custom Width and Height **in inches**; DPI; Home X and Y | Home is `^LH`, 0–32000 dots. 0.5–25 inches, two decimals, stepping by a tenth. DPI is the same 203 / 300 / 600 choice as Choose Printer and writes the same one setting; changing it here runs §11's prompt. A live hint shows the resulting dots at the **chosen** resolution and the `^PW` / `^LL` values — changing the resolution holds the inches fixed and recomputes the dots. Shrinking clamps elements to the new bounds. The accepted size is remembered (§13). |
 | **Grid Settings** | Unit; Spacing; Major line every | Unit is Inches, Millimetres or Dots. Spacing is 0.005–2 in to three decimals, 0.1–50 mm to two, or 1–400 dots; one that comes out under a dot at the label's resolution is held at one. Changing the unit converts the spacing, so the grid stays its size as far as the new unit's precision and range allow: 0.1 in becomes 2.54 mm, not 0.1 mm. Major line every is 1–100 spaces. A live hint gives a physical spacing in dots at the label's resolution, where a fraction means the lines are not evenly spaced, and a dot spacing in inches. Only the spacing is here; showing the grid is the View menu's (§6.3). Accepting redraws the grid and remembers it (§13). It changes nothing in the label and records no undo entry (§12). |
 | **Choose Printer** | Connection; Address and Port, or Printer and Refresh; DPI; Font memory; Test Connection; Use Default; Save as the default printer | It opens on the printer in effect, whose choice every print and printer window follows (§9). Connection is **Network** or **USB**, and only the rows for the one chosen are shown: Address and Port (1–65535) for a network printer, or for a USB one the Printer list and Refresh (§9, "A printer on USB"). Both are kept while the other is chosen, so switching back offers what was there. DPI is a choice of 203 / 300 / 600. Font memory is §10.4.1's. Test Connection opens the connection - the socket, or the USB printer's node - and then asks the printer its resolution, filling the DPI field in (§11); a USB problem the user can put right is reported in its own words. Use Default re-fills the rows from the persisted default. Accepting makes the printer the one in effect for this session; **Save as the default printer**, unticked each time the window opens, also persists the printer, the DPI and the font memory (§13), so a printer chosen for a while - a USB one, to see what it holds - never becomes the default unless asked to. A DPI change runs §11's prompt. |
@@ -1901,7 +1927,7 @@ Five `^FX` comment keys, which printers ignore:
 |---|---|---|
 | `^FXDESIGNER_DPI:` | integer | The resolution the label was drawn for (§11) |
 | `^FXDESIGNER_PREVIEW:` | base64 JPEG | The image at original quality, so a reopened file need not be rebuilt from the 1-bit data |
-| `^FXDESIGNER_PATH:` | plain filesystem path | Where the image came from. Not written for a cropped image: the file there is the whole picture, and nothing in the label says what was cut off it, so a reopened image would fill its box with all of it |
+| `^FXDESIGNER_PATH:` | plain filesystem path | Where the image came from. Not written for a cropped image: the file there is the whole picture, and nothing in the label says what was cut off it, so a reopened image would fill its box with all of it. Nor for an image from a PDF, which the label could not say which page of |
 | `^FXDESIGNER_NOPRINT:` | base64 of a whole element block | An element kept in the design but not printed |
 | `^FXDESIGNER_GROUP:` | comma-separated integers | The groups the next field belongs to, outermost first (§3.2, §5) |
 
@@ -2347,9 +2373,9 @@ gathered into one run the first time their depth is changed (§6.2).
 **Restoring an image**, in order of preference:
 
 1. the original file, if `^FXDESIGNER_PATH` still exists on disk
-2. the embedded JPEG preview - for a cropped image always, since it has no
-   path: the kept part at its printed size, with nothing left to widen a crop
-   into
+2. the embedded JPEG preview - for a cropped image, or one from a PDF,
+   always, since it has no path: the kept part at its printed size, with
+   nothing left to widen a crop into
 3. decoding the 1-bit `^GF` data, in any of the encodings of §8.1 (the only
    option for ZPL from other tools)
 
@@ -3512,7 +3538,7 @@ message — never a swallowed exception or a placeholder.
 | Graphic symbol dialog limits | height and width 1–32000 |
 | Barcode | Code 128, `"123456789"`, 100 dot bar height, module width 2, value printed below |
 | Barcode dialog limits | bar height 1–32000 dots (PDF417 and MicroPDF417 rows 1–9999), module width 1–20, interpretation line height 6–200, ratio 2.0–3.0 |
-| Image | 200 × 200 dots, JPEG/PNG source |
+| Image | 200 × 200 dots, JPEG/PNG source; a PDF page at its actual size |
 | Minimum element size when resizing | 20 dots on each side the handle moves, or that side's size at the press if less; typed values go lower |
 | Resize handle size and hit radius | 8 **screen pixels** — `8 / scale` dots, so it neither shrinks out of reach when zoomed out nor covers the element when zoomed in; where the radius puts two handles in reach, the nearer wins |
 | Resize drag origin | the box the element had at the press — a resize snaps to a derived size, so a delta measured from the previous motion event would be lost |
@@ -3537,6 +3563,7 @@ message — never a swallowed exception or a placeholder.
 | Font metrics | Measuring string advance width at a given em size | Required for correct text width; a port without it cannot honour §3.3 |
 | Font rasterising | Drawing text on the canvas in the chosen face | |
 | Image decoding and resampling | JPEG/PNG loading, high-quality resize | |
+| Drawing a PDF page | Measuring a page and drawing part of it 1-bit at a given size | Optional; this designer runs poppler-utils. Without it a PDF can't be used, and says so |
 | Dithering | Floyd–Steinberg to 1-bit | Must match what is sent to the printer, or the canvas stops being a proof |
 | JPEG encoding | The embedded preview | |
 | Vector drawing | Canvas rendering with a uniform scale transform, translucency and alpha compositing | |

@@ -24,7 +24,8 @@ just a drawing program that emits ZPL:
   still print.
 - **Images are shown as the printer receives them** - resized, then reduced to
   1 bit with Floyd-Steinberg dithering. That same bitmap is what is saved and
-  what is sent.
+  what is sent. A page of a PDF is drawn straight to 1 bit at the size it
+  prints, placed at its actual size, and can be cropped like any image.
 - **Text is drawn at the width it will print**, measured from the real font
   metrics, so `IIII` and `WWWW` do not claim the same width.
 
@@ -100,6 +101,9 @@ disagree.
   in for the printer's resident font 0, so text in it is drawn and measured
   within a few percent of what prints; without it, font 0 is estimated at
   `font_width` dots a character, two to four times too wide
+- optional: `apt install poppler-utils`, whose `pdftoppm` and `pdfinfo` draw a
+  PDF page as an image; without it + Image and Replace Image say so when given
+  a PDF, and JPEG and PNG work as before
 - **one** GUI toolkit:
   - GTK: `apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0`
   - Qt: `apt install python3-pyside2.qtcore python3-pyside2.qtgui python3-pyside2.qtwidgets`

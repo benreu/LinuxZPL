@@ -6,13 +6,14 @@
     <title type="sort">3</title>
     <link type="seealso" xref="stored-graphics"/>
     <link type="seealso" xref="elements"/>
-    <desc>Logos and pictures from JPEG and PNG files, turned into the black
-    and white dots the printer prints.</desc>
+    <desc>Logos and pictures from JPEG and PNG files, and pages of PDFs,
+    turned into the black and white dots the printer prints.</desc>
   </info>
 
   <title>Images</title>
 
-  <p><gui>+ Image</gui> asks for a JPEG or PNG file and puts it on the label.
+  <p><gui>+ Image</gui> asks for a JPEG, PNG or PDF file and puts it on the
+  label.
   Dragged onto the canvas, it asks once you let go, and the image lands
   there. In ZPL it is <code>^GF</code>, the picture's dots written out in
   full.</p>
@@ -50,6 +51,8 @@
     hand, not only with <gui>Undo</gui>.</p>
     <p><gui>Replace Image…</gui> starts again with the whole of the new
     picture.</p>
+    <p>Adding a PDF can open the Crop window first, with a <gui>Page</gui>
+    box for choosing the page: see <link xref="#pdf"/>.</p>
     <note>
       <p>Once a cropped image is saved and the label is opened again, the
       part you cut off is gone: the file keeps only the part you kept. You
@@ -58,13 +61,48 @@
     </note>
   </section>
 
+  <section id="pdf">
+    <title>PDF pages</title>
+    <p><gui>+ Image</gui> and <gui>Replace Image…</gui> also take a PDF. A
+    page goes on at its actual size: an inch of the page is an inch of
+    label, so a 4 × 6 inch shipping label saved as a PDF fills a 4 × 6 inch
+    label exactly.</p>
+    <p>If the PDF has more than one page, or the page is bigger than the
+    label (a letter-size page with a label printed on it, say), the Crop
+    window opens first. Choose the page in <gui>Page</gui>, keep the part you
+    want, and press <gui>OK</gui>: that part goes on at its actual size. If
+    it is still bigger than the label, it is shrunk to fit, its shape kept.
+    <gui>Cancel</gui> adds nothing.</p>
+    <p>Whenever the image changes size, the page is drawn again from the PDF
+    at that size, straight into the printer's dots and without smoothing, so
+    bars and text stay sharp. Grey areas become a fine, even pattern of
+    dots.</p>
+    <p><gui>Replace Image…</gui> with a PDF of several pages opens the Crop
+    window to choose the page, which then fills the image's box as any new
+    picture does. To show another page of the same PDF, use <gui>Replace
+    Image…</gui> and choose the same file again. <gui>Crop…</gui> crops the
+    page already shown. The Properties panel names the page after the file's
+    name.</p>
+    <p>LinuxZPL draws PDF pages with the poppler-utils programs. If they are
+    not installed, choosing a PDF says so and changes nothing. On Debian or
+    Ubuntu, install them with <cmd>sudo apt install poppler-utils</cmd>.</p>
+    <note>
+      <p>Like a cropped image, an image from a PDF is saved without where
+      the PDF was, since the label file cannot say which page or part was
+      used. Opened again, it prints exactly the same dots, but a later resize
+      starts from the full-colour copy rather than the page, so it is no
+      longer drawn sharp at the new size. <gui>Replace Image…</gui> with the
+      PDF draws it from the page again.</p>
+    </note>
+  </section>
+
   <section id="saved">
     <title>What the label file keeps</title>
     <p>The label file holds three things for each image: the dots the printer
     needs, a full-colour copy of the picture at the image's size, and where
     the original file was. A cropped image leaves out where the original was,
-    since that file holds the whole picture. When the label is opened
-    again:</p>
+    since that file holds the whole picture, and so does an image from a PDF.
+    When the label is opened again:</p>
     <list>
       <item><p>the dots are exactly the ones saved, so opening and saving a
       label never changes what it prints;</p></item>

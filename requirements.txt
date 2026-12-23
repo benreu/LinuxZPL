@@ -15,6 +15,10 @@ qrcode>=7.0
 # characters, all of which reportlab already carries.
 reportlab>=3.6
 
+# A PDF page as an image is drawn by poppler-utils (pdftoppm, pdfinfo), a
+# system package rather than a Python one: apt install poppler-utils. Without
+# it a PDF says so; JPEG and PNG images need nothing more.
+
 # Not required to run or to save a label: tests/test_decode.py uses it to
 # read back what the preview drew, and says so and passes when it is absent.
 # zxing-cpp
