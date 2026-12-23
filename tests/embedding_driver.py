@@ -10,8 +10,9 @@ the same way in both windows. The sessions touch the window only through
 those documented names, plus the window's own menu commands (Add Text, Undo,
 New, + Image, Help > Contents) and the panel's buttons to stand in for a
 user - so a rename of anything an embedder relies on fails here rather than
-in the embedder. The file chooser and helpdocs.launch are stubbed: nothing
-waits for a user, and no help viewer is started.
+in the embedder. The file chooser, the warning a refused file brings and
+helpdocs.launch are stubbed: nothing waits for a user, and no help viewer is
+started.
 
 Each frontend runs in its own process, as in conformance_driver.py.
 """
@@ -19,9 +20,12 @@ Each frontend runs in its own process, as in conformance_driver.py.
 import argparse
 import json
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
+
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -50,6 +54,8 @@ class QtUI:
         from qtui import window
         self.window = window.ZPLDesignerWindow()
         self.window._save_settings = lambda *a: None
+        # What the stubbed file chooser hands back; None cancels it
+        self.pick = None
 
     def title(self):
         return self.window.windowTitle()
@@ -114,18 +120,28 @@ class QtUI:
         self.spin()
 
     def stub_image_chooser(self):
-        """The folders the chooser was asked to open in, None for none."""
+        """The folders the chooser was asked to open in, None for none. It
+        hands back self.pick."""
         from qtui import dialogs
         asked = []
+        ui = self
 
         class Chooser:
             @staticmethod
             def getOpenFileName(parent, title, start, file_filter):
                 asked.append(start or None)
-                return "", ""
+                return ui.pick or "", ""
 
         dialogs.QFileDialog = Chooser
         return asked
+
+    def stub_warnings(self):
+        """The text of each warning shown from now on, in a list."""
+        from qtui import dialogs
+        shown = []
+        dialogs.QMessageBox.warning = staticmethod(
+            lambda parent, title, text, *a: shown.append(text))
+        return shown
 
 
 class GtkUI:
@@ -137,6 +153,8 @@ class GtkUI:
         from gtkui import window
         self.window = window.ZPLViewerWindow()
         self.window._save_settings = lambda *a: None
+        # What the stubbed file chooser hands back; None cancels it
+        self.pick = None
 
     def title(self):
         return self.window.get_title()
@@ -211,7 +229,8 @@ class GtkUI:
 
     def stub_image_chooser(self):
         """The folders the chooser opened in. GTK knows the folder only once
-        the dialog is on screen, so the stub shows it before reading it."""
+        the dialog is on screen, so the stub shows it before reading it. It
+        hands back self.pick."""
         from gi.repository import Gtk
         asked = []
         ui = self
@@ -220,10 +239,23 @@ class GtkUI:
             dialog.show()
             ui.spin()
             asked.append(dialog.get_current_folder())
-            return Gtk.ResponseType.CANCEL
+            return Gtk.ResponseType.OK if ui.pick else Gtk.ResponseType.CANCEL
 
         Gtk.FileChooserDialog.run = run
+        Gtk.FileChooserDialog.get_filename = lambda dialog: ui.pick
         return asked
+
+    def stub_warnings(self):
+        """The text of each warning shown from now on, in a list."""
+        from gi.repository import Gtk
+        shown = []
+
+        def run(dialog):
+            shown.append(dialog.props.text)
+            return Gtk.ResponseType.OK
+
+        Gtk.MessageDialog.run = run
+        return shown
 
 
 class Recorder(DocumentHandler):
@@ -259,6 +291,25 @@ class Recorder(DocumentHandler):
         """The events since the last take, all or of one kind."""
         events, self.events = self.events, []
         return [e for e in events if kind is None or e[0] == kind]
+
+
+class Keeper(DocumentHandler):
+    """A handler that keeps each picture chosen in a folder of its own, as a
+    program whose labels name files every computer can reach might. Its
+    answer is 'copy' for the copy, or what it gives back as it is."""
+
+    def __init__(self, folder):
+        self.folder = folder
+        self.asked = []
+        self.answer = 'copy'
+
+    def image_chosen(self, path):
+        self.asked.append(path)
+        if self.answer != 'copy':
+            return self.answer
+        kept = os.path.join(self.folder, os.path.basename(path))
+        shutil.copyfile(path, kept)
+        return kept
 
 
 def session(ui, check):
@@ -436,6 +487,90 @@ def extras_session(ui, check):
     check("and so does the panel's Replace Image",
           len(asked) == 3 and _same_folder(asked[2], folder), (asked, folder))
     w.image_start_dir = None
+
+    # --- the file + Image and Replace Image chose ---------------------------
+    pictures = tempfile.mkdtemp(prefix='linuxzpl-chosen-')
+    shared = tempfile.mkdtemp(prefix='linuxzpl-shared-')
+    wide = os.path.join(pictures, 'wide.png')
+    tall = os.path.join(pictures, 'tall.png')
+    broken = os.path.join(pictures, 'broken.png')
+    Image.new('L', (40, 20)).save(wide)
+    Image.new('L', (20, 40)).save(tall)
+    with open(broken, 'w', encoding='utf-8') as f:
+        f.write("not a picture")
+    warned = ui.stub_warnings()
+
+    def images():
+        return [e for e in ui.elements() if hasattr(e, 'image_path')]
+
+    w.load_text(TEXT_ZPL)
+    w.set_document_handler(DocumentHandler())
+    ui.pick = wide
+    ui.add_image()
+    check("with a bare handler, + Image adds the file chosen",
+          [e.image_path for e in images()] == [wide], images())
+
+    keeper = Keeper(shared)
+    w.set_document_handler(keeper)
+    w.load_text(TEXT_ZPL)
+    ui.add_image()
+    kept = os.path.join(shared, 'wide.png')
+    check("the handler's image_chosen is asked about the file chosen, once",
+          keeper.asked == [wide], keeper.asked)
+    check("and + Image adds the file it gives back",
+          [e.image_path for e in images()] == [kept], images())
+    check("which the saved label names",
+          f"^FXDESIGNER_PATH:{kept}" in ui.to_zpl())
+
+    image = images()[0]
+    ui.select(image)
+    ui.pick = tall
+    keeper.asked.clear()
+    ui.click_replace_image()
+    check("Replace Image asks it too, and puts in the file it gives back",
+          keeper.asked == [tall]
+          and image.image_path == os.path.join(shared, 'tall.png'),
+          (keeper.asked, image.image_path))
+
+    keeper.answer = None
+    w.unsaved_changes = False
+    count = len(ui.elements())
+    ui.add_image()
+    check("its None stops + Image: nothing is added",
+          len(ui.elements()) == count and not w.unsaved_changes,
+          (count, ui.elements()))
+    before = image.image_path
+    ui.select(image)
+    ui.click_replace_image()
+    check("and stops Replace Image: nothing is changed",
+          image.image_path == before and not w.unsaved_changes,
+          image.image_path)
+    check("with nothing said", not warned, warned)
+
+    keeper.answer = 'copy'
+    keeper.asked.clear()
+    ui.pick = broken
+    ui.add_image()
+    ui.select(image)
+    ui.click_replace_image()
+    check("it is never asked about a file that can't be drawn, which both "
+          "refuse first", not keeper.asked and len(warned) == 2
+          and len(ui.elements()) == count and image.image_path == before,
+          (keeper.asked, warned))
+
+    warned.clear()
+    keeper.answer = broken
+    ui.pick = wide
+    ui.add_image()
+    ui.select(image)
+    ui.click_replace_image()
+    check("a file it gives back that can't be drawn is refused by both, "
+          "saying why", len(warned) == 2
+          and all('broken.png' in text for text in warned)
+          and len(ui.elements()) == count and image.image_path == before
+          and not w.unsaved_changes, warned)
+    w.set_document_handler(None)
+    ui.pick = None
 
     # --- the help ----------------------------------------------------------
     launched = []

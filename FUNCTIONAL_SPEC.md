@@ -925,6 +925,14 @@ windows to it.
 - The handler's `check_unsaved()` is asked before New, Open, Open Recent and
   closing, every time: `True` goes on, `False` stops there, `None` leaves it
   to the window's own question, asked only when there are unsaved changes.
+- The handler's `image_chosen(path)` is asked by + Image and Replace Image
+  once the person has chosen a file - and, for a PDF, its page and what to
+  keep of it - just before the image is added or changed; cancelling any
+  of those asks nothing. It gives back the path to use, perhaps another
+  file, or `None` to add or change nothing. It is never asked about a file
+  an image can't draw, and a path it gives back is checked the same way,
+  for the page chosen: one that can't be drawn is refused, saying why, and
+  nothing changes.
 - `load_text(text)` opens ZPL given as text, as a label with no file: Save
   asks for a name and Open Recent is not touched. It and `load_zpl_file(path)`
   return whether the label loaded, and neither asks about unsaved work.

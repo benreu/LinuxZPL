@@ -224,6 +224,8 @@ class StoredLabel(DocumentHandler):     # override only what you need
             return self.name + (" *" if self.window.unsaved_changes else "")
     def check_unsaved(self):             # before New, Open, Open Recent, close:
         return None                      # True go on, False stop, None ask as usual
+    def image_chosen(self, path):        # + Image or Replace Image has its file:
+        return path                      # the file to use, or None to stop
 
 window.set_document_handler(StoredLabel(window))
 window.load_text(zpl)                    # a label with no file
@@ -241,6 +243,14 @@ window.update_title()                    # after the program's own state changes
   loaded. Neither asks about unsaved work; call `check_unsaved_changes()`
   first. A label from `load_text` has no file, so File > Save asks for a
   name, and it is not added to Open Recent.
+- `image_chosen(path)` is asked once + Image or the panel's Replace Image
+  has its file - and, for a PDF, its page and what to keep of it - just
+  before the image is added or changed. It gives back the path to use (a
+  copy in a folder every computer can reach, say), or `None` to add or
+  change nothing. It is never asked about a file an image can't draw, and
+  another path it gives back is checked the same way, for the page chosen.
+  A saved label names the file of a JPEG or PNG (`^FXDESIGNER_PATH`) unless
+  it is cropped, and never a PDF's.
 - `recent_files()` lists Open Recent, the latest first, and
   `forget_recent(path)` takes a file off it.
 - `set_document_handler(None)` goes back to the window's own ways.

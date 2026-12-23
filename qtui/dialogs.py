@@ -2563,11 +2563,11 @@ def crop_image_dialog(parent, picture, full, crop, pages=None):
     return chosen if pages is None else (chosen, page)
 
 
-def image_usable(parent, document, path) -> bool:
+def image_usable(parent, document, path, page=1) -> bool:
     """False, having said why, for a file an image can't draw: damaged,
-    locked, not a picture, or a PDF with nothing to draw it
-    (Document.image_problem). True for one it can."""
-    problem = document.image_problem(path)
+    locked, not a picture, or a PDF with nothing to draw it, or no page
+    `page` (Document.image_problem). True for one it can."""
+    problem = document.image_problem(path, page)
     if problem is None:
         return True
     QMessageBox.warning(parent, "PDF" if pdfpage.is_pdf(path) else "Image", problem)

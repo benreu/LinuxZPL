@@ -30,6 +30,7 @@ from zplcore.embedding import DocumentHandler
 from zplcore import view as zpl_view
 from zplcore import workflow
 from zplcore import graphic_symbols
+from zplcore import imagecrop
 from zplcore.model import Document
 from zplcore.renderer import ZPLRenderer
 
@@ -1022,6 +1023,7 @@ class ZPLDesignerWindow(QMainWindow):
         path = qt_dialogs.choose_image_file(self, "Load Image", self.image_start_dir)
         if not path or not qt_dialogs.image_usable(self, self.document, path):
             return
+        crop, page = imagecrop.FULL, 1
         if self.document.pdf_crop_first(path):
             # A page to choose, or one bigger than the label: what to keep
             # of it first, rather than all of it shrunk to fit
@@ -1029,10 +1031,26 @@ class ZPLDesignerWindow(QMainWindow):
             if chosen is None:
                 return
             crop, page = chosen
-            self.document.add_image_element(path, at=at, page=page, crop=crop)
-        else:
-            self.document.add_image_element(path, at=at)
+        path = self.image_to_use(path, page)
+        if path is None:
+            return
+        self.document.add_image_element(path, at=at, page=page, crop=crop)
         self.canvas.commit()
+
+    def image_to_use(self, path, page=1, parent=None):
+        """The file + Image and Replace Image put in an image, once the
+        person has chosen `path` - and, for a PDF, page `page`: the document
+        handler's answer (DocumentHandler.image_chosen), checked again if it
+        names another file. None to add or change nothing, having said why,
+        over `parent` or the window, if that file can't be drawn."""
+        answer = self._document_handler.image_chosen(path)
+        if not answer:
+            return None
+        answer = os.fspath(answer)
+        if answer != path and not qt_dialogs.image_usable(
+                parent or self, self.document, answer, page):
+            return None
+        return answer
 
     def on_add_stored_graphic(self, _checked=False, at=None):
         self.document.add_stored_graphic_element(at=at)

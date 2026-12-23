@@ -479,6 +479,7 @@ class PropertiesPanel(QDockWidget):
         document = self._window.document
         if not path or not qt_dialogs.image_usable(self.window(), document, path):
             return
+        crop, page = imagecrop.FULL, 1
         if pdfpage.several_pages(path):
             # Which page, measured in the box the new file goes into
             chosen = qt_dialogs.choose_pdf_part(
@@ -486,9 +487,10 @@ class PropertiesPanel(QDockWidget):
             if chosen is None:
                 return
             crop, page = chosen
-            document.replace_image(element, path, page, crop)
-        else:
-            document.replace_image(element, path)
+        path = self._window.image_to_use(path, page, self.window())
+        if path is None:
+            return
+        document.replace_image(element, path, page, crop)
         # One change of its own, like any other command
         self._window.canvas.commit()
 
