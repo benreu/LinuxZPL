@@ -25,6 +25,7 @@ FILES = [
     "README.md",
     "LICENSE",
     "FONTS_HOWTO.md",
+    "POPPLER_UTILS.md",
     "FUNCTIONAL_SPEC.md",
     "CONTRIBUTING.md",
     "sample.zpl",
