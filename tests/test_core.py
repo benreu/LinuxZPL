@@ -15852,8 +15852,8 @@ else:
         except zpl_model.UnreadableImage as _e:
             _pbroken_errs.append(str(_e))
     check("a damaged PDF, or one locked with a password, raises UnreadableImage "
-          "saying poppler-utils can't read it, and adds nothing",
-          _pbroken_errs == [f"poppler-utils can't read {n}: it may be damaged, "
+          "saying it can't be read, and adds nothing",
+          _pbroken_errs == [f"{n} isn't a PDF LinuxZPL can read: it may be damaged, "
                             "or locked with a password."
                             for n in ('broken.pdf', 'locked.pdf')]
           and _pbroken_doc.elements == []

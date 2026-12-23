@@ -4915,7 +4915,7 @@ class ZPLViewerWindow(Gtk.Window):
 
     def _image_usable(self, filepath):
         """False, having said why, for a file an image can't draw: damaged,
-        locked, not a picture, or a PDF without poppler-utils to draw it
+        locked, not a picture, or a PDF with nothing to draw it
         (Document.image_problem). True for one it can."""
         problem = self.design_canvas.document.image_problem(filepath)
         if problem is None:
