@@ -801,12 +801,32 @@ and changes nothing (POPPLER_UTILS.md). They count as missing when either is
 found but won't run, as well as when it isn't found: each is run once with
 `-v`.
 
+poppler-utils is the default **PDF engine**. A program using the core may give
+`pdfpage.set_engine()` an engine of its own: a `pdfpage.PdfEngine`, which
+measures a page, draws part of it 1-bit at a given size, draws the Crop
+window's grey picture, and says whether it can draw at all. Everything in
+this section then holds with that engine in poppler-utils' place, and with
+its own `missing` message in place of the one naming the package.
+`set_engine(None)` puts poppler-utils back. `pdfpage`'s functions are the
+only way the core and the frontends reach an engine, and they make every
+engine behave alike:
+
+- They ask it only about a file that holds a PDF header, from page 1, while it
+  says it can draw.
+- They keep its measurements until the file or the engine changes.
+- They make what it draws 1-bit, or grey, at exactly the size asked.
+- They count an exception from it as no answer, with a warning.
+
+POPPLER_UTILS.md gives the contract, and `tests/check_pdf_engine.py` checks
+an engine against it.
+
 **A file that can't be drawn** is refused, rather than added as an image with
 no picture that the saved label would leave out, so the label would print
 without it. This covers a damaged or cut-off JPEG or PNG, a file that isn't a
-picture, a PDF poppler-utils can't read (damaged, or locked with a password),
-and a page past a PDF's last. + Image and Replace Image check before anything
-else, the Crop window included: they show a message naming the file and why,
+picture, a PDF the engine can't read (damaged, or locked with a password:
+"*name* isn't a PDF LinuxZPL can read: it may be damaged, or locked with a
+password."), and a page past a PDF's last. + Image and Replace Image check
+before anything else, the Crop window included: they show a message naming the file and why,
 titled PDF for a PDF and Image otherwise, and change nothing. In the core,
 `Document.image_problem(path, page)` gives that message, or None, and
 `add_image_element` and `replace_image` raise `model.UnreadableImage` with it
@@ -3604,7 +3624,7 @@ message — never a swallowed exception or a placeholder.
 | Font metrics | Measuring string advance width at a given em size | Required for correct text width; a port without it cannot honour §3.3 |
 | Font rasterising | Drawing text on the canvas in the chosen face | |
 | Image decoding and resampling | JPEG/PNG loading, high-quality resize | |
-| Drawing a PDF page | Measuring a page and drawing part of it 1-bit at a given size | Optional; this designer runs poppler-utils. Without it a PDF can't be used, and says so |
+| Drawing a PDF page | Measuring a page and drawing part of it 1-bit at a given size | Optional; this designer runs poppler-utils by default, and a program using the core may supply another engine. Without one a PDF can't be used, and says so |
 | Dithering | Floyd–Steinberg to 1-bit | Must match what is sent to the printer, or the canvas stops being a proof |
 | JPEG encoding | The embedded preview | |
 | Vector drawing | Canvas rendering with a uniform scale transform, translucency and alpha compositing | |
