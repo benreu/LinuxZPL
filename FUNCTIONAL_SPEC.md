@@ -143,19 +143,31 @@ dimension changes:
   Either is opened at the size that gives it the cap height font 0 printed,
   0.745 of `font_height` (their own are 0.718 and 0.729 em), and each glyph is
   squeezed or stretched to its character's width - to no more than 1.5 times
-  its own shape, past which it is centred. `^FT` names Table 33's baseline for
-  font 0, `3 × font_height / 4` rounded down, not the stand-in's ascent. With
-  neither face installed: `len(text) × font_width`, and a baseline 4/5 of the
-  way down. The stand-in is never the field's own font: the field is still
+  its own shape, past which it is centred. With neither face installed:
+  `len(text) × font_width`. The stand-in is never the field's own font: the field is still
   written `^A0`, and the stand-in is neither uploaded nor reported missing.
   With a label font set, the field is written `^A@` in that font and measured
   in it instead.
 
-Getting this wrong is the single most visible defect a port can have: assuming
-fixed width for a proportional font makes `IIII` print far narrower and `WWWW`
-far wider than the canvas showed, and taking a bitmap font's sizes at their
-word made every default-font field on the canvas 36 tall and 20 a character
-where it printed 26 tall and 32.
+**Text stands on its baseline, whatever letters it has.** The manual: *"The
+baselines for all scalable fonts are calculated against the dot size of the
+cell. The baseline is 3/4 down from the top of the cell."* So font `0`, a
+TrueType font and `P` to `V` all stand `3 × font_height / 4` down the box,
+rounded down, whatever the font file gives as its ascent; a resident bitmap
+font stands on its own magnified baseline from Table 33. That is the line
+`^FT` names, and every path draws on it: both canvases, the preview, each line
+of a block, each letter of a column and a bar code's interpretation line. Where
+the top of the ink falls follows from the letters - `ace` starts well down its
+box, and the accent on a capital rises out of it, as it prints. Lining text up
+by the top of its ink instead drew `ace` where `ACE` goes, 15 dots too high at
+89. The rasters (`textraster`) start `headroom()` rows above the field's frame
+to hold what rises out of it, and are ink alone, covering nothing under them.
+
+Getting the width wrong is the single most visible defect a port can have:
+assuming fixed width for a proportional font makes `IIII` print far narrower
+and `WWWW` far wider than the canvas showed, and taking a bitmap font's sizes
+at their word made every default-font field on the canvas 36 tall and 20 a
+character where it printed 26 tall and 32.
 
 **Lock Ratio** (`ratio_locked`) keeps a field in its font's own shape. The
 manual: *"If you specify only the height or width value, the standard matrix
@@ -2314,9 +2326,8 @@ much of the cell as lies below the baseline. A printer agrees at all four (§18)
 
 The gap between that point and the element's top is **kept on the element**, and
 a save writes the `^FT` back. Normalising it to an `^FO` would be simpler, but
-where a baseline sits inside a character cell is measured from the font file and
-is only an estimate of what the printer will do - and normalising bakes that
-estimate into the file every time such a label is opened and saved.
+that rewrites the field every time such a label is opened and saved, as a point
+worked out here in place of the one the file gave.
 
 **A symbology that cannot be drawn is dropped, not redrawn as text.** `^B4`
 and the rest still reach the text branch's own trap otherwise, so a QR
@@ -3730,6 +3741,14 @@ rather than requirements:
   Fonts `P` to `V`, listed in the manual's size tables with no gap, are not
   modelled as bitmap fonts: with no font file they are estimated at
   `len(text) × font_width`, wider than they print.
+- **Where text stands was read off a 203 dpi ZT410**, the same way as font
+  `0`'s widths below. Liberation Sans, Carlito, FreeSerif and font `0` all
+  stood `3 × font_height / 4` down, rounded down, at 21 to 89 dots; font `0` and
+  Liberation Sans did at `N`, `R`, `I` and `B`, from `^FO` and `^FT`, and on
+  each line of a `^FB`; and the bitmap fonts `A` to `H` stood on Table 33's
+  baselines. Placed by `^FT`, a bitmap font stood one dot lower than that,
+  which this app does not follow. `P` to `V` print at fixed sizes of their own,
+  and stood within 2 dots of 3/4 at those.
 - **Font `0` is drawn in a stand-in, at the printer's own widths** (§3.3).
   The printer's face, CG Triumvirate Bold Condensed, is not one a Linux system
   carries, so the letters' shapes differ from the print. Their widths do not:
