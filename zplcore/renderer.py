@@ -143,13 +143,6 @@ class ZPLRenderer:
         for a field that has none."""
         return element.face(self.custom_font_path) or self.DEFAULT_FONT_PATH
 
-    def _text_baseline(self, element: TextElement, cell) -> int:
-        """Dots from a text field's top down to the baseline ^FT names: a
-        bitmap font's own, or the face's it is drawn with."""
-        return (cell.baseline if cell.baseline is not None else
-                textraster.baseline_offset(self._text_face(element),
-                                           cell.height))
-
     def _top(self, offset: int) -> int:
         """Where the current field's content starts.
 
@@ -249,8 +242,9 @@ class ZPLRenderer:
                 width = draw.textlength(layout['text'], font=font)
             except Exception:
                 width = len(layout['text']) * layout['font'][1] * 0.6
-            draw.text((max(0, (run - width) / 2), layout['text_y']),
-                      layout['text'], fill=ink, font=font)
+            draw.text((max(0, (run - width) / 2), layout['text_y']
+                       + textraster.baseline_offset(layout['font'][1])),
+                      layout['text'], fill=ink, font=font, anchor='ls')
 
         if layout['angle']:
             panel = panel.rotate(-layout['angle'], expand=True)
@@ -298,38 +292,49 @@ class ZPLRenderer:
         self.pen = geometry.pen_after(footprint, depth,
                                       (self.current_x, self.current_y))
 
-    def _turned(self, panel, run: int, stack: int, baseline: int):
-        """Paste a drawn panel onto the label, turned to face the right way.
+    def _place_text(self, element: TextElement, drawn, run: int, stack: int,
+                    baseline: int):
+        """Put a text raster onto the label, turned to face the right way.
 
         PIL cannot rotate what has not been drawn, so text goes into its own
         image and is turned as a whole - the same way a rotated barcode is
-        drawn. The footprint transposes at a quarter turn, which is what keeps
-        the preview's box the same one the canvas shows.
+        drawn. `run` and `stack` are the field's own upright frame, which
+        transposes at a quarter turn: that keeps the preview's box the same
+        one the canvas shows.
 
-        `panel` doubles as the ^FR mask when reversed - see _render_text and
-        _render_block, which build it with the same 0-background/255-ink
-        values _invert_under() expects, for the same reason _render_barcode's
-        panel does.
+        The raster reaches past that frame - headroom() rows above it, and on
+        the right and at the bottom for descenders and overhangs - so a turn
+        moves the frame's corner away from the image's; the paste position
+        puts it back where the canvas's own rotation about the frame's corner
+        lands it.
         """
-        element = TextElement(self.current_x, self.current_y,
-                              orientation=self._orientation())
         element.width, element.height = ((stack, run) if element.rotated()
                                          else (run, stack))
-        element.justify = self.current_justify
         element.typeset = baseline if self.typeset else None
-        angle = geometry.text_layout(element)['angle']
-        if angle:
-            panel = panel.rotate(-angle, expand=True)
         # The point the ^FO or ^FT named, placed by the rule the parser reads
         # it with: a corner, or a point on the baseline, turned with the field
         dx, dy = geometry.named_offset(element)
-        pos = (self.current_x - dx, self.current_y - dy)
-        element.x, element.y = pos
+        left, top = self.current_x - dx, self.current_y - dy
+        element.x, element.y = left, top
         self._advance(element, baseline)
+
+        # The ink alone, as the mask ^FR inverts under or black is pasted
+        # through - so the space around it covers nothing already on the label.
+        mask = drawn.getchannel('A')
+        wide, tall = mask.size
+        above = textraster.headroom(
+            element.cell(self.custom_font_path, self.dpi).height)
+        below = tall - above - stack
+        angle = geometry.text_layout(element)['angle']
+        if angle:
+            mask = mask.rotate(-angle, expand=True)
+        shift = {90: (-below, 0), 180: (run - wide, -below),
+                 270: (-above, run - wide)}.get(angle, (0, -above))
+        pos = (left + shift[0], top + shift[1])
         if self.current_reverse:
-            self._invert_under(panel, pos)
+            self._invert_under(mask, pos)
         else:
-            self.image.paste(panel, pos)
+            self.image.paste((0, 0, 0), pos, mask)
 
     def _render_text(self, text: str):
         """A plain ^FD field, in the font and the direction ^A asked for.
@@ -345,26 +350,24 @@ class ZPLRenderer:
             self._render_directed(element)
             return
         run = element.printed_width(self.custom_font_path)
+        size = max(1, self.current_font_size)
+        drawn = textraster.raster(text, self._text_face(element), size)
+        if drawn is None:
+            self._draw_faceless(element, size)
+            return
+        drawn = drawn.crop((textraster.MARGIN, 0,
+                            drawn.width - textraster.MARGIN, drawn.height))
+        if run != drawn.width:
+            drawn = drawn.resize((max(1, run), drawn.height), Image.LANCZOS)
+        self._place_text(element, drawn, run, size,
+                         textraster.baseline_offset(size))
 
-        font = self._get_font(self.current_font_size,
-                              self._text_face(element))
-        try:
-            box = self.draw.textbbox((0, 0), text, font=font)
-        except Exception:
-            box = (0, 0, max(1, len(text) * self.current_font_size),
-                   self.current_font_size)
-        natural = max(1, box[2] - box[0])
-        stack = max(1, box[3] - box[1])
-        # A 0 background and 255 ink doubles as _invert_under()'s mask when
-        # reversed - _turned() does the actual inverting - and is the normal
-        # black-on-white panel otherwise.
-        bg, ink = (0, 255) if self.current_reverse else (255, 0)
-        panel = Image.new('L', (natural, stack), bg)
-        ImageDraw.Draw(panel).text((-box[0], -box[1]), text, fill=ink, font=font)
-        if run != natural:
-            panel = panel.resize((max(1, run), stack), Image.LANCZOS)
-        self._turned(panel, run, stack, self._text_baseline(
-            element, element.cell(self.custom_font_path, self.dpi)))
+    def _draw_faceless(self, element: TextElement, size: int):
+        """No face at all to draw with: the characters still print, in the
+        one the imaging library carries."""
+        self.draw.text((self.current_x, self.current_y), element.text,
+                       fill='black',
+                       font=self._get_font(size, self._text_face(element)))
 
     def _text_element(self, text: str) -> TextElement:
         """The field being drawn, as the element the parser builds for it -
@@ -394,57 +397,19 @@ class ZPLRenderer:
         Laid out by the metrics the parser's element was sized by - a bitmap
         font's cells, a face, or the fixed-width estimate for a field with
         none - and drawn in whatever face this has.
-
-        The raster is padded past its frame on the right and at the bottom,
-        for descenders and overhangs, so a turn moves the frame's corner away
-        from the panel's; the paste position puts it back where the canvas's
-        own rotation about the frame's corner lands it.
         """
-        text = element.text
-        font_path = self._text_face(element)
         _places, (run, stack), ends, measure, cell = element.character_layout(
             self.custom_font_path, self.dpi)
+        baseline = textraster.cell_baseline(cell)
         drawn = textraster.raster_directed(
-            text, font_path, cell.height, cell.width, element.direction,
-            cell.spacing(element.direction), measure=measure)
+            element.text, self._text_face(element), cell.height, cell.width,
+            element.direction, cell.spacing(element.direction),
+            measure=measure, baseline=baseline)
         if drawn is None:
-            # No face at all to draw with: the characters still print, in
-            # the one the imaging library carries
-            self.draw.text((self.current_x, self.current_y), text,
-                           fill='black',
-                           font=self._get_font(cell.height, font_path))
+            self._draw_faceless(element, cell.height)
             return
-
-        element.width, element.height = ((stack, run) if element.rotated()
-                                         else (run, stack))
         element.ends = ends
-        baseline = self._text_baseline(element, cell)
-        element.typeset = baseline if self.typeset else None
-        dx, dy = geometry.named_offset(element)
-        left = self.current_x - dx
-        top = self.current_y - dy
-        element.x, element.y = left, top
-        self._advance(element, baseline)
-
-        # The ink alone, as the mask ^FR inverts under or black is pasted
-        # through - so the padding covers nothing already on the label.
-        mask = drawn.getchannel('A')
-        if element.in_font0(self.custom_font_path):
-            # Its baseline is known (Table 33), so its capitals stand on it to
-            # the dot, as _render_text's do, and not the raster's padding lower
-            mask = mask.crop((0, textraster.MARGIN) + mask.size)
-        wide, tall = mask.size
-        angle = geometry.text_layout(element)['angle']
-        if angle:
-            mask = mask.rotate(-angle, expand=True)
-        shift = {90: (stack - tall, 0),
-                 180: (run - wide, stack - tall),
-                 270: (0, run - wide)}.get(angle, (0, 0))
-        pos = (left + shift[0], top + shift[1])
-        if self.current_reverse:
-            self._invert_under(mask, pos)
-        else:
-            self.image.paste((0, 0, 0), pos, mask)
+        self._place_text(element, drawn, run, stack, baseline)
 
     def _render_block(self, text: str):
         """Draw text wrapped into the ^FB or ^TB block, so the preview matches.
@@ -458,6 +423,8 @@ class ZPLRenderer:
         if isinstance(block, TextBlock):
             block = block.for_field(self.current_justify)
         element = self._text_element(text)
+        # which its ^FP takes no part in placing (geometry.named_offset)
+        element.block = block
         font_path = self._text_face(element)
         # Wrapped by the metrics the parser sized the block by, as
         # _render_directed lays a line out: a bitmap font's cells, a face,
@@ -468,23 +435,16 @@ class ZPLRenderer:
         measure, _font = textraster.measurer(
             element.face(self.custom_font_path),
             cell.height, cell.width, cell.row_gap)
-        # A 0 background and 255 ink doubles as _invert_under()'s mask when
-        # reversed - _turned() does the actual inverting - and is the normal
-        # black-on-white panel otherwise.
-        bg, ink = (0, (255, 255, 255, 255)) if self.current_reverse \
-            else (255, (0, 0, 0, 255))
+        baseline = textraster.cell_baseline(cell)
         drawn = textraster.raster_block(text, font_path, cell.height,
-                                        cell.width, block, ink, cell.row_gap,
-                                        measure)
+                                        cell.width, block, gap=cell.row_gap,
+                                        measure=measure, baseline=baseline)
         if drawn is not None:
-            # The block's own frame, which for a ^TB is taller than the lines
-            # it holds - and is what a turn turns about
-            step = textraster.pitch(cell.height, block)
-            panel = Image.new('L', (drawn.width, block.depth(
-                drawn.height // step, step)), bg)
-            panel.paste(drawn.convert('L'), (0, 0), drawn)
-            self._turned(panel, panel.width, panel.height,
-                         self._text_baseline(element, cell))
+            # Its frame is the block's own, which for a ^TB is taller than the
+            # lines it holds - and is what a turn turns about
+            self._place_text(
+                element, drawn, drawn.width,
+                drawn.height - textraster.headroom(cell.height), baseline)
             return
 
         # No usable font file, so there are no glyph metrics to raster with;

@@ -107,7 +107,8 @@ def typeset_depth(element, font_path, dpi) -> int:
     """
     kind = getattr(element, 'element_type', None)
     if kind == 'text':
-        # A bitmap font's own baseline, magnified with it; a face's measured
+        # A bitmap font's own baseline, magnified with it, or 3/4 of the way
+        # down a scalable font's cell
         return element.baseline(font_path, dpi)
     if kind == 'graphic_symbol':
         return element.baseline_offset()

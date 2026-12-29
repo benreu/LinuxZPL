@@ -84,12 +84,6 @@ def _ellipse_path(context, x, y, width, height):
 
 
 
-def _toy_baseline(cell) -> int:
-    """How far down its cell a toy-font character sits: a bitmap font's own
-    baseline, or just above the cell's foot for a face with none to go by."""
-    return cell.baseline if cell.baseline is not None else cell.height - 2
-
-
 class DesignCanvas(Gtk.DrawingArea):
     """Canvas widget for designing ZPL layouts with drag and drop.
 
@@ -493,6 +487,7 @@ class DesignCanvas(Gtk.DrawingArea):
         ^FR field.
         """
         block = getattr(element, 'block', None)
+        above = textraster.headroom(element.font_height)
         if block is not None or element.by_character(self.document.font_path,
                                                      self.document.dpi):
             # A ^FB block, or a field laid out a character at a time, is
@@ -511,7 +506,7 @@ class DesignCanvas(Gtk.DrawingArea):
             if not pixbuf:
                 return False
             context.save()
-            Gdk.cairo_set_source_pixbuf(context, pixbuf, 0, 0)
+            Gdk.cairo_set_source_pixbuf(context, pixbuf, 0, -above)
             context.paint()
             context.restore()
             return True
@@ -529,7 +524,7 @@ class DesignCanvas(Gtk.DrawingArea):
         context.save()
         context.translate(textraster.MARGIN, 0)
         context.scale(h_scale, 1.0)
-        Gdk.cairo_set_source_pixbuf(context, pixbuf, 0, 0)
+        Gdk.cairo_set_source_pixbuf(context, pixbuf, 0, -above)
         context.paint()
         context.restore()
         return True
@@ -789,7 +784,8 @@ class DesignCanvas(Gtk.DrawingArea):
                     font_path, self.document.display_text(element))
                 horizontal_scale = target_width / measured
             context.save()
-            context.translate(2, element.font_height - 2)
+            context.translate(
+                2, textraster.baseline_offset(element.font_height))
             context.scale(horizontal_scale, 1.0)
             context.move_to(0, 0)      # draw from here, not from a stale point
             context.show_text(shown)
@@ -818,6 +814,7 @@ class DesignCanvas(Gtk.DrawingArea):
         context.select_font_face(element.font_family or self.font_family or "monospace")
         context.set_font_size(cell.height)
         gap = cell.row_gap
+        baseline = textraster.cell_baseline(cell)
         measure, _font = textraster.measurer(font_path, cell.height,
                                              cell.width, gap)
         step = textraster.pitch(cell.height, block)
@@ -836,11 +833,11 @@ class DesignCanvas(Gtk.DrawingArea):
                     places, _size, _ends = textraster.layout(
                         piece, measure, 'H', gap, cell.height)
                     self._draw_cells(context, places, measure, x,
-                                     row * step, _toy_baseline(cell))
+                                     row * step, baseline)
                     continue
                 drawn = context.text_extents(piece).width or 1.0
                 context.save()
-                context.translate(x, row * step + cell.height - 2)
+                context.translate(x, row * step + baseline)
                 context.scale(max(1.0, measure(piece)) / drawn, 1.0)
                 # show_text() draws from the current point, and the current
                 # point is part of the path, which save/restore does not carry.
@@ -865,7 +862,8 @@ class DesignCanvas(Gtk.DrawingArea):
             self.document.display_text(element))
         context.select_font_face(element.font_family or self.font_family or "monospace")
         context.set_font_size(cell.height)
-        self._draw_cells(context, places, measure, 0, 0, _toy_baseline(cell))
+        self._draw_cells(context, places, measure, 0, 0,
+                         textraster.cell_baseline(cell))
 
     def _draw_cells(self, context, places, measure, left, top, baseline):
         """Draw each (character, x, y) of a layout, squeezed to its advance,
@@ -1192,7 +1190,8 @@ class DesignCanvas(Gtk.DrawingArea):
         if pixbuf:
             context.save()
             context.translate(max(0, (layout['run'] - pixbuf.get_width()) / 2),
-                              layout['text_y'])
+                              layout['text_y']
+                              - textraster.headroom(font_height))
             Gdk.cairo_set_source_pixbuf(context, pixbuf, 0, 0)
             context.paint()
             context.restore()
@@ -1203,7 +1202,8 @@ class DesignCanvas(Gtk.DrawingArea):
         context.set_font_size(font_height)
         extents = context.text_extents(text)
         context.move_to(max(0, (layout['run'] - extents.width) / 2),
-                        layout['text_y'] + font_height)
+                        layout['text_y']
+                        + textraster.baseline_offset(font_height))
         context.show_text(text)
 
     def _draw_image_element(self, context, element, selected: bool):

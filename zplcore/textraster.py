@@ -58,14 +58,29 @@ def advance(draw, text, font) -> float:
                            font=font)
 
 
+def headroom(font_height) -> int:
+    """Rows every text raster here has above the field's own top.
+
+    A printer stands text on its baseline and lets what is tall rise out of the
+    cell: the accent on a capital goes well above the y an ^FO names. So a
+    raster starts this far above the field's frame, and is drawn this far up.
+    """
+    return max(1, int(font_height)) // 2
+
+
 def raster(text: str, font_path: str, font_height: int, ink=(0, 0, 0, 255)):
     """The text as a PIL RGBA image with transparent background, or None.
+
+    It stands on its baseline (baseline_offset), headroom() rows further down
+    the image, whatever letters it has: lined up by the top of its own ink
+    instead, "ace" would stand as high as "ACE".
 
     Cached by (text, font, height, ink) - not by the element - so two elements
     sharing a string, a face and an ink colour share the raster. `ink` is what
     a ^FR field draws with, white instead of black.
     """
-    text = text or " "
+    # A line break is not a character - see advance()
+    text = (text or "").replace('\r', '').replace('\n', '') or " "
     height = max(1, int(font_height))
     key = (text, font_path, zpl_fonts.em_size(font_path, height), ink)
     hit = _cache.get(key)
@@ -78,13 +93,14 @@ def raster(text: str, font_path: str, font_height: int, ink=(0, 0, 0, 255)):
         return None
 
     bbox = PILImageDraw.Draw(PILImage.new('RGBA', (1, 1))).textbbox(
-        (0, 0), text, font=font)
+        (0, 0), text, font=font, anchor='ls')
     width = max(1, bbox[2] - bbox[0])
-    tall = max(1, bbox[3] - bbox[1])
+    top, baseline = headroom(height), baseline_offset(height)
+    tall = max(height, baseline + bbox[3] + MARGIN)
 
-    image = PILImage.new('RGBA', (width + 2 * MARGIN, tall + 2 * MARGIN), (0, 0, 0, 0))
-    PILImageDraw.Draw(image).text((MARGIN - bbox[0], MARGIN - bbox[1]), text,
-                                  fill=ink, font=font)
+    image = PILImage.new('RGBA', (width + 2 * MARGIN, top + tall), (0, 0, 0, 0))
+    PILImageDraw.Draw(image).text((MARGIN - bbox[0], top + baseline), text,
+                                  fill=ink, font=font, anchor='ls')
 
     return _keep(key, image)
 
@@ -165,15 +181,15 @@ def layout(text, measure, direction='H', gap=0, font_height=0):
 
 
 def raster_directed(text, font_path, font_height, font_width, direction,
-                    gap, ink=(0, 0, 0, 255), measure=None):
+                    gap, ink=(0, 0, 0, 255), measure=None, baseline=None):
     """A ^FP field as a PIL RGBA image, already at its printed size, or None.
 
-    Like raster_block(), nothing further is scaled by the caller: the image's
-    top-left is the field's frame's. Each character is drawn at em size,
-    squeezed, and centred in the cell layout() gave it - so the glyphs cannot
-    drift from the box the field was sized by.
-    Every row shares the one baseline raster() would give the whole line, so
-    a lower-case letter does not float up to the top of its cell.
+    Like raster_block(), nothing further is scaled by the caller: the image is
+    the field's frame with headroom() rows above it. Each character is drawn at
+    em size, squeezed, and centred in the cell layout() gave it - so the glyphs
+    cannot drift from the box the field was sized by.
+    Every row stands on its own baseline, `baseline` dots down it: a bitmap
+    font's own, or a scalable font's where none is given (baseline_offset).
 
     `measure` is the metrics to lay out by when they are not this face's
     own: the preview draws a field with no face at all in DejaVu Sans, but
@@ -187,7 +203,7 @@ def raster_directed(text, font_path, font_height, font_width, direction,
     key = None
     if measure is None:
         key = (text, font_path, zpl_fonts.em_size(font_path, height), ink,
-               int(font_width), direction, gap)
+               int(font_width), direction, gap, baseline)
         hit = _cache.get(key)
         if hit is not None:
             return hit
@@ -200,15 +216,12 @@ def raster_directed(text, font_path, font_height, font_width, direction,
     places, (width, tall), _ends = layout(text, measure, direction, gap,
                                           font_height)
     probe = PILImageDraw.Draw(PILImage.new('RGBA', (1, 1)))
-    try:
-        top = font.getbbox(text or " ", anchor='ls')[1]
-    except Exception:
-        top = -height
-    baseline = MARGIN - top
+    top = headroom(height)
+    stands = top + (baseline_offset(height) if baseline is None else baseline)
     # Room below the last row for its descenders, and to the right for an
     # overhanging last glyph, as raster() pads its own
-    image = PILImage.new('RGBA', (width + 2 * MARGIN, tall + height // 2),
-                         (0, 0, 0, 0))
+    image = PILImage.new('RGBA', (width + 2 * MARGIN,
+                                  top + tall + height // 2), (0, 0, 0, 0))
     # One squeeze for every character, as the whole-string raster has: laid
     # out by the face's own metrics it is font_width / font_height and each
     # glyph fills its cell exactly; laid out by the fixed-width estimate a
@@ -229,9 +242,9 @@ def raster_directed(text, font_path, font_height, font_width, direction,
         box = font.getbbox(piece, anchor='ls')
         glyph = PILImage.new('RGBA', (max(1, max(box[2], int(natural)))
                                       + 2 * MARGIN,
-                                      baseline + max(0, box[3]) + MARGIN),
+                                      stands + max(0, box[3]) + MARGIN),
                              (0, 0, 0, 0))
-        PILImageDraw.Draw(glyph).text((MARGIN, baseline), piece, fill=ink,
+        PILImageDraw.Draw(glyph).text((MARGIN, stands), piece, fill=ink,
                                       font=font, anchor='ls')
         if abs(squeeze - 1.0) > 1e-6:
             glyph = glyph.resize((max(1, int(round(glyph.width * squeeze))),
@@ -342,33 +355,24 @@ def measurer(font_path, font_height, font_width, gap=0):
     return measure, font
 
 
-# Where a baseline sits inside a character cell when there is no font file to
-# measure it from: about four fifths of the way down, which is where the faces
-# that can be measured come out.
-BASELINE_RATIO = 0.8
-
-
-def baseline_offset(font_path, font_height) -> int:
-    """Dots from the top of a character cell down to the baseline.
+def baseline_offset(font_height) -> int:
+    """Dots from the top of a scalable font's cell down to the baseline.
 
     ^FT names the baseline where ^FO names the top, so converting one into the
-    other needs this. Asked of the same library that measures the advance, so
-    the glyphs and the origin that places them cannot disagree - except for a
-    face standing in for font 0, whose own ascent is not where font 0's
-    baseline is: that one is Table 33's (fonts.resident_baseline).
+    other needs this, and it is where every letter is drawn. The manual:
+    "The baselines for all scalable fonts are calculated against the dot size
+    of the cell. The baseline is 3/4 down from the top of the cell." So it is
+    not the font file's ascent: Liberation Sans, Carlito, FreeSerif and font 0
+    all printed on it alike. Rounded down, as they printed.
     """
-    height = max(1, int(font_height))
-    resident = zpl_fonts.resident_baseline(font_path, height)
-    if resident is not None:
-        return resident
-    if font_path:
-        try:
-            ascent, descent = open_face(font_path, height).getmetrics()
-            if ascent + descent > 0:
-                return int(round(height * ascent / (ascent + descent)))
-        except Exception:
-            pass
-    return int(round(height * BASELINE_RATIO))
+    return (3 * max(1, int(font_height))) // 4
+
+
+def cell_baseline(cell) -> int:
+    """The same for a field's own cell (model.TextCell): a resident bitmap
+    font's magnified baseline, or a scalable font's."""
+    return (cell.baseline if cell.baseline is not None
+            else baseline_offset(cell.height))
 
 
 def wrap_marked(text, font_path, font_height, font_width, block, gap=0,
@@ -498,8 +502,9 @@ def pitch(font_height, block) -> int:
 
 
 def raster_block(text, font_path, font_height, font_width, block,
-                 ink=(0, 0, 0, 255), gap=0, measure=None):
-    """A wrapped block as a PIL RGBA image, already at its printed size.
+                 ink=(0, 0, 0, 255), gap=0, measure=None, baseline=None):
+    """A wrapped block as a PIL RGBA image, already at its printed size, with
+    headroom() rows above it.
 
     Unlike raster(), nothing further is scaled by the caller: the block width
     is in final dots, so the horizontal squeeze from font_width is applied
@@ -507,7 +512,8 @@ def raster_block(text, font_path, font_height, font_width, block,
     time instead, since squeezing a whole piece to its gapped width would
     widen the glyphs rather than the spaces between them - and so is font 0,
     each of whose letters has a width of its own to fit. `measure`, as for
-    raster_directed(), lays the block out by other metrics than the face's.
+    raster_directed(), lays the block out by other metrics than the face's,
+    and `baseline` is how far down its line each one stands.
     """
     own, font = measurer(font_path, font_height, font_width, gap)
     if font is None:
@@ -520,7 +526,7 @@ def raster_block(text, font_path, font_height, font_width, block,
     step = pitch(font_height, block)
     # The block's own depth: a ^FB's lines, or a ^TB's height, which cuts
     # off the line that runs past it
-    height = block.depth(len(marked), step)
+    height = headroom(font_height) + block.depth(len(marked), step)
     image = PILImage.new('RGBA', (max(1, block.width), height), (0, 0, 0, 0))
 
     for row, (line, last) in enumerate(marked):
@@ -530,7 +536,8 @@ def raster_block(text, font_path, font_height, font_width, block,
             if gap or resident:
                 spaced = raster_directed(piece, font_path, font_height,
                                          font_width, 'H', gap, ink,
-                                         None if resident else measure)
+                                         None if resident else measure,
+                                         baseline)
                 if spaced is not None:
                     image.alpha_composite(spaced, (x, row * step))
                 continue

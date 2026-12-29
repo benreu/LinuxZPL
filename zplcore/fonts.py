@@ -626,8 +626,7 @@ _DEJAVU_CAP_HEIGHT = 0.729
 class ResidentFace(str):
     """The path of a face that draws a font the printer holds and this machine
     has no file of. A path like any other to whatever opens it; being one of
-    these is what says the font's widths and baseline are the printer's, not
-    this file's. `em_scale` is how much bigger than ^A's height to open it."""
+    these is what says the font's widths are the printer's, not this file's. `em_scale` is how much bigger than ^A's height to open it."""
 
     def __new__(cls, path: str, em_scale: float = 1.0):
         face = super().__new__(cls, path)
@@ -737,19 +736,6 @@ def em_size(font_path: Optional[str], height) -> float:
     if isinstance(font_path, ResidentFace):
         return height * font_path.em_scale
     return height
-
-
-def resident_baseline(font_path: Optional[str], height) -> Optional[int]:
-    """Dots from the top of the cell down to the baseline for font 0 at
-    `height`, or None for a face that is not standing in for it.
-
-    Table 33 gives font 0's baseline as 3 x height / 4, and it is what ^FT
-    names. Measured from the stand-in instead it would be its ascent, which
-    is not font 0's. Rounded down.
-    """
-    if not isinstance(font_path, ResidentFace):
-        return None
-    return (3 * max(1, int(height))) // 4
 
 
 # --- printer object naming --------------------------------------------------

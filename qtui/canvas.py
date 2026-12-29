@@ -48,13 +48,6 @@ def to_qimage(pil_image) -> Optional[QImage]:
     return QImage(data, width, height, 4 * width, QImage.Format_RGBA8888).copy()
 
 
-def _toy_baseline(cell) -> int:
-    """How far down its cell a screen-face character sits: a bitmap font's
-    own baseline, or just above the cell's foot for a face with none to go
-    by."""
-    return cell.baseline if cell.baseline is not None else cell.height - 2
-
-
 class DesignCanvas(QWidget):
     """Canvas widget for designing ZPL layouts with drag and drop."""
 
@@ -482,7 +475,8 @@ class DesignCanvas(QWidget):
                     shown, font_path, element.font_height, element.font_width,
                     element.direction, element.char_gap, ink))
             if laid is not None:
-                painter.drawImage(QPointF(0, 0), laid)
+                painter.drawImage(QPointF(0, -textraster.headroom(
+                    element.font_height)), laid)
             elif block is not None:
                 self._draw_text_block(painter, element, font_path, block, reverse)
             else:
@@ -507,7 +501,8 @@ class DesignCanvas(QWidget):
             painter.translate(textraster.MARGIN, 0)
             painter.scale(h_scale, 1.0)
             painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
-            painter.drawImage(QPointF(0, 0), raster)
+            painter.drawImage(QPointF(0, -textraster.headroom(
+                element.font_height)), raster)
             painter.restore()
         else:
             self._draw_text_fallback(painter, element, font_path, reverse)
@@ -539,6 +534,7 @@ class DesignCanvas(QWidget):
         painter.setPen(QColor(255, 255, 255) if reverse else QColor(0, 0, 0))
         metrics = QFontMetricsF(font)
         gap = cell.row_gap
+        baseline = textraster.cell_baseline(cell)
         measure, _font = textraster.measurer(font_path, cell.height,
                                              cell.width, gap)
         step = textraster.pitch(cell.height, block)
@@ -558,11 +554,11 @@ class DesignCanvas(QWidget):
                     places, _size, _ends = textraster.layout(
                         piece, measure, 'H', gap, cell.height)
                     self._draw_cells(painter, metrics, places, measure, x,
-                                     row * step, _toy_baseline(cell))
+                                     row * step, baseline)
                     continue
                 drawn = metrics.horizontalAdvance(piece) or 1.0
                 painter.save()
-                painter.translate(x, row * step + cell.height - 2)
+                painter.translate(x, row * step + baseline)
                 painter.scale(max(1.0, measure(piece)) / drawn, 1.0)
                 painter.drawText(QPointF(0, 0), piece)
                 painter.restore()
@@ -585,7 +581,7 @@ class DesignCanvas(QWidget):
         painter.setFont(font)
         painter.setPen(QColor(255, 255, 255) if reverse else QColor(0, 0, 0))
         self._draw_cells(painter, QFontMetricsF(font), places, measure, 0, 0,
-                         _toy_baseline(cell))
+                         textraster.cell_baseline(cell))
 
     def _draw_cells(self, painter, metrics, places, measure, left, top,
                     baseline):
@@ -632,7 +628,7 @@ class DesignCanvas(QWidget):
 
         painter.save()
         painter.setPen(QColor(255, 255, 255) if reverse else QColor(0, 0, 0))
-        painter.translate(2, element.font_height - 2)
+        painter.translate(2, textraster.baseline_offset(element.font_height))
         painter.scale(h_scale, 1.0)
         painter.drawText(QPointF(0, 0), shown)
         painter.restore()
@@ -904,7 +900,8 @@ class DesignCanvas(QWidget):
         if raster is not None:
             painter.drawImage(
                 QPointF(max(0, (layout['run'] - raster.width()) / 2),
-                        layout['text_y']), raster)
+                        layout['text_y'] - textraster.headroom(font_height)),
+                raster)
             return
 
         font = QFont("sans-serif")
@@ -914,7 +911,8 @@ class DesignCanvas(QWidget):
         metrics = QFontMetricsF(font)
         painter.drawText(
             QPointF(max(0, (layout['run'] - metrics.horizontalAdvance(text)) / 2),
-                    layout['text_y'] + font_height), text)
+                    layout['text_y']
+                    + textraster.baseline_offset(font_height)), text)
 
     def _draw_image_element(self, painter, element, selected: bool):
         # Re-dithering a large photo costs ~100ms, so while a resize handle is

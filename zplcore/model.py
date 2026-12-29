@@ -862,14 +862,10 @@ class TextElement(DesignElement):
     def baseline(self, default_font_path: Optional[str] = None,
                  dpi: int = zpl_fonts.DEFAULT_DPI) -> int:
         """Dots from the field's top down to its first baseline, which is
-        what ^FT names: a bitmap font's own, font 0's from Table 33, or
-        measured from the face."""
-        cell = self.cell(default_font_path, dpi)
-        if cell.baseline is not None:
-            return cell.baseline
+        what ^FT names: a bitmap font's own, or 3/4 of a scalable font's
+        height."""
         from . import textraster
-        return textraster.baseline_offset(self.face(default_font_path),
-                                          self.font_height)
+        return textraster.cell_baseline(self.cell(default_font_path, dpi))
 
     def printed_width(self, default_font_path: Optional[str] = None,
                       text=None, dpi: int = zpl_fonts.DEFAULT_DPI) -> int:
