@@ -1669,8 +1669,8 @@ def fp_ink(font_path):
 
 from zplcore import fonts as zpl_fonts
 STANDIN = zpl_fonts.resident_face('0')
-# Without a font file, font 0 is drawn in its stand-in where that is
-# installed, and in the toy font where it is not - which is how this machine
+# Without a font file, font 0 is drawn in its stand-in where there is one, and
+# in the toy font where there is not - which is how this machine
 # is made to look for the second
 for fp_path, fp_standin, fp_how in (
         (zpl_fonts.file_for_family('DejaVu Sans'), STANDIN, "with a font file"),
@@ -1879,27 +1879,36 @@ if STANDIN:
     f0_el.font_code, f0_el.font_height, f0_el.font_width = '0', 40, 40
     f0_el.font_path = f0_el.font_family = None
     f0_el.x, f0_el.y = 50, 50
-    document.sync_text_width(f0_el)
-    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 300, 200)
-    ctx = cairo.Context(surface)
-    ctx.set_source_rgb(1, 1, 1); ctx.paint()
-    canvas._draw_text_element(ctx, f0_el, False)
-    document.elements.remove(f0_el)
-    data, stride = surface.get_data(), surface.get_stride()
-    f0_bottom = max((y for y in range(200) for x in range(300)
-                     if max(data[y * stride + 4 * x:y * stride + 4 * x + 3])
-                     < 100), default=None)
-    preview = ZPLRenderer(300, 200).render(
-        "^XA^PW300^LL200^FO50,50^A0N,40,40^FDHHHH^FS^XZ").convert('L')
-    p_bottom = max(y for y in range(200) for x in range(300)
-                   if preview.getpixel((x, y)) < 100)
+    def f0_edges(text):
+        """The last dot across and down of the canvas's ink and the
+        preview's, and the width of the box."""
+        f0_el.text = text
+        document.sync_text_width(f0_el)
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 300, 200)
+        ctx = cairo.Context(surface)
+        ctx.set_source_rgb(1, 1, 1); ctx.paint()
+        canvas._draw_text_element(ctx, f0_el, False)
+        data, stride = surface.get_data(), surface.get_stride()
+        dots = [(x, y) for y in range(200) for x in range(300)
+                if max(data[y * stride + 4 * x:y * stride + 4 * x + 3]) < 100]
+        preview = ZPLRenderer(300, 200).render(
+            f"^XA^PW300^LL200^FO50,50^A0N,40,40^FD{text}^FS^XZ").convert('L')
+        shown = [(x, y) for y in range(200) for x in range(300)
+                 if preview.getpixel((x, y)) < 100]
+        return [(max((d[i] for d in dots), default=-9),
+                 max(d[i] for d in shown)) for i in (0, 1)], f0_el.width
+    (_across, f0_down), _wide = f0_edges("HHHH")
     check("the GTK canvas draws font 0 in the stand-in, standing where the "
-          "preview's does",
-          f0_bottom is not None and abs(f0_bottom - p_bottom) <= 2,
-          (f0_bottom, p_bottom))
+          "preview's does", abs(f0_down[0] - f0_down[1]) <= 2, f0_down)
+    # as wide as a printer drew it, whatever face draws the letters
+    (f0_across, _down), f0_wide = f0_edges("Illinois 111|")
+    check("and each letter across it where the preview's is",
+          f0_wide == 176 + 20 and abs(f0_across[0] - f0_across[1]) <= 2,
+          (f0_wide, f0_across))
+    document.elements.remove(f0_el)
 else:
-    print("SKIPPED: font 0's stand-in is not installed "
-          "(apt install fonts-urw-base35) - the GTK canvas's is not checked")
+    print("SKIPPED: neither face font 0 is drawn in is installed - the GTK "
+          "canvas's is not checked")
 
 # --- a field whose ^FT leaves a coordinate out follows as the canvas paints -
 # The Qt half is in test_core. Whatever edits the field before it, the

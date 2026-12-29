@@ -35,10 +35,11 @@ def check(name, cond, extra=""):
     if not cond: fails.append(name)
 
 FONT = zpl_fonts.file_for_family('DejaVu Sans') or '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
-# Font 0's stand-in, Nimbus Sans Narrow Bold, or None where it is not
-# installed. Setting fonts._resident_cache['0'] to None is how a check sees
-# font 0 as such a machine does.
+# The face font 0 is drawn in: Nimbus Sans Narrow Bold, or DejaVu Sans where
+# that is not installed. Setting fonts._resident_cache['0'] to None is how a
+# check sees font 0 with neither, as the fixed-width estimate.
 STANDIN = zpl_fonts.resident_face('0')
+NIMBUS = bool(STANDIN) and STANDIN.endswith('NimbusSansNarrow-Bold.otf')
 
 # --- derived text width -----------------------------------------------------
 narrow = TextElement(0, 0, 'IIII'); narrow.font_path = FONT
@@ -51,16 +52,11 @@ builtin = TextElement(0, 0, 'IIII')   # no font -> ^AF, a bitmap font
 check("built-in font F is a row of its cells with its gap between them",
       builtin.printed_width() == 4 * 26 + 3 * 6, builtin.printed_width())
 scalable = TextElement(0, 0, 'IIII', font_code='0')   # ^A0, no font file
-if STANDIN:
-    check("the scalable font 0 with no font file is measured in its stand-in",
-          scalable.printed_width() == round(textraster.measurer(
-              STANDIN, 26, 26)[0]('IIII')) < 4 * scalable.font_width,
-          scalable.printed_width())
-else:
-    print("SKIPPED: font 0's stand-in is not installed "
-          "(apt install fonts-urw-base35) - its widths are not checked")
+check("the scalable font 0 with no font file is as wide as it prints: an I "
+      "is 15/54 of the font width, in whole dots",
+      scalable.printed_width() == 4 * 7, scalable.printed_width())
 zpl_fonts._resident_cache['0'] = None
-check("and without the stand-in, len*font_width, as it always was",
+check("and with no face at all to draw it in, len*font_width, as it always was",
       scalable.printed_width() == 4 * scalable.font_width,
       scalable.printed_width())
 zpl_fonts._resident_cache['0'] = STANDIN
@@ -77,7 +73,7 @@ check("barcode width = (35 + len*11) * module_width",
       b.printed_width() == (35 + 6 * 11) * 3, b.printed_width())
 
 # --- ^GFA encoding ----------------------------------------------------------
-from PIL import Image, ImageOps
+from PIL import Image, ImageDraw, ImageOps
 src = Image.new('L', (40, 12), 255)
 for x in range(40): src.putpixel((x, 0), 0)          # a black top row
 img_el = ImageElement(0, 0, 13, 4, _pil_image=src.convert('RGB'))
@@ -8243,18 +8239,19 @@ check("the third label: at N, R, I and B, left and right justified, the "
       _off)
 # TELL carried on leftward from LIFE and HELL up the label from FILE, each on
 # its leader's baseline: the gap between the two words printed 2.7 and 3.4
-# dots, and the chain puts each follower's ^FT at its leader's end
+# dots, and the chain puts each follower's ^FT at its leader's end. The gap is
+# the two letters' own side margins, which are the stand-in's
 _life, _tell = _words['LIFE'], _words['TELL']
 _file, _hell = _words['FILE'], _words['HELL']
-_gaps = (_label3_edges(326, 245, 405, 290)[0]
-         - _label3_edges(240, 245, 326, 290)[2],
-         _label3_edges(610, 266, 655, 345)[1]
-         - _label3_edges(610, 170, 655, 266)[3])
+_gaps = (_label3_edges(_life.x, 245, 405, 290)[0]
+         - _label3_edges(240, 245, _life.x, 290)[2],
+         _label3_edges(610, _file.y, 655, 345)[1]
+         - _label3_edges(610, 170, 655, _file.y)[3])
 check("a line at I is followed leftward along its baseline, and one at B up "
       "the label, as printed",
       geometry.typeset_point(_tell) == (_life.x, 250)
       and geometry.typeset_point(_hell) == (650, _file.y)
-      and abs(_gaps[0] - 2.7) <= 1.5 and abs(_gaps[1] - 3.4) <= 1.5,
+      and abs(_gaps[0] - 2.7) <= 2 and abs(_gaps[1] - 3.4) <= 2,
       (geometry.typeset_point(_tell), geometry.typeset_point(_hell), _gaps))
 _label3_zpl = _label3.to_zpl()
 check("and the third label saves its two bare ^FTs bare",
@@ -8452,7 +8449,7 @@ for _edit_name, _edit in (
           [(getattr(e, 'text', '?'), geometry.typeset_point(e))
            for e in _lost.elements])
     check(f"and the one it led is written where it is, the rest still following",
-          _tm.follows is None and "^FT64,200\n" in _lost_zpl
+          _tm.follows is None and "^FT63,200\n" in _lost_zpl
           and _lost_zpl.count("^FT\n") == 3, _lost_zpl.replace('\n', ' '))
     _lost.restore(_before_edit)
     _lost.follow_chains()
@@ -8464,7 +8461,7 @@ _wedge = _between.add_frame_element()
 _between.elements.insert(1, _between.elements.pop())
 _between_zpl = _between.to_zpl()
 check("a field put between a follower and its leader leaves it where it is",
-      _between.elements[2].follows is None and "^FT64,200\n" in _between_zpl
+      _between.elements[2].follows is None and "^FT63,200\n" in _between_zpl
       and _between_zpl.count("^FT\n") == 3, _between_zpl.replace('\n', ' '))
 
 _dragged = _chained()
@@ -10898,8 +10895,8 @@ check("and nothing in it is reported as unsupported",
 # of where each lands. ^A0 with no font file is laid out here with the
 # fixed-width estimate - every character font_width dots wide - which keeps
 # the arithmetic plain: so for this section font 0 is measured as it is where
-# its stand-in is not installed. A bitmap font's own cells are the next
-# section's, and the stand-in's advances are checked with the rest of font 0.
+# there is no face to draw it in. A bitmap font's own cells are the next
+# section's, and font 0's own widths are checked with the rest of font 0.
 zpl_fonts._resident_cache['0'] = None
 
 def _fp(fields):
@@ -11153,7 +11150,7 @@ zpl_fonts._resident_cache['0'] = STANDIN
 
 # --- ^TB: a text block of fixed width and height ----------------------------
 # Measured by the fixed-width estimate, as the ^FP section is: font 0 with no
-# stand-in is 20 dots a character at ^A0N,30,20, and a ^TB's lines are 38
+# face is 20 dots a character at ^A0N,30,20, and a ^TB's lines are 38
 # dots apart at that height, so where each line breaks is plain arithmetic.
 zpl_fonts._resident_cache['0'] = None
 from zplcore.model import TextBlock
@@ -11954,8 +11951,7 @@ check("printed: the manual's TLC39 is a 4 x 12 MicroPDF417 over its Code 39, "
       and zpl_tlc39.micro_mode(
           zpl_tlc39.split(_nc_bars[8].barcode_value)[1]) == 26,
       box_of(_nc_bars[8]))
-# Printed: ^TB's lines, in font 0's stand-in, which printed font 0 within
-# 2%. Each block broke where these do, 38 dots a line, the last cut off at
+# Printed: ^TB's lines, at font 0's own widths. Each block broke where these do, 38 dots a line, the last cut off at
 # the block's height.
 if STANDIN:
     _nc_lines = [textraster.wrap(_nc.display_text(e), e.face(_nc.font_path),
@@ -12030,7 +12026,7 @@ check("top to bottom the rows are the cell's height apart, with no gap",
       (_col.x, _col.y, _col.width, _col.height))
 check("and the scalable font 0 is a column as wide as its H, not a cell",
       (_col0.width, _col0.height)
-      == (round(textraster.measurer(STANDIN, 36, 20)[0]('H')), 5 * 36),
+      == (12, 5 * 36),
       (_col0.width, _col0.height))
 check("the sizes the file gave are written back, not the ones that print",
       _scanned.to_zpl().count('^AFN,36,20') == 3, _font_written(_scanned))
@@ -12099,87 +12095,210 @@ check("the Qt canvas draws a row of font F across the whole of its box",
       _bbox is not None and _bbox[2] - _bbox[0] >= _brow.width - 12,
       (_bbox, _brow.width))
 
-# --- font 0 is measured and drawn in its stand-in ---------------------------
-# Font 0 is CG Triumvirate Bold Condensed, and len x font_width drew it two to
-# four times too wide. Printed on a 203 dpi printer at ^A0N,40,40 and scanned,
-# these rows' ink measured as below, in dots; Nimbus Sans Narrow Bold, opened
-# at font 0's cap height, stands in for it.
-
-_printed_rows = {'IIIIIIIIII': 104.2, 'WWWWWWWWWW': 328.9,
-                 '0123456789': 185.4, 'abcdefghij': 163.1, 'HHHH': 90.0}
+# --- font 0 is laid out at the widths it prints at ---------------------------
+# Font 0 is CG Triumvirate Bold Condensed, in the printer. Its widths were read
+# off a 203 dpi ZT410 by having it draw text into its own memory and fetching
+# that back, dot for dot: a character is a whole number of 54ths of the font
+# width, rounded to a dot, and a row is the sum of them. Every number below is
+# one the printer gave, not one worked out here.
 
 def _font0(fields, width=900, height=300):
     page = f"^XA^PW{width}^LL{height}{fields}^XZ"
     return (zpl_parser.parse_zpl(page)[0].elements[0],
             _preview_ink(page, width, height))
 
-if not STANDIN:
-    print("SKIPPED: font 0's stand-in is not installed "
-          "(apt install fonts-urw-base35) - nothing to check it against")
-else:
-    check("the stand-in is Nimbus Sans Narrow Bold's OpenType file",
-          STANDIN.endswith('.otf')
-          and zpl_fonts._name_and_style(STANDIN) == ('Nimbus Sans Narrow',
-                                                     'Bold'), STANDIN)
-    check("and it stands in for font 0 alone: not a bitmap font, not P-V, "
-          "not a font ^A@ names",
-          [zpl_fonts.resident_face(c) for c in 'FAP@'] == [None] * 4)
+def _font0_width(text, height, width):
+    return TextElement(0, 0, text, height, width,
+                       font_code='0').printed_width()
 
-    for _row, _printed in _printed_rows.items():
+def _without_nimbus():
+    """Font 0's face as a machine without fonts-urw-base35 finds it."""
+    finders = zpl_fonts._fc_list_standin, zpl_fonts._scan_standin
+    zpl_fonts._fc_list_standin = lambda *a: None
+    zpl_fonts._scan_standin = lambda *a: None
+    zpl_fonts._resident_cache.clear()
+    try:
+        return zpl_fonts.resident_face('0')
+    finally:
+        zpl_fonts._fc_list_standin, zpl_fonts._scan_standin = finders
+
+# Rows at ^A0N,40,40: pairs a face with kerning would close up among them
+_printed_words = {'AVAVAVAV': 172, 'ToToToTo': 156, 'Illinois 111': 176,
+                  'LTLTLTLT': 156, 'P.P.P.P.': 136, 'SHIP TO: 12345': 252,
+                  'WAWAWA': 165}
+# The sum of each character's own width, at (height, width)
+_printed_sizes = {
+    'Illinois': {(20, 20): 55, (20, 50): 136, (40, 20): 55, (60, 37): 103,
+                 (60, 60): 166, (133, 133): 361},
+    'SHIP TO: 12345': {(20, 20): 129, (20, 50): 319, (40, 20): 129,
+                       (60, 37): 237, (60, 60): 382, (133, 133): 843},
+    'Ww%@-~': {(20, 20): 103, (20, 50): 259, (40, 20): 103, (60, 37): 194,
+               (60, 60): 311, (133, 133): 693},
+    'Gr\u00f6\u00dfe': {(25, 25): 60, (40, 40): 96, (89, 89): 215,
+                        (131, 131): 316},
+    'Dvo\u0159\u00e1k': {(25, 25): 69, (40, 40): 111, (89, 89): 247,
+                         (131, 131): 362},
+    '\u00c6r\u00f8sk\u00f8bing': {(25, 25): 121, (40, 40): 191,
+                                  (89, 89): 429, (131, 131): 630},
+    '\u20ac 5\u20137': {(25, 25): 66, (40, 40): 105, (89, 89): 236,
+                        (131, 131): 347}}
+# ^A0N,30,30 in a ^FB of each width: how many lines it broke into, and how far
+# across the ink of each reached
+_fox = ('The quick brown fox jumps over the lazy dog while 1234 WIDE MILLS '
+        'will fill Illinois')
+_printed_blocks = {
+    150: (118, 118, 134, 144, 130, 148, 83, 81),
+    173: (118, 118, 134, 144, 130, 148, 83, 81),
+    200: (198, 178, 144, 130, 148, 175), 237: (198, 223, 173, 213, 175),
+    260: (244, 236, 255, 259), 301: (244, 287, 287, 175),
+    340: (326, 279, 306, 81), 400: (387, 357, 259)}
+
+check("font 0 is drawn in Nimbus Sans Narrow Bold's OpenType file, or in "
+      "DejaVu Sans where it is not installed",
+      not NIMBUS or zpl_fonts._name_and_style(STANDIN)
+      == ('Nimbus Sans Narrow', 'Bold'), STANDIN)
+check("and a machine without it draws font 0 in DejaVu Sans",
+      _without_nimbus() == zpl_fonts.file_for_family('DejaVu Sans'),
+      _without_nimbus())
+check("a face stands in for font 0 alone: not a bitmap font, not P-V, not a "
+      "font ^A@ names",
+      [zpl_fonts.resident_face(c) for c in 'FAP@'] == [None] * 4)
+if not NIMBUS:
+    print("SKIPPED: Nimbus Sans Narrow Bold is not installed "
+          "(apt install fonts-urw-base35) - font 0 is checked in DejaVu Sans "
+          "alone")
+
+for _face, _how in (([(STANDIN, "in Nimbus Sans Narrow Bold")] if NIMBUS
+                     else []) + [(_without_nimbus(), "in DejaVu Sans")]):
+    zpl_fonts._resident_cache['0'] = _face
+    _got = {t: _font0_width(t, 40, 40) for t in _printed_words}
+    check(f"font 0 {_how}: words are as wide as the printer drew them, to "
+          "the dot", _got == _printed_words, _got)
+    _off = [(t, size, _font0_width(t, *size), printed)
+            for t, sizes in _printed_sizes.items()
+            for size, printed in sizes.items()
+            if _font0_width(t, *size) != printed]
+    check(f"font 0 {_how}: and at every size, however narrow, accents "
+          "included", not _off, _off)
+    _off = []
+    for _width, _edges in _printed_blocks.items():
+        _el, _ink = _font0(f"^FO0,10^A0N,30,30^FB{_width},20,0,L,0"
+                           f"^FD{_fox}^FS", 500, 300)
+        _lines = textraster.wrap(_fox, _el.face(), 30, 30, _el.block)
+        _measure = textraster.measurer(_el.face(), 30, 30)[0]
+        # the ink ends short of the width, by the last letter's own margin,
+        # or a dot past it for a k
+        if (len(_lines) != len(_edges) or _el.height != 30 * len(_edges)
+                or any(not -1 <= _measure(line) - edge <= 4
+                       for line, edge in zip(_lines, _edges))
+                or not -3 <= _ink[0] + _ink[2] - max(_edges) <= 3):
+            _off.append((_width, _lines, _ink))
+    check(f"font 0 {_how}: a ^FB breaks its lines where the printer broke "
+          "them", not _off, _off)
+
+    # The glyphs go where the widths put them: a bar after a word stands
+    # where it stood on the printer, not where the face's own widths end
+    _off = []
+    _bar = _font0("^FO50,50^A0N,40,40^FD|^FS")[1]
+    for _word, _width in _printed_words.items():
+        _el, _ink = _font0(f"^FO50,50^A0N,40,40^FD{_word}|^FS")
+        if abs((_ink[0] + _ink[2]) - (_bar[0] + _bar[2]) - _width) > 1:
+            _off.append((_word, _width, _bar, _ink))
+        if not _inside(_ink, _el, slack=1):
+            _off.append((_word, _ink, (_el.x, _el.y, _el.width)))
+    check(f"font 0 {_how}: the preview draws a bar after each word where the "
+          "printer did", not _off, _off)
+    _el, _ink = _font0("^FO50,20^A0N,200,200^FDH^FS")
+    check(f"font 0 {_how}: an H is 0.745 of the height, as it printed",
+          abs(_ink[3] - 0.745 * 200) <= 1, _ink)
+    _el, _ink = _font0("^FT50,200^A0N,60,60^FDHH^FS", 600, 400)
+    check(f"font 0 {_how}: ^FT puts the baseline 3/4 of its height down",
+          (_el.typeset, _el.y) == (45, 155), (_el.typeset, _el.y))
+    check(f"font 0 {_how}: and the preview stands its H on the y ^FT named",
+          200 - _ink[1] - _ink[3] in ((0,) if _face.endswith('.otf')
+                                      else (0, 1)), _ink)
+
+    # Where the ink of one character starts and ends across its width, as the
+    # printer drew it at 89 dots: a stand-in's | or + is not stretched into a
+    # block to fill the room font 0 leaves around it
+    _off = []
+    for _char, _printed in {'|': (20, 26), '+': (15, 67), '=': (15, 66),
+                            '<': (18, 71), '-': (15, 66), '%': (3, 77),
+                            '.': (8, 20)}.items():
+        _el, _ink = _font0(f"^FO50,50^A0N,89,89^FD{_char}^FS")
+        _span = _ink[0] - 50, _ink[0] + _ink[2] - 50
+        if any(abs(ours - theirs) > 10
+               for ours, theirs in zip(_span, _printed)):
+            _off.append((_char, _span, _printed))
+    check(f"font 0 {_how}: symbols fill as much of their width as they "
+          "printed, within 10 dots of 89", not _off, _off)
+
+    # A character the printer drew nothing for, or was never asked for
+    _own = _font0_width('\u03a9', 40, 40)
+    check(f"font 0 {_how}: a character that was not measured is as wide as "
+          "the face's own", _own == round(textraster.advance(
+              ImageDraw.Draw(Image.new('L', (1, 1))), '\u03a9',
+              textraster.open_face(_face, 40))), _own)
+zpl_fonts._resident_cache['0'] = STANDIN
+
+if STANDIN:
+    # Printed on a 203 dpi printer at ^A0N,40,40 and scanned: the rows' ink
+    for _row, _printed in {'IIIIIIIIII': 104.2, 'WWWWWWWWWW': 328.9,
+                           '0123456789': 185.4, 'abcdefghij': 163.1,
+                           'HHHH': 90.0}.items():
         _el, _ink = _font0(f"^FO50,50^A0N,40,40^FD{_row}^FS")
         _off = abs(_ink[2] - _printed) / _printed
-        check(f"the preview draws {_row} within "
-              f"{15 if _row[0] == 'I' else 5}% of the printed width",
-              _off <= (0.15 if _row[0] == 'I' else 0.05),
-              (_ink[2], _printed, f"{_off:.1%}"))
+        check(f"the preview draws {_row} within 5% of the scanned print",
+              _off <= 0.05, (_ink[2], _printed, f"{_off:.1%}"))
         check(f"  inside the box the canvas draws for it",
               _inside(_ink, _el, slack=0), (_ink, (_el.x, _el.y, _el.width)))
     _el, _ink = _font0("^FO50,50^A0N,89,89^FDHHHH^FS")
     check("^A0N,89,89 HHHH is drawn the 203.7 x 65.0 it printed, within 3%",
           abs(_ink[2] - 203.7) <= 0.03 * 203.7 and abs(_ink[3] - 65) <= 2,
           _ink)
-    _el, _ink = _font0("^FO50,50^A0N,40,40^FDHHHH^FS")
-    check("and at 40 its H is the 29.8 dots tall it printed",
-          abs(_ink[3] - 29.8) <= 1, _ink)
-    _el, _ink = _font0("^FO50,20^A0N,200,200^FDH^FS")
-    check("which is 0.745 of the height at any size, not the stand-in's 0.718",
-          abs(_ink[3] - 0.745 * 200) <= 1, _ink)
 
-    # ^FT names the baseline, which for font 0 Table 33 puts 3/4 of the way
-    # down the cell - not at the stand-in's own ascent, 0.718 of it
-    _el, _ink = _font0("^FT50,200^A0N,60,60^FDHH^FS", 600, 400)
-    check("^FT puts a font 0 field's baseline 3/4 of its height down",
-          (_el.typeset, _el.y) == (45, 155), (_el.typeset, _el.y))
-    check("and the preview stands its H on the y ^FT named",
-          _ink[1] + _ink[3] == 200, _ink)
-
-    # One face for every path: each of these reads it from TextElement.face
+    # One set of widths for every path
     _gapped, _ = _font0("^FO50,50^FPH,5^A0N,30,20^FDABCD^FS")
-    _each = textraster.measurer(STANDIN, 30, 20)[0]
-    check("a gapped font 0 row is its characters' advances and the gaps",
-          _gapped.width == round(sum(_each(c) for c in 'ABCD') + 3 * 5),
-          _gapped.width)
+    check("a gapped font 0 row is its characters' widths and the gaps",
+          _gapped.width == 11 + 11 + 11 + 12 + 3 * 5, _gapped.width)
+    _back, _ = _font0("^FO500,50^FPR^A0N,40,40^FDWAWAWA^FS")
+    check("a right to left row is as wide as the same row left to right",
+          _back.width == 165, _back.width)
     _column, _ = _font0("^FO50,50^FPV^A0N,30,20^FDAWI^FS")
     check("a font 0 column is as wide as its widest character",
-          _column.width == round(_each('W')), _column.width)
-    _wrapped, _ink = _font0(
-        "^FO50,160^FB300,3,0,L^A0N,40,40^FDwrap this text across three "
-        "lines^FS", 600, 400)
-    check("a font 0 block wraps where the stand-in's widths put the breaks",
-          _wrapped.height == 2 * 40, _wrapped.height)
-    check("and the preview wraps it into the same two lines",
-          _inside(_ink, _wrapped, slack=0) and _ink[3] > 40,
-          (_ink, (_wrapped.y, _wrapped.height)))
-    _fitted = TextElement(0, 0, 'Fit me', 40, 40, font_code='0')
-    _fitted.font_width = _fitted.font_width_for(300)
-    check("font_width_for inverts a font 0 field's width",
-          abs(_fitted.printed_width() - 300) <= 2, _fitted.printed_width())
+          _column.width == 16, _column.width)
+    _turned, _ = _font0("^FO50,50^A0R,40,40^FDWAWAWA^FS", 400, 400)
+    check("and a turned row runs its width down the label",
+          (_turned.width, _turned.height) == (40, 165),
+          (_turned.width, _turned.height))
+    _off = []
+    for _text in ('Fit me', 'i', 'Illinois 111', 'W'):
+        for _target in (1, 7, 40, 163, 300, 731):
+            _fitted = TextElement(0, 0, _text, 40, 40, font_code='0')
+            _fitted.font_width = _fitted.font_width_for(_target)
+            _best = min(abs(_font0_width(_text, 40, w) - _target)
+                        for w in range(1, 2 * _target * 4 + 60))
+            if abs(_fitted.printed_width() - _target) != _best:
+                _off.append((_text, _target, _fitted.font_width,
+                             _fitted.printed_width(), _best))
+    check("font_width_for gives font 0 the font width nearest the one asked",
+          not _off, _off)
+    for _way, _gap in (('H', 4), ('V', 0), ('R', 0)):
+        _fitted = TextElement(0, 0, 'Fit me', 40, 40, font_code='0',
+                              direction=_way, char_gap=_gap)
+        _fitted.font_width = _fitted.font_width_for(120)
+        _run = _fitted.character_layout()[1][0]
+        check(f"and so for ^FP{_way},{_gap}", abs(_run - 120) <= 3,
+              (_fitted.font_width, _run))
     _unwrapped = TextElement(0, 0, 'Fit me', 40, 40, font_code='0')
-    check("and switching wrapping on keeps it on one line",
+    check("switching wrapping on keeps a font 0 field on one line",
           abs(_unwrapped.default_block().width
               - _unwrapped.printed_width()) <= 1,
           (_unwrapped.default_block().width, _unwrapped.printed_width()))
-    check("the preview draws font 0 in the stand-in, not DejaVu Sans",
+    check("an empty font 0 field keeps a box to click on, a space wide",
+          _font0("^FO50,50^A0N,40,40^FD^FS")[0].width == 12,
+          _font0("^FO50,50^A0N,40,40^FD^FS")[0].width)
+    check("the preview draws font 0 in the face the canvas does",
           ZPLRenderer(10, 10)._text_face(TextElement(font_code='0'))
           == STANDIN)
 
@@ -12205,6 +12324,17 @@ else:
           "preview's does",
           _qbox is not None
           and abs(_qbox[3] + 1 - (_pink[1] + _pink[3])) <= 2, (_qbox, _pink))
+    _f0.text = 'Illinois 111|'
+    _fw.document.sync_text_width(_f0)
+    _surface.fill(Qt.white)
+    _fw.canvas.render(_surface)
+    _qbox = _ink_box(_surface, _f0)
+    _pink = _preview_ink("^XA^PW600^LL300^FO50,50^A0N,40,40"
+                         "^FDIllinois 111|^FS^XZ", 600, 300)
+    check("and each letter across it where the preview's is",
+          _f0.width == 176 + 20 and _qbox is not None
+          and abs(_qbox[2] + 1 - (_pink[0] + _pink[2])) <= 2,
+          (_f0.width, _qbox, _pink))
 
     # Font 0 is in the printer: its stand-in is never uploaded, never
     # reported missing, and never written as a font of the field's own
@@ -12228,15 +12358,14 @@ _broken = zpl_parser.parse_zpl(
 check("a field whose ^FD ends at a line break loads, measured without it",
       _broken.text.endswith('\n') and _broken.width
       == TextElement(0, 0, _broken.text.rstrip('\n'), 36, 36,
-                     font_code='0').printed_width()
-      if STANDIN else _broken.width == len(_broken.text) * 36,
+                     font_code='0').printed_width(),
       (repr(_broken.text), _broken.width))
 
-# Where the stand-in is not installed, nothing about font 0 changes
+# With no face at all, there is nothing to draw font 0's widths with
 zpl_fonts._resident_cache['0'] = None
 _without = zpl_parser.parse_zpl(
     "^XA^FT50,200^A0N,40,40^FDHHHH^FS^XZ")[0].elements[0]
-check("without the stand-in, font 0 is len x w with a baseline 4/5 down",
+check("with no face at all, font 0 is len x w with a baseline 4/5 down",
       (_without.width, _without.typeset) == (4 * 40, 32),
       (_without.width, _without.typeset))
 zpl_fonts._resident_cache['0'] = STANDIN
