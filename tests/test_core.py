@@ -8931,6 +8931,74 @@ check("and no ink at all once the session forgets the source",
       _preview_ink(_sg_recall, 812, 1218) is None,
       _preview_ink(_sg_recall, 812, 1218))
 
+# --- ^A@ in a renderer nothing registered a font on ---------------------------
+# Parsing finds a downloaded font's file by its printer name and registers it on
+# the renderer it is given. One that was given nothing - an ^IS snapshot, the
+# Open window's preview, Label.render() - drew the text in DejaVu Sans at a full
+# font width per character, so the renderer looks the name up itself.
+def _da_zpl(name, rest=''):
+    return ("^XA^PW900^LL120^FO20,20^A@N,60,60,E:" + name
+            + ".TTF^FDIllinois 111^FS" + rest + "^XZ")
+
+def _da_ink(image):
+    return ImageOps.invert(image.convert('L')).getbbox()
+
+_da_registered = ZPLRenderer(900, 120)
+_da_registered.register_font('DEJAVUSA', FONT)
+_da_want = _da_registered.render(_da_zpl('DEJAVUSA'))
+_da_element = zpl_parser.parse_zpl(_da_zpl('DEJAVUSA'))[0].elements[0]
+_da_bare = ZPLRenderer(900, 120)
+_da_got = _da_bare.render(_da_zpl('DEJAVUSA'))
+check("a renderer with no font registered draws ^A@ in the installed one",
+      _da_got.tobytes() == _da_want.tobytes(),
+      (_da_ink(_da_got), _da_ink(_da_want)))
+check("which is as wide as the element's own box",
+      0 <= _da_element.x + _da_element.width - _da_ink(_da_got)[2] <= 10,
+      (_da_ink(_da_got), _da_element.x + _da_element.width))
+check("and registers nothing by it", _da_bare.font_registry == {},
+      _da_bare.font_registry)
+
+_da_missing = ZPLRenderer(900, 120).render(_da_zpl('NOSUCHXX'))
+check("a font that is not installed is still drawn, in the substitute",
+      _da_ink(_da_missing) is not None
+      and _da_missing.tobytes() != _da_want.tobytes(), _da_ink(_da_missing))
+_da_other = ZPLRenderer(900, 120)
+_da_other.register_font('NOSUCHXX', FONT)
+check("and in the file registered for its name, when there is one",
+      _da_other.render(_da_zpl('NOSUCHXX')).tobytes() == _da_want.tobytes())
+
+# The names are looked up once a label, and again for the next one, so a name
+# font_names.ini comes to give is not held to what it was before
+_da_asked = []
+_da_lookup = zpl_fonts.file_for_printer_name
+try:
+    zpl_fonts.file_for_printer_name = lambda name: _da_asked.append(name)
+    _da_other.render(_da_zpl('NOSUCHXX'))
+    check("a registered font wins, with no lookup", _da_asked == [], _da_asked)
+    _da_twice = _da_zpl('DEJAVUSA', '^FO20,60^A@N,20,20^FDagain^FS')
+    _da_bare.render(_da_twice)
+    check("a name is looked up once a label, found or not",
+          _da_asked == ['DEJAVUSA'], _da_asked)
+    _da_bare.render(_da_twice)
+    check("and again for the next label", _da_asked == ['DEJAVUSA'] * 2,
+          _da_asked)
+finally:
+    zpl_fonts.file_for_printer_name = _da_lookup
+
+zpl_parser.parse_zpl(_da_zpl('DEJAVUSA', '^ISR:SNAP.GRF,Y^FS'))
+_da_snap = graphic_store.recall('R:SNAP.GRF')
+check("an ^IS snapshot holds the text in its own font",
+      _da_ink(_da_snap) == _da_ink(_da_want), _da_ink(_da_snap))
+graphic_store.clear()
+
+with tempfile.TemporaryDirectory() as _da_dir:
+    _da_path = os.path.join(_da_dir, 'font.zpl')
+    with open(_da_path, 'w') as _da_file:
+        _da_file.write(_da_zpl('DEJAVUSA'))
+    check("and so does the preview of a file not opened yet",
+          ZPLRenderer(900, 120).render_from_file(_da_path).tobytes()
+          == _da_want.tobytes())
+
 # graphic_store.key() normalisation: device is not distinguished, and a bare
 # or partial spec still resolves - see FUNCTIONAL_SPEC.md section 18.
 check("device prefix is not distinguished",
