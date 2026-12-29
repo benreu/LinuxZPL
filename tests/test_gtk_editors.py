@@ -1577,10 +1577,51 @@ def _bf_pixels(element, label_font=None):
 
 
 bf_plain = _PlBarcode(20, 20, 60, '12345', font=('0', 30, 30))
+bf_same = _PlBarcode(20, 20, 60, '12345', font=('@', 30, 30))
+bf_same.font_path = bf_bar.font_path
 check("GTK: the canvas draws a barcode's line in its own font",
       bf_bar.font_path
-      and _bf_pixels(bf_bar) == _bf_pixels(bf_plain, bf_bar.font_path)
-      != _bf_pixels(bf_plain))
+      and _bf_pixels(bf_bar) == _bf_pixels(bf_same) != _bf_pixels(bf_plain))
+check("GTK: and one in font 0 in font 0, whatever font the label's text is in",
+      _bf_pixels(bf_plain, bf_bar.font_path) == _bf_pixels(bf_plain))
+
+# The printer sets every other symbology's line in a font of its own, and so a
+# Code 128's that has no ^A: only its Text Height gives it one
+from zplcore import symbology as bf_symbology
+
+
+def _bf_editor(element):
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    form = gtk_editors.barcode_form(window, box, element)
+    box.show_all()
+    form.after_show()
+    spins = _find_all(box, Gtk.SpinButton)
+    return form, spins, next(s for s in spins if s.get_name() == 'text_height')
+
+
+bf_shown = [name for name in bf_symbology.SYMBOLOGIES
+            if _bf_editor(_PlBarcode(20, 20, symbology=name))[2]
+            .get_parent().get_visible()]
+check("GTK: Code 128 is the one symbology with a Text Height to set",
+      bf_shown == ['code128'], bf_shown)
+bf_bare = zpl_parser.parse_zpl(
+    '^XA^FO20,20^BY2^BCN,60^FD12345^FS^XZ')[0].elements[0]
+bf_form, bf_spins, bf_height = _bf_editor(bf_bare)
+bf_module = next(s for s in bf_spins if s.get_value() == 2)
+bf_shown = [bf_height.get_value()]
+next(s for s in bf_spins if s.get_value() == 60).set_value(70)
+bf_form.apply()
+bf_shown.append((bf_bare.bar_height, bf_bare.font, '^A' in bf_bare.to_zpl()))
+bf_module.set_value(3)
+bf_form.apply()
+bf_shown.append((bf_height.get_value(), bf_bare.font))
+bf_height.set_value(30)
+bf_form.apply()
+bf_shown.append((bf_bare.font, '^A0N,30,30' in bf_bare.to_zpl()))
+check("GTK: a Code 128 with no ^A gains one when its Text Height changes, and "
+      "not before",
+      bf_shown == [18, (70, None, False), (27, None), (('0', 30, 30), True)],
+      bf_shown)
 
 # --- a rotated fallback field still honours font_width -----------------------
 # The toy-font fallback (^AF, i.e. no downloaded font) used to scale a field
@@ -1950,6 +1991,31 @@ for bl_code, bl_path, bl_block, bl_want in (
           f"{bl_code}{' with a file' if bl_path else ''}"
           f"{', wrapped' if bl_block else ''}",
           all(abs(foot - bl_want) <= 1 for foot in bl_got), (bl_got, bl_want))
+# And where a field's text starts: its H at the font's own side bearing, which
+# for Liberation Sans was 3 dots at 30 high, 5 at 60, 7 at 90
+bl_file = zpl_fonts.file_for_family('Liberation Sans')
+if bl_file:
+    bl_got = {}
+    for bl_high in (30, 60, 90):
+        bl_el = BlText(20, 50, 'H', bl_high, bl_high, font_code='F')
+        bl_el.font_path = bl_file
+        canvas = gtk_canvas.DesignCanvas(document=_PlDocument(600, 300, dpi=203))
+        canvas.document.sync_text_width(bl_el)
+        canvas.set_zoom(1.0)
+        bl_surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 600, 300)
+        bl_ctx = cairo.Context(bl_surface)
+        bl_ctx.set_source_rgb(1, 1, 1)
+        bl_ctx.paint()
+        canvas._draw_text_ink(bl_ctx, bl_el, False)
+        bl_surface.flush()
+        bl_got[bl_high] = min(x for y in range(50, 140) for x in range(200)
+                              if max(_gtk_pixel(bl_surface, x, y)) < 128) - 20
+    check("the GTK canvas starts TrueType text where it prints",
+          all(abs(bl_got[h] - printed) <= 1
+              for h, printed in ((30, 3), (60, 5), (90, 7))), bl_got)
+else:
+    print("SKIPPED: Liberation Sans is not installed")
+
 for bl_path in (bl_font, None):
     bl_got = []
     for bl_text in ('HHH', 'vxz'):
@@ -1957,7 +2023,7 @@ for bl_path in (bl_font, None):
                           font=('0', 40, 40))
         bl_el.font_path = bl_path
         bl_got.append((bl_foot(bl_el),
-                       bl_geometry.barcode_layout(bl_el)['text_y'] + 30))
+                       bl_geometry.barcode_layout(bl_el)['texts'][0].y + 30))
     check("the GTK canvas stands a bar code's line on its baseline "
           f"({'with' if bl_path else 'without'} a font file)",
           all(abs(foot - line) <= 1 for foot, line in bl_got), bl_got)
@@ -2005,6 +2071,32 @@ for bl_path in (bl_font, None):
     check("the GTK canvas draws a bar code's bars and its line where they "
           f"print ({'with' if bl_path else 'without'} a font file)",
           not bl_off, bl_off)
+
+# Every other symbology's line, in the printer's font A magnified by the module
+# width and centred, whatever ^A comes before it: the first cell of an
+# Interleaved 2 of 5's 1234 stood this far in at module widths 1 to 4
+bl_off = []
+for bl_module, bl_in in zip((1, 2, 3, 4), (10, 21, 31, 42)):
+    bl_el = bl_parser.parse_zpl(
+        f"^XA^PW600^LL400^FO200,200^BY{bl_module}^A0N,60,60^B2N,40,Y,N,N"
+        "^FD1234^FS^XZ")[0].elements[0]
+    bl_surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 600, 400)
+    bl_ctx = cairo.Context(bl_surface)
+    bl_ctx.set_source_rgb(1, 1, 1)
+    bl_ctx.paint()
+    canvas._draw_barcode_element(bl_ctx, bl_el, False)
+    bl_surface.flush()
+    bl_line = BlImage.frombuffer(
+        'RGBA', (600, 400), bytes(bl_surface.get_data()), 'raw', 'BGRA',
+        bl_surface.get_stride(), 1).convert('L').point(
+        lambda v: 255 if v < 90 else 0).crop((0, 242, 600, 400)).getbbox()
+    bl_end = bl_in + 23 * bl_module
+    if not (bl_line and bl_in - 1 <= bl_line[0] - 200 <= bl_in + 3 * bl_module
+            and bl_end - 3 * bl_module <= bl_line[2] - 200 <= bl_end + 1
+            and abs(bl_line[3] + 42 - 46 - 7 * bl_module) <= 1):
+        bl_off.append((bl_module, bl_line, bl_in, bl_end))
+check("the GTK canvas draws another symbology's line in the printer's own "
+      "font, where it prints", not bl_off, bl_off)
 
 # --- a field whose ^FT leaves a coordinate out follows as the canvas paints -
 # The Qt half is in test_core. Whatever edits the field before it, the

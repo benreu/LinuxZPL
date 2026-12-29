@@ -379,7 +379,8 @@ check("a new element on a small label stays within its bounds",
 
 # the barcode's default y (250) overshoots a label this short; it should be
 # moved up to fit at full size, not trimmed down to a sliver at the bottom
-natural_barcode_height = BarcodeElement(50, 250).height
+natural_barcode_height = BarcodeElement(
+    50, 250, font=BarcodeElement.DEFAULT_FONT).height
 roomy = Document(400, 300)
 placed_barcode = roomy.add_barcode_element()
 check("a barcode that overshoots a short label is repositioned, not trimmed",
@@ -2728,7 +2729,7 @@ check("^BX round-trips its shape and quality",
       (_dm_back.aspect, _dm_back.quality_dm, _dm_back.module_width) == (2, 200, 6),
       (_dm_back.aspect, _dm_back.quality_dm, _dm_back.module_width))
 check("a Data Matrix has no interpretation line either",
-      not _dm.show_text and geometry.barcode_layout(_dm)['text'] is None)
+      not _dm.show_text and geometry.barcode_layout(_dm)['texts'] == [])
 check("^BX is no longer a command a save would drop",
       workflow.unsupported_commands("^XA^FO0,0^BXN,8,200^FDHI^FS^XZ") == [])
 
@@ -3910,7 +3911,7 @@ check("and its box is the grid at the magnification, square",
       (_qr.width, _qr.height) == (210, 210), (_qr.width, _qr.height))
 check("a QR code has no interpretation line to draw its own switches in",
       not _qr.show_text and _qr.text_height() == 0
-      and geometry.barcode_layout(_qr)['text'] is None)
+      and geometry.barcode_layout(_qr)['texts'] == [])
 check("more data needs a bigger grid, at the same magnification",
       len(BarcodeElement(0, 0, barcode_value='QA,' + 'x' * 200,
                          symbology='qr').symbol()[1]) > 21)
@@ -4225,10 +4226,15 @@ check("Qt: changing its Text Height keeps its font",
       _bf_written(_bf_doc))
 
 _bf_plain = BarcodeElement(20, 20, 60, '12345', font=('0', 30, 30))
+_bf_same = BarcodeElement(20, 20, 60, '12345', font=('@', 30, 30))
+_bf_same.font_path = FONT
 _bf_own = _qt_barcode_image(_bf)
 check("Qt: the canvas draws its line in its own font",
-      _bf_own == _qt_barcode_image(_bf_plain, label_font=FONT)
+      _bf_own == _qt_barcode_image(_bf_same)
       and _bf_own != _qt_barcode_image(_bf_plain))
+check("Qt: and one in font 0 in font 0, whatever font the label's text is in",
+      _qt_barcode_image(_bf_plain, label_font=FONT)
+      == _qt_barcode_image(_bf_plain))
 _bf_mono = zpl_fonts.file_for_family('DejaVu Sans Mono')
 if _bf_mono:
     check("Qt: before the label's",
@@ -4624,8 +4630,8 @@ rw.canvas.set_zoom(1.0)
 reversed_canvas = QImage(200, 150, QImage.Format_ARGB32); reversed_canvas.fill(Qt.white)
 rw.canvas.render(reversed_canvas)
 check("the canvas inverts a reversed field's ink against the real box beneath it",
-      QColor(reversed_canvas.pixel(30, 30)).red() > 200,
-      QColor(reversed_canvas.pixel(30, 30)).getRgb())
+      QColor(reversed_canvas.pixel(26, 30)).red() > 200,
+      QColor(reversed_canvas.pixel(26, 30)).getRgb())
 check("...and leaves the rest of the box untouched",
       QColor(reversed_canvas.pixel(15, 30)).red() < 50,
       QColor(reversed_canvas.pixel(15, 30)).getRgb())
@@ -5746,6 +5752,8 @@ rt = rw.document.add_text_element('Turned')
 rt.x, rt.y = 40, 40
 rt.font_path = FONT
 rw.document.sync_text_width(rt)
+# Unselected: the outline round a selected one covers its outer dots
+rw.document.clear_selection()
 rw.canvas.set_zoom(1.0)
 
 shapes = {}
@@ -12630,8 +12638,8 @@ for _path in (FONT, None):
                              font=('0', 40, 40))
         _el.font_path = _path
         _el.sync_box()
-        _got.append((_canvas_foot(_el), 50 + geometry.barcode_layout(_el)[
-            'text_y'] + 30))
+        _got.append((_canvas_foot(_el),
+                     50 + geometry.barcode_layout(_el)['texts'][0].y + 30))
     check("the Qt canvas stands a bar code's line on its baseline "
           f"({'with' if _path else 'without'} a font file)",
           all(abs(foot - line) <= 1 for foot, line in _got), _got)
@@ -12743,11 +12751,11 @@ for _height, _below, _over in ((30, (6, 28), (-38, -16)),
 _boxes = {(kind, above): (lambda el: (el.height, geometry.barcode_layout(el)))(
               _barcode_of(_bar_field('FO', 'N', above, kind=kind, data='12')))
           for kind in ('BC', 'BA') for above in 'NY'}
+_got = {key: (height, layout['bars'][1], layout['texts'][0].y)
+        for key, (height, layout) in _boxes.items()}
 check("the box takes the line's height and its gap, whichever side it is on",
-      all(height == 40 + 30 + (6 if above == 'N' else 8)
-          and layout['bars'][1] == (0 if above == 'N' else 38)
-          and layout['text_y'] == (46 if above == 'N' else 0)
-          for (_kind, above), (height, layout) in _boxes.items()), _boxes)
+      _got == {('BC', 'N'): (76, 0, 46), ('BC', 'Y'): (78, 38, 0),
+               ('BA', 'N'): (55, 0, 46), ('BA', 'Y'): (57, 17, 0)}, _got)
 
 # Which side it starts from. A Code 128's line is at the left whatever its
 # subset mode, except in UCC case mode; one whose ^A was left out, and every
@@ -12841,6 +12849,122 @@ for _path in (FONT, None):
                              _LINE[_turn, _above]))
     check("the Qt canvas draws the bars and the line where they print "
           f"({'with' if _path else 'without'} a font file)", not _off, _off)
+
+# A field's text starts where it prints too: its H at the font's own side
+# bearing, which for Liberation Sans was 3 dots at 30 high, 5 at 60, 7 at 90
+if _liberation:
+    _got = {}
+    for _height in (30, 60, 90):
+        _el = TextElement(50, 50, 'H', _height, _height, font_code='F')
+        _el.font_path = _liberation
+        _bl.document.sync_text_width(_el)
+        _shown = _canvas_ink(_el)
+        _shown.paste(0, (0, 0, 51, 400))        # the outline round the box
+        _got[_height] = _shown.getbbox()[0] - 50
+    check("the Qt canvas starts TrueType text where it prints",
+          all(abs(_got[h] - printed) <= 1
+              for h, printed in ((30, 3), (60, 5), (90, 7))), _got)
+else:
+    print("SKIPPED: Liberation Sans is not installed")
+
+# What the line is set in. The ZT410 let an ^A choose for Code 128 alone. Every
+# other symbology's line came out in its font A, magnified by the module width
+# and centred on the bars, and so did a Code 128's with no ^A. Each as (command,
+# data, the line's text, how far in from the bars its first character's cell
+# starts at module widths 1 to 4).
+_OWN_FONT = {
+    'a Code 128 with no ^A': ('^BCN,40,Y', 'HE12', 'HE12', (27, 55, 82, 110)),
+    'a LOGMARS': ('^BLN,40,N', 'AB1', 'AB1M', (35, 71, 106, 142)),
+    'an Interleaved 2 of 5': ('^B2N,40,Y,N,N', '1234', '1234',
+                              (10, 21, 31, 42)),
+    'an Industrial 2 of 5': ('^BIN,40,Y,N', '1234', '1234', (25, 51, 76, 102)),
+    'a Standard 2 of 5': ('^BJN,40,Y,N', '1234', '1234', (20, 41, 61, 82))}
+
+def _line_of(element):
+    """A bar code's line, each run of it as (text, font, height, width, x and
+    y of its first cell from the bars' top-left)."""
+    layout = geometry.barcode_layout(element)
+    top = layout['bars'][1]
+    return [(piece.text, piece.font_code, piece.font_height, piece.font_width,
+             piece.x, piece.y - top) for piece in layout['texts']]
+
+def _line_drawn(element, field, at, path=None):
+    """The ink under a bar code's 40-dot bars, from their left and their top,
+    as (the preview's, the Qt canvas's)."""
+    below = at[1] + 42
+    boxes = [image.crop((0, below, 600, 400)).getbbox()
+             for image in (_inked(field, 600, 400), _canvas_ink(element))]
+    return [box and (box[0] - at[0], box[1] + 42, box[2] - at[0], box[3] + 42)
+            for box in boxes]
+
+for _what, (_command, _data, _text, _starts) in _OWN_FONT.items():
+    _off, _drawn_off = [], []
+    for _module, _x in zip((1, 2, 3, 4), _starts):
+        for _font in ([''] if 'no ^A' in _what
+                      else ['', '^A0N,60,60', '^AFN,26,13', '^A@N,50,50,E:X.TTF']):
+            _field = f"^FO100,100^BY{_module}{_font}{_command}^FD{_data}^FS"
+            _el = _barcode_of(_field)
+            _got = (_line_of(_el), _el.height)
+            if _got != ([(_text, 'A', 9 * _module, 5 * _module, _x, 46)],
+                        40 + 6 + 9 * _module):
+                _off.append((_module, _font, _got))
+        # Drawn in those cells, on the font's own baseline 7 rows down them
+        for _box in _line_drawn(_el, _field, (100, 100)):
+            _end = _x + (len(_text) * 6 - 1) * _module
+            if not (_box and _x - 1 <= _box[0] <= _x + 3 * _module
+                    and _end - 3 * _module <= _box[2] <= _end + 1
+                    and _box[1] >= 45
+                    and abs(_box[3] - 46 - 7 * _module) <= 1):
+                _drawn_off.append((_module, _box, (_x, _end)))
+    check(f"the line of {_what} is the size and in the place it printed, "
+          "whatever ^A comes before it", not _off, _off)
+    check(f"and the preview and the Qt canvas draw {_what}'s there",
+          not _drawn_off, _drawn_off)
+
+# Above the bars: the same line, its cell's foot 8 dots over them
+_el = _barcode_of("^FO100,100^BY2^B2N,40,Y,Y,N^FD1234^FS")
+check("above the bars too, 8 dots over them",
+      _line_of(_el) == [('1234', 'A', 18, 10, 21, -26)]
+      and _el.height == 40 + 18 + 8, (_line_of(_el), _el.height))
+
+# A postal code's line is in font A as well, but for an Intelligent Mail
+# barcode's: font 0 at 40 dots, from the bars' left, at every module width
+_got = [_line_of(_barcode_of(
+            f"^FO20,20^BY{_module}^A0N,20,20^BZN,40,Y,N,3"
+            "^FD0123456709498765432101234567891^FS"))[0][1:]
+        for _module in (1, 2, 3)]
+check("an Intelligent Mail barcode's line is in font 0 at 40, from the left",
+      _got == [('0', 40, 10, 0, 46), ('0', 40, 16, 0, 46), ('0', 40, 24, 0, 46)],
+      _got)
+
+# A Code 128's Text Height is its ^A. An edit of anything else gives one that
+# has none no ^A, and with it another font, size and place
+_shown = []
+for _name in zpl_symbology.SYMBOLOGIES:
+    _form = qt_dialogs.barcode_form(BarcodeElement(20, 20, symbology=_name))
+    if _form.body.findChild(_QSpinBox, 'text_height').isVisibleTo(_form.body):
+        _shown.append(_name)
+check("Qt: so Code 128 is the one symbology with a Text Height to set",
+      _shown == ['code128'], _shown)
+_el = _barcode_of("^FO20,20^BY2^BCN,60^FD12345^FS")
+_form = qt_dialogs.barcode_form(_el)
+_spin = _form.body.findChild(_QSpinBox, 'text_height')
+_shown = [_spin.value()]
+next(s for s in _form.body.findChildren(_QSpinBox) if s.value() == 60).setValue(70)
+_form.apply()
+_shown.append((_el.bar_height, _el.font, '^A' in _el.to_zpl()))
+_module_spin = next(s for s in _form.body.findChildren(_QSpinBox)
+                    if s.value() == 2 and s is not _spin)
+_module_spin.setValue(3)
+_form.apply()
+_shown.append((_spin.value(), _el.font))
+_spin.setValue(30)
+_form.apply()
+_shown.append((_el.font, '^A0N,30,30' in _el.to_zpl()))
+check("Qt: a Code 128 with no ^A gains one when its Text Height changes, and "
+      "not before",
+      _shown == [18, (70, None, False), (27, None), (('0', 30, 30), True)],
+      _shown)
 
 # --- printer_status: what the printer reports about itself -------------------
 # Every fixture below is either the ZPL manual's own worked example or a reply

@@ -135,21 +135,17 @@ for turn in 'NRIB':
           and right <= box.x + box.width + 1
           and bottom <= box.y + box.height + 1 and max(along) <= 10)
 
-# A barcode's printed line too, in the font its ^A@ names. Not DejaVu Sans,
-# which is what a line with no font of its own is drawn in, nor DejaVu Sans
-# Mono, whose printer name is the same one cut to 8 characters.
+# A Code 128's printed line too, in the font its ^A@ names: what a text field
+# in it draws, 6 dots under the bars.
 line_font = fonts.file_for_family('DejaVu Serif')
 if line_font:
     name = fonts.printer_font_name(line_font)
     lined = Label.from_zpl(f"^XA^PW400^LL150^FO20,20^A@N,40,40,E:{name}.TTF"
                            "^BCN,60^FD12345^FS^XZ")
-    plain = Label.from_zpl("^XA^PW400^LL150^FO20,20^A0N,40,40"
-                           "^BCN,60^FD12345^FS^XZ")
-    named = renderer.ZPLRenderer(400, 150)
-    named.set_font(line_font)
+    apart = Label.from_zpl("^XA^PW400^LL150^FO20,20^BCN,60,N^FD12345^FS"
+                           f"^FO20,86^A@N,40,40,E:{name}.TTF^FD12345^FS^XZ")
     check("render draws a barcode's line in the font its ^A@ names",
-          lined.render().tobytes() == named.render(plain.to_zpl()).tobytes()
-          != plain.render().tobytes())
+          lined.render().tobytes() == apart.render().tobytes())
 else:
     print("SKIPPED: DejaVu Serif is not installed")
 
