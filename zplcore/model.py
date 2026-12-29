@@ -1520,8 +1520,14 @@ class BarcodeElement(DesignElement):
 
     # Dots between the bars and the interpretation line's cell, under the bars
     # and over them. Read off a 203 dpi printer, which kept to both whatever
-    # the font, its size, the module width and the symbology.
+    # the font, its size, the module width and the symbology, but for the two
+    # below.
     TEXT_GAP_BELOW, TEXT_GAP_ABOVE = 6, 8
+    # Between a UPC or EAN's bars and the digits set among its guard bars, and
+    # how far those reach past the rest
+    TEXT_GAP_GUARDED, GUARD_DROP = 4, 13
+    # Between the feet of the digits over a UPC/EAN extension and its bars
+    TEXT_GAP_EXTENSION = 4
     # The font used for the interpretation line when the line is switched on
     # and the file named none
     DEFAULT_FONT = ('0', 20, 20)
@@ -2074,7 +2080,9 @@ class BarcodeElement(DesignElement):
     def text_font(self) -> tuple:
         """The font the interpretation line prints in, as (code, height,
         width): the ^A's, or the printer's own - font A magnified by the
-        module width, or font 0 at 40 dots for an Intelligent Mail barcode."""
+        module width, font E for the UPC/EAN family's digits when their
+        modules are wide enough, or font 0 at 40 dots for an Intelligent Mail
+        barcode."""
         module = max(1, self.module_width)
         if self.takes_font():
             if self.font:
@@ -2085,8 +2093,23 @@ class BarcodeElement(DesignElement):
         if (self.symbology == 'postal'
                 and self._postal_kind() == 'intelligent_mail'):
             return ('0', 40, max(10, 8 * module))
-        base_h, base_w = zpl_fonts.bitmap_size('A', self.dpi)
-        return ('A', base_h * module, base_w * module)
+        code, times = 'A', module
+        if self._ocr_times():
+            code, times = 'E', self._ocr_times()
+        base_h, base_w = zpl_fonts.bitmap_size(code, self.dpi)
+        return (code, base_h * times, base_w * times)
+
+    def _ocr_times(self) -> int:
+        """How many times over font E is magnified for a UPC/EAN symbol's
+        digits, or 0 where they are in font A, as every digit on the other
+        side of the bars from its own is."""
+        times = (max(1, self.module_width)
+                 // symbologies.OCR_MODULE.get(self.dpi, 3))
+        if self.symbology == 'upcean_extension':
+            return min(2, times) if self.text_above else 0
+        if self.symbology in symbologies.GUARD_BARS:
+            return 0 if self.text_above else times
+        return 0
 
     def text_from_left(self) -> bool:
         """Whether the interpretation line starts at the bars' left edge,
@@ -2133,13 +2156,19 @@ class BarcodeElement(DesignElement):
 
     def text_space(self) -> tuple:
         """(above, below): dots the element's box holds over and under the
-        bars, for the interpretation line and its gap."""
+        bars, for the interpretation line and its gap and for guard bars that
+        reach past the rest."""
+        guarded = self.symbology in symbologies.GUARD_BARS
+        drop = self.GUARD_DROP if guarded else 0
         if not self.show_text:
-            return 0, 0
-        height = self._text_piece().cell(None, self.dpi).height
-        if self.text_above:
-            return height + self.TEXT_GAP_ABOVE, 0
-        return 0, height + self.TEXT_GAP_BELOW
+            return 0, drop
+        cell = self._text_piece().cell(None, self.dpi)
+        if not self.text_above:
+            gap = self.TEXT_GAP_GUARDED if guarded else self.TEXT_GAP_BELOW
+            return 0, max(drop, cell.height + gap)
+        if self.symbology == 'upcean_extension':
+            return cell.baseline + self.TEXT_GAP_EXTENSION, drop
+        return cell.height + self.TEXT_GAP_ABOVE, drop
 
     def text_height(self) -> int:
         """Dots of the box that are not the bars."""
@@ -2150,13 +2179,39 @@ class BarcodeElement(DesignElement):
         code's own upright frame, whose top is the box's."""
         if not self.show_text or self.in_series():
             return []
-        above, _below = self.text_space()
         run, stack = self.symbol_size()
-        piece = self._text_piece(self.text_line())
+        line = self.text_line()
+        guarded = symbologies.GUARDED_DIGITS.get(self.symbology)
+        if guarded and not self.text_above and not self.symbol_error:
+            return self._guarded_pieces(line, guarded,
+                                        stack + self.TEXT_GAP_GUARDED)
+        piece = self._text_piece(line)
         if not self.text_from_left():
             piece.x = max(0, (run - self._text_run(piece)) // 2)
-        piece.y = 0 if self.text_above else above + stack + self.TEXT_GAP_BELOW
+        if not self.text_above:
+            piece.y = stack + self.TEXT_GAP_BELOW
         return [piece]
+
+    def _guarded_pieces(self, line: str, runs: tuple, y: int) -> list:
+        """A UPC or EAN's digits, each run of them where the printer has it
+        among the guard bars (symbologies.GUARDED_DIGITS). Those that stand
+        outside the bars are outside the box as well, as a Code 128's line that
+        runs on past them is: ^FO and ^FT name the bars."""
+        module = max(1, self.module_width)
+        pieces = []
+        for first, last, placed, halves in runs:
+            if not line[first:last]:
+                continue        # the check digit, not shown
+            piece = self._text_piece(line[first:last])
+            piece.y = y
+            width = self._text_run(piece)
+            if placed == 'centre':
+                piece.x = (halves * module - width) // 2
+            else:
+                piece.x = halves * module // 2 - (
+                    width if placed == 'end' else 0)
+            pieces.append(piece)
+        return pieces
 
     def _text_run(self, piece) -> int:
         """A piece's width as the printer reckons it when centring one: each

@@ -8,7 +8,10 @@ than repeating them.
 
 from . import ean13
 
-_GUARD = "01011"      # space, bar, space, bar - the last one wide
+# Bar, space, bar - the last one wide. The narrow space the standard has ahead
+# of it is the gap from the main symbol, which a printer leaves out: it puts
+# this bar on the ^FO.
+_GUARD = "1011"
 _SEPARATOR = "01"      # space, bar - between every pair of digits
 
 # Two digits: the value they spell, mod 4, picks the parity pattern.

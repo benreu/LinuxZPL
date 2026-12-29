@@ -1250,13 +1250,15 @@ def symbol_rects(element, kind: str, payload) -> list:
 
     if kind == 'linear':
         # Bars are at the even indices, spaces at the odd ones, and every
-        # width is in modules.
+        # width is in modules. A UPC or EAN's guard bars reach past the rest.
         module = max(1, element.module_width)
+        guards = symbology.GUARD_BARS.get(element.symbology, ())
         rects = []
         x = 0
         for index, width in enumerate(payload):
             if index % 2 == 0 and width:
-                rects.append((x, 0, width * module, stack))
+                drop = element.GUARD_DROP if index // 2 in guards else 0
+                rects.append((x, 0, width * module, stack + drop))
             x += width * module
         return rects
 

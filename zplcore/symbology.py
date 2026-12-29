@@ -408,6 +408,30 @@ SERIES = frozenset(('pdf417', 'micropdf417'))
 # them and their own encoders return extents rather than widths.
 POSTAL = frozenset(('postal', 'planet'))
 
+# The UPC/EAN symbols whose guard bars reach down past the rest, and which of
+# their bars those are, counting from 0. A UPC-A's first and last digits are
+# among them.
+GUARD_BARS = {
+    'ean13': frozenset((0, 1, 14, 15, 28, 29)),
+    'ean8': frozenset((0, 1, 10, 11, 20, 21)),
+    'upca': frozenset((0, 1, 2, 3, 14, 15, 26, 27, 28, 29)),
+    'upce': frozenset((0, 1, 14, 15, 16))}
+
+# Where the digits under those stand, between the guard bars and outside them:
+# each run of them as (from, to, how it is placed, the point it is placed at),
+# the point in half modules from the first bar.
+GUARDED_DIGITS = {
+    'ean13': ((0, 1, 'start', -18), (1, 7, 'end', 91), (7, 13, 'start', 101)),
+    'ean8': ((0, 4, 'end', 63), (4, 8, 'start', 73)),
+    'upca': ((0, 1, 'start', -18), (1, 6, 'end', 91), (6, 11, 'start', 101),
+             (11, 12, 'start', 194)),
+    'upce': ((0, 1, 'start', -18), (1, 7, 'centre', 51), (7, 8, 'start', 106))}
+
+# The module width from which those digits print in font E, OCR-B, rather than
+# font A, by head resolution. The manual gives them for ^BU, and a 203 dpi
+# printer kept to its 3 for the whole family.
+OCR_MODULE = {203: 3, 300: 5, 600: 9}
+
 # Symbologies whose module width is ^BY's w rather than a magnification the
 # command carries itself - which is exactly those whose own command has no w
 # in it. They write ^BY; the rest write their magnification in the command
