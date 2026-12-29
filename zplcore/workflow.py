@@ -129,6 +129,31 @@ def build_template_upload(document, device, name) -> str:
         document.stored_format = saved
 
 
+def handler_first(document, decide, ask):
+    """An `ask` for reconcile_dpi that puts the question to a program
+    embedding the window before anyone else: `decide(document_dpi,
+    printer_dpi, assumed)` is DocumentHandler.resolution_differs, and `ask`
+    the window's own question, asked when that gives None.
+
+    While `decide` runs the document carries its own resolution, which a
+    document just parsed does not yet, and 'handled' leaves it with that.
+    """
+    def asked(old, printer_dpi, assumed, w_in, h_in):
+        before, document.dpi = document.dpi, old
+        answer = decide(old, printer_dpi, assumed)
+        if answer == 'handled':
+            return answer
+        document.dpi = before
+        if answer is None:
+            return ask(old, printer_dpi, assumed, w_in, h_in)
+        if answer not in ('rescale', 'keep'):
+            raise ValueError(f"resolution_differs gave {answer!r}, not "
+                             f"'rescale', 'keep', 'handled' or None")
+        return answer
+
+    return asked
+
+
 def reconcile_dpi(document, printer_dpi, ask, file_dpi=_FROM_DOCUMENT):
     """Settle a design against a printer resolution it was not drawn for.
 
@@ -138,7 +163,9 @@ def reconcile_dpi(document, printer_dpi, ask, file_dpi=_FROM_DOCUMENT):
     ask the same question.
 
     `ask(old_dpi, printer_dpi, assumed, w_in, h_in)` returns 'rescale', 'keep'
-    or 'cancel'. Returns a note for the status bar when it rescaled, else None.
+    or 'cancel' - or, from a program embedding the window (handler_first),
+    'handled', which leaves the document at its own resolution. Returns a note
+    for the status bar when it rescaled, else None.
     """
     if file_dpi is _FROM_DOCUMENT:
         old, assumed = document.dpi, False
@@ -168,6 +195,11 @@ def reconcile_dpi(document, printer_dpi, ask, file_dpi=_FROM_DOCUMENT):
         document.dpi = printer_dpi
         document.sync_to_dpi()
         return f"rescaled from {old} to {printer_dpi} dpi"
+
+    if answer == 'handled':
+        # Not this printer's, but settled at the resolution it does have
+        document.sync_to_dpi()
+        return None
 
     # Keep Dots and Cancel both leave the dots alone; the document still
     # belongs to this printer now, so it is stamped either way.

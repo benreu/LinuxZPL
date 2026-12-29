@@ -18,11 +18,13 @@ Each frontend runs in its own process, as in conformance_driver.py.
 """
 
 import argparse
+import gc
 import json
 import os
 import shutil
 import sys
 import tempfile
+import weakref
 from pathlib import Path
 
 from PIL import Image
@@ -32,6 +34,8 @@ sys.path.insert(0, str(ROOT))
 import _isolate  # a throwaway settings file, before any frontend is imported
 from zplcore import helpdocs, workflow
 from zplcore.embedding import DocumentHandler
+from zplcore.history import History
+from zplcore.model import Document
 
 LABEL_ZPL = "^XA\n^FO20,20^A0N,30,30^FDFrom a file^FS\n^XZ\n"
 TEXT_ZPL = "^XA\n^FO20,20^A0N,30,30^FDFrom text^FS\n^FO20,80^GB100,50,3^FS\n^XZ\n"
@@ -60,6 +64,9 @@ class QtUI:
     def title(self):
         return self.window.windowTitle()
 
+    def document(self):
+        return self.window.document
+
     def elements(self):
         return self.window.document.elements
 
@@ -71,6 +78,9 @@ class QtUI:
 
     def undo(self):
         self.window.on_undo()
+
+    def redo(self):
+        self.window.on_redo()
 
     def new(self):
         self.window.on_new()
@@ -135,6 +145,14 @@ class QtUI:
         dialogs.QFileDialog = Chooser
         return asked
 
+    def stub_dpi_question(self):
+        """The window's own resolution question, answered Keep Dots; what it
+        was asked, in a list."""
+        from qtui import dialogs
+        asked = []
+        dialogs.ask_dpi_rescale = lambda parent, *a: asked.append(a) or 'keep'
+        return asked
+
     def stub_warnings(self):
         """The text of each warning shown from now on, in a list."""
         from qtui import dialogs
@@ -159,6 +177,9 @@ class GtkUI:
     def title(self):
         return self.window.get_title()
 
+    def document(self):
+        return self.window.design_canvas.document
+
     def elements(self):
         return self.window.design_canvas.document.elements
 
@@ -170,6 +191,9 @@ class GtkUI:
 
     def undo(self):
         self.window.on_undo()
+
+    def redo(self):
+        self.window.on_redo()
 
     def new(self):
         self.window.on_new_clicked()
@@ -243,6 +267,19 @@ class GtkUI:
 
         Gtk.FileChooserDialog.run = run
         Gtk.FileChooserDialog.get_filename = lambda dialog: ui.pick
+        return asked
+
+    def stub_dpi_question(self):
+        """The window's own resolution question, answered Keep Dots; what it
+        was asked, in a list."""
+        from gi.repository import Gtk
+        asked = []
+
+        def run(dialog):
+            asked.append(dialog.props.text)
+            return Gtk.ResponseType.NO
+
+        Gtk.MessageDialog.run = run
         return asked
 
     def stub_warnings(self):
@@ -418,6 +455,262 @@ def session(ui, check):
           ui.title() == workflow.window_title(w.current_filepath), ui.title())
     ui.add_text()
     check("and the old handler hears nothing more", not h.take())
+    w.unsaved_changes = False
+
+
+class Historian(DocumentHandler):
+    """A handler that keeps a note of its own beside each undo entry, and can
+    tidy the label as an entry is recorded."""
+
+    def __init__(self, window):
+        self.window = window
+        self.events = []
+        self.tidy = None
+
+    def opened(self, filepath):
+        self.events.append(('opened', None))
+
+    def recording(self, entry):
+        self.events.append(('recording', entry, self.window.history.current))
+        if self.tidy:
+            self.tidy()
+
+    def restored(self, entry):
+        self.events.append(('restored', entry))
+
+    def history_started(self, entry):
+        self.events.append(('started', entry))
+
+    def take(self):
+        events, self.events = self.events, []
+        return events
+
+
+def history_session(ui, check):
+    """Undo entries a program can keep state beside, and another document of
+    the same label put on the canvas."""
+    w = ui.window
+    folder = tempfile.mkdtemp(prefix='linuxzpl-history-')
+    path = os.path.join(folder, 'label.zpl')
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(LABEL_ZPL)
+    h = Historian(w)
+    w.set_document_handler(h)
+
+    w.load_zpl_file(path)
+    events = h.take()
+    first = w.history.current
+    check("a load starts the history afresh, before opened",
+          events == [('started', first), ('opened', None)], events)
+
+    # --- entries -----------------------------------------------------------
+    h.tidy = lambda: setattr(ui.elements()[0], 'x', 77)
+    ui.add_text()
+    h.tidy = None
+    events = h.take()
+    second = w.history.current
+    check("a change is announced once, before it is recorded, with the entry "
+          "it becomes", events == [('recording', second, first)]
+          and second is not first, events)
+    check("the history lists the entry before it", w.history.undo == [first],
+          w.history.undo)
+    ui.undo()
+    events = h.take()
+    check("undo gives back the entry it goes to", events == [('restored', first)],
+          events)
+    check("and undoes what the handler did as it was recorded",
+          ui.elements()[0].x == 20 and len(ui.elements()) == 1,
+          ui.elements()[0].x)
+    ui.redo()
+    events = h.take()
+    check("redo gives back the same entry", events == [('restored', second)],
+          events)
+    check("and brings back what the handler did",
+          ui.elements()[0].x == 77 and len(ui.elements()) == 2,
+          ui.elements()[0].x)
+    ui.redo()
+    check("redo with nothing to redo says nothing", not h.take())
+    beside = weakref.WeakKeyDictionary({first: 'first', second: 'second'})
+    ui.undo()
+    del second, events
+    h.take()
+    ui.add_text()
+    h.take()
+    gc.collect()
+    check("what is kept beside an entry in a WeakKeyDictionary goes when a "
+          "new change discards it", list(beside.values()) == ['first'],
+          list(beside.values()))
+
+    # --- another document of the same label ----------------------------------
+    ui.show_panel()
+    shown, its_history = ui.document(), w.history
+    ui.select(ui.elements()[0])
+    w.save_zpl_file(path, ui.to_zpl())
+    depth = len(its_history.undo)
+    ui.type_in_id_box("pending")
+    h.take()
+    other = Document(600, 900, dpi=300)
+    other.add_text_element("Other")
+    before = History(other.snapshot())
+    other.add_text_element("Another")
+    given = History(other.snapshot(), undo=[before.current])
+    w.show_document(other, given)
+    events = h.take()
+    check("show_document records a pending edit for the document it replaces",
+          [e[0] for e in events] == ['recording']
+          and len(its_history.undo) == depth + 1
+          and shown.elements[0].element_id == "pending", events)
+    check("and puts the other on the canvas with the history given",
+          ui.document() is other and w.history is given)
+    check("still the same label: its file and unsaved flag are kept",
+          w.current_filepath == path and w.unsaved_changes,
+          (w.current_filepath, w.unsaved_changes))
+    check("the document's own resolution is left alone", other.dpi == 300,
+          other.dpi)
+    ui.undo()
+    events = h.take()
+    check("undo goes back through the history given",
+          events == [('restored', before.current)] and len(ui.elements()) == 1,
+          (events, len(ui.elements())))
+
+    w.unsaved_changes = False
+    w.show_document(shown, its_history)
+    check("the first comes back with its own history, and an unsaved flag "
+          "that is off stays off", ui.document() is shown
+          and w.history is its_history and not w.unsaved_changes)
+    ui.undo()
+    check("which undoes the edit that was pending",
+          not ui.elements()[0].element_id, ui.elements()[0].element_id)
+    h.take()
+    w.show_document(other)
+    check("without a history it gets a fresh one, and no hook is called",
+          not w.history.undo and not w.history.redo and not h.take())
+    ui.spin()
+    w.set_document_handler(None)
+    ui.undo()
+    w.unsaved_changes = False
+
+
+class Resolver(Historian):
+    """A handler that answers the resolution question, with an answer or by
+    calling something that gives one."""
+
+    answer = None
+
+    def resolution_differs(self, document_dpi, printer_dpi, assumed):
+        self.events.append(('differs', document_dpi, printer_dpi, assumed))
+        return self.answer() if callable(self.answer) else self.answer
+
+
+def resolution_session(ui, check):
+    """A label drawn for another resolution than the printer's."""
+    w = ui.window
+    own = ui.stub_dpi_question()
+    h = Resolver(w)
+    w.set_document_handler(h)
+    printer_before = w.printer_dpi
+    w.printer_dpi = 203
+    drawn = "^XA^PW600^LL900\n^FXDESIGNER_DPI:300\n^FO60,60^A0N,30,30^FDx^FS\n^XZ"
+
+    def state():
+        doc = ui.document()
+        return doc.dpi, doc.label_width, doc.elements[0].x
+
+    def differs():
+        return [e for e in h.take() if e[0] == 'differs']
+
+    # --- loading -----------------------------------------------------------
+    w.load_text(drawn)
+    asked = differs()
+    check("a load asks the handler about the resolution, then, given None, "
+          "asks its own question", asked == [('differs', 300, 203, False)]
+          and len(own) == 1, (asked, own))
+    own.clear()
+    h.answer = 'rescale'
+    w.load_text(drawn)
+    check("'rescale' rescales, an unsaved change",
+          state() == (203, 406, 41) and w.unsaved_changes, state())
+    h.answer = 'keep'
+    w.load_text(drawn)
+    check("'keep' keeps the dots, for this printer",
+          state() == (203, 600, 60) and not w.unsaved_changes, state())
+    h.answer = 'handled'
+    w.load_text(drawn)
+    check("'handled' leaves the label at its own resolution",
+          state() == (300, 600, 60) and not w.unsaved_changes, state())
+    check("none of them brings the window's own question", not own, own)
+    h.take()
+    w.load_text(TEXT_ZPL)
+    w.printer_dpi = 300
+    w.load_text(TEXT_ZPL)
+    asked = differs()
+    check("a label that does not say is assumed to be 203 dpi",
+          asked == [('differs', 203, 300, True)], asked)
+    w.printer_dpi = 203
+
+    # --- the handler shows another document from the question ----------------
+    def swap():
+        w.show_document(other, its_history)
+        return 'handled'
+
+    ui.show_panel()
+    w.load_text(TEXT_ZPL)
+    ui.select(ui.elements()[0])
+    ui.type_in_id_box("the last label's")
+    other = Document(406, 609, dpi=203)
+    other.add_text_element("Drawn for 203")
+    its_history = History(other.snapshot())
+    h.answer = swap
+    h.take()
+    loaded = w.load_text(drawn)
+    events = [e[0] for e in h.take()]
+    check("a document shown from the question is the label loaded",
+          loaded and ui.document() is other and w.history.current is not None
+          and not w.unsaved_changes)
+    check("and an edit pending in the last label is not recorded into it",
+          events == ['differs', 'started', 'opened'], events)
+
+    # --- the printer's resolution changes ------------------------------------
+    h.answer = 'handled'
+    w.apply_label_settings(900, 1200, 300, 3.0, 4.0)
+    check("a label left at its own resolution takes the size typed in inches",
+          (other.dpi, other.label_width, other.label_height) == (203, 609, 812),
+          (other.dpi, other.label_width, other.label_height))
+    w.printer_dpi = 203
+    big = Document(1200, 1800, dpi=300)
+    big.add_text_element("Drawn for 300")
+    big.transform.home = (15, 15)
+    big_history = History(big.snapshot())
+
+    def show_big():
+        w.show_document(big, big_history)
+        return 'handled'
+
+    h.answer = show_big
+    typed = other.transform.copy()
+    home = other.transform.home
+    w.apply_label_settings(900, 1200, 300, 3.0, 4.0, typed)
+    check("a document shown from the question takes the size, as one entry",
+          ui.document() is big and w.history is big_history
+          and (big.label_width, big.label_height) == (900, 1200)
+          and len(big_history.undo) == 1,
+          (big.label_width, big.label_height, len(big_history.undo)))
+    check("and keeps its own label home when none was typed",
+          big.transform.home == (15, 15), big.transform.home)
+    w.printer_dpi = 203
+    w.show_document(other, its_history)
+    typed = other.transform.copy()
+    typed.home = (9, 9)
+    w.apply_label_settings(900, 1200, 300, 3.0, 4.0, typed)
+    check("a label home typed there goes to the document shown, not the one "
+          "it replaced", big.transform.home == (9, 9)
+          and other.transform.home == home,
+          (big.transform.home, other.transform.home))
+    check("still without the window's own question", not own, own)
+    w.set_document_handler(None)
+    w.printer_dpi = printer_before
+    w.unsaved_changes = False
+    ui.new()
     w.unsaved_changes = False
 
 
@@ -624,6 +917,8 @@ def main():
                        'detail': "" if ok else repr(detail)[:300]})
 
     session(ui, check)
+    history_session(ui, check)
+    resolution_session(ui, check)
     extras_session(ui, check)
     json.dump({'frontend': args.frontend, 'checks': checks}, sys.stdout)
 

@@ -164,6 +164,7 @@ class DesignCanvas(QWidget):
         self.move_origin = None
         self._drag_delta = None
         self.last_click_element = None
+        self._nudge_changed = False
         self.band_origin = self.band_now = None
         self._sync_size()
         self.update()
