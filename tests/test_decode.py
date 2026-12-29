@@ -98,11 +98,9 @@ for level in "LMQH":
           f"^XA^PW600^LL600^FO20,20^BQ,2,6,{level}^FDMM,ALEVEL{level}^FS^XZ",
           f"LEVEL{level}", 'QRCode')
 
-# A turned symbol is the same symbol: the preview rotates the drawn panel, so
-# a quarter turn that lost a row or a column would show up here and nowhere
-# else.
+# The letter moves a QR code and never turns it, so it reads at every one.
 for facing in "NRIB":
-    reads(f"a symbol turned {facing} still reads",
+    reads(f"a QR code whose letter is {facing} still reads",
           f"^XA^PW600^LL600^FO20,20^BQ{facing},2,6^FDMM,ATURN{facing}^FS^XZ",
           f"TURN{facing}", 'QRCode')
 

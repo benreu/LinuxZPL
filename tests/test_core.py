@@ -2292,9 +2292,10 @@ check("and a height exactly when its size is not its grid alone",
           and zpl_symbology.HEIGHT_UNIT[name] is None],
       [(n, f['height']) for n, f in BARCODE_FEATURES.items()
        if f['height'] is None])
-check("a symbology offers an orientation row exactly when its command has an o",
-      [name for name, feat in BARCODE_FEATURES.items() if feat['orientation']]
-      == [name for name in BARCODE_FEATURES if zpl_symbology.varies(name, 'o')],
+check("a symbology offers an orientation row exactly when its command has an o "
+      "- but for ^BQ, whose o turns nothing",
+      [n for n, f in BARCODE_FEATURES.items()
+       if f['orientation'] != zpl_symbology.varies(n, 'o')] == ['qr'],
       [n for n, f in BARCODE_FEATURES.items()
        if f['orientation'] != zpl_symbology.varies(n, 'o')])
 check("and only MaxiCode offers the GS, RS and EOT buttons",
@@ -3949,11 +3950,94 @@ check("the field data round-trips byte for byte, switches and all",
 
 check("a defaulted ^BQ writes only what it must",
       BarcodeElement(1, 2, barcode_value='x', symbology='qr',
-                     module_width=2).to_zpl().split(chr(10))[1] == '^BQ,2,2',
+                     module_width=2).to_zpl().split(chr(10))[2] == '^BQ,2,2',
       BarcodeElement(1, 2, barcode_value='x', symbology='qr',
                      module_width=2).to_zpl().replace(chr(10), ' '))
-check("^BQ carries no ^BY, whose module width it would not be drawn at",
-      '^BY' not in BarcodeElement(0, 0, barcode_value='x', symbology='qr').to_zpl())
+check("a ^BQ's ^BY names no module width, which it would not be drawn at",
+      '^BY,,1\n' in BarcodeElement(0, 0, barcode_value='x', symbology='qr').to_zpl())
+
+# Where a QR code goes, off a 203 dpi printer that drew it into its memory. It
+# moves an ^FO's by one dot less than ^BY's height, down the field's own frame,
+# and leaves room at the right of it and, for an ^FT, below, that fills it out
+# to a multiple of 8 modules. It never turns the code itself. (left, top) of the 84 dot code from the point.
+_QR_AT = {('FO', ''): {'N': (0, 29), 'R': (0, 0), 'I': (0, 0), 'B': (29, 0)},
+          ('FT', ''): dict.fromkeys('NRIB', (0, -95)),
+          ('FO', ',1'): {'N': (-96, 29), 'R': (-125, 0), 'I': (-96, 0),
+                         'B': (-96, 0)},
+          ('FT', ',1'): dict.fromkeys('NRIB', (-96, -95))}
+
+def _qr_at(origin, module=4, by='^BY2,3,30', data='QA,HELLO', turn='N',
+           at=(250, 250)):
+    """(element, its corner from the point, the preview's ink from it)"""
+    page = (f"^XA^PW600^LL600{by}^{origin[0]}{at[0]},{at[1]}{origin[1]}"
+            f"^BQ{turn},2,{module}^FD{data}^FS^XZ")
+    element = zpl_parser.parse_zpl(page)[0].elements[0]
+    ink = ImageOps.invert(ZPLRenderer(600, 600).render(page).convert('L')).getbbox()
+    return (element, (element.x - at[0], element.y - at[1]),
+            (ink[0] - at[0], ink[1] - at[1]))
+
+_got, _kept = [], []
+for _origin, _turns_at in _QR_AT.items():
+    for _turn, _want in _turns_at.items():
+        _el, _core, _ink = _qr_at(_origin, turn=_turn)
+        if not (_core == _ink == _want and _el.width == 84):
+            _got.append((_origin, _turn, _core, _ink, _want))
+        _out = _el.to_zpl()
+        if (f"^{_origin[0]}250,250{_origin[1]}\n" not in _out
+                or f"^BQ{_turn},2,4\n" not in _out
+                or ('^BY,,30\n' in _out) != (_origin[0] == 'FO')):
+            _kept.append((_origin, _turn, _out))
+check("a QR code goes where a printer puts it, at every turn and justification",
+      not _got, _got)
+check("and a save keeps its point and its letter, with the ^BY height that "
+      "places it", not _kept, _kept)
+# The same at other sizes and heights: 1, 2, 5, 6 and 7 dots a module, and a
+# longer value's 41 modules, which leave 7 clear and not 3
+_long_qr = 'QA,' + 'LONGER DATA 0123456789 ' * 4
+_got = [(_what, _qr_at(_origin, **_how)[1:], _want)
+        for _what, _origin, _how, _want in (
+            ('^BY height 1', ('FO', ''), dict(by='^BY2,3,1'), (0, 0)),
+            ('^BY height 100', ('FO', ''), dict(by='^BY2,3,100', at=(9, 9)), (0, 99)),
+            ('no ^BY at all', ('FO', ''), dict(by=''), (0, 9)),
+            ('a ^BY with no height', ('FO', ''), dict(by='^BY3'), (0, 9)),
+            ('1 dot', ('FT', ''), dict(module=1), (0, -23)),
+            ('2 dots', ('FT', ''), dict(module=2), (0, -47)),
+            ('5 dots', ('FT', ''), dict(module=5), (0, -119)),
+            ('7 dots', ('FT', ''), dict(module=7), (0, -167)),
+            ('long, ^FT', ('FT', ''), dict(data=_long_qr), (0, -191)),
+            ('long, right', ('FO', ',1'), dict(data=_long_qr), (-192, 29)))]
+check("whatever its size and the height ^BY last set",
+      all(core == ink == want for _w, (core, ink), want in _got), _got)
+
+# Only the place turns. The letter is kept, and a ^BQ that leaves it out takes
+# ^FW's, which a printer placed it by.
+_inks = {_turn: ZPLRenderer(300, 300).render(
+    f"^XA^FT100,200^BQ{_turn},2,4^FDQA,HELLO^FS^XZ").tobytes() for _turn in 'NRIB'}
+check("a QR code is drawn upright whatever its letter, as printed",
+      len(set(_inks.values())) == 1
+      and all(geometry.barcode_layout(_qr_at(('FO', ''), turn=_turn)[0])['angle']
+              == 0 for _turn in 'NRIB'))
+check("so the editors offer no turn for one",
+      not zpl_model.BARCODE_FEATURES['qr']['orientation'])
+
+# A new one has no ^BY height to answer to, so it says 1, which puts the code
+# on its ^FO wherever it is dragged. One dragged closer to the top than its own
+# height allows does the same, rather than writing an ^FO above the label.
+_qr_new = Document(812, 1218, dpi=203).add_barcode_element()
+_qr_new.symbology = 'qr'; _qr_new.sync_box(); _qr_new.x, _qr_new.y = 30, 0
+check("a new QR code is written at the place it is drawn",
+      _qr_new.to_zpl().startswith('^FO30,0\n^BY,,1\n'), _qr_new.to_zpl())
+for _turn, _where in (('N', (40, 5)), ('B', (5, 40))):
+    _el = _qr_at(('FO', ''), turn=_turn)[0]
+    _el.x, _el.y = _where
+    _back = zpl_parser.parse_zpl(f"^XA{_el.to_zpl()}^XZ")[0].elements[0]
+    check(f"one opened at {_turn} and dragged to the edge stays where it is put",
+          '-' not in _el.to_zpl().split('^FD')[0]
+          and (_back.x, _back.y) == _where, _el.to_zpl())
+_el = _qr_at(('FO', ''))[0]
+_el.x += 7; _el.y += 11
+check("and one moved by hand keeps the file's ^BY height",
+      _el.to_zpl().startswith('^FO257,261\n^BY,,30\n'), _el.to_zpl())
 
 check("a QR code resized by a handle stays square",
       _qr_square() == (True, True), _qr_square())
@@ -7947,7 +8031,7 @@ check("the preview draws the border where the model has it",
       _preview_ink("^XA^GB100,80,4^FS^XZ", 200, 200))
 
 # Page 127's spelling: an omitted coordinate is 0, not a reason to drop the field
-_qr = zpl_parser.parse_zpl("^XA^FO,20,20^BQ,2,10^FDMM,Atest^FS^XZ")[0]
+_qr = zpl_parser.parse_zpl("^XA^BY,,1^FO,20,20^BQ,2,10^FDMM,Atest^FS^XZ")[0]
 check("^FO,20,20 opens a field at 0,20",
       len(_qr.elements) == 1 and isinstance(_qr.elements[0], BarcodeElement)
       and (_qr.elements[0].x, _qr.elements[0].y) == (0, 20),
@@ -8565,7 +8649,7 @@ check("the preview draws a MicroPDF417 for real, where the canvas does",
 
 check("the preview draws a QR code for real, at the magnification the command gives",
       _preview_ink("^XA^PW400^LL400^FO50,50^BQ,2,4^FDMM,AAC-42^FS^XZ", 400, 400)
-      == (50, 50, 21 * 4, 21 * 4),
+      == (50, 50 + 9, 21 * 4, 21 * 4),
       _preview_ink("^XA^PW400^LL400^FO50,50^BQ,2,4^FDMM,AAC-42^FS^XZ", 400, 400))
 
 check("but the preview draws ^B3 for real, the same as the canvas would",
@@ -14491,7 +14575,7 @@ _paztec = BarcodeElement(symbology='aztec')
 _p128 = BarcodeElement(symbology='code128')
 _pmaxi = BarcodeElement(symbology='maxicode')
 check("shared rows: a QR code has no bar height to share with a Code 128",
-      _pkeys([_pqr, _p128]) == ['module_width', 'orientation', 'reverse_print'],
+      _pkeys([_pqr, _p128]) == ['module_width', 'reverse_print'],
       _pkeys([_pqr, _p128]))
 check("shared rows: a MaxiCode has neither module width nor orientation",
       _pkeys([_pmaxi, _p128]) == ['reverse_print'], _pkeys([_pmaxi, _p128]))
