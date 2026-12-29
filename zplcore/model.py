@@ -1659,7 +1659,8 @@ class BarcodeElement(DesignElement):
         return zpl_fields.decode_hex(self.barcode_value, self.hex_indicator)
 
     def encoded_value(self) -> str:
-        """What the interpretation line shows.
+        """The value as the interpretation line gives it, less any start and
+        stop characters the line has round it (text_line).
 
         Usually the data the symbol carries, but not always: several
         symbologies carry a check digit whether or not one is asked for, and
@@ -1721,8 +1722,10 @@ class BarcodeElement(DesignElement):
             # LOGMARS is Code 39 with a check digit that is not optional and
             # lower case folded up, which is what the manual means by
             # "lowercase letters in the ^FD string are converted".
-            value = value.upper()
+            value = code39.normalize(value)
             return value + code39.mod43_check_digit(value)
+        if symbology == 'code39':
+            value = code39.normalize(value)
         if self.check_digit:
             value += (code39.mod43_check_digit(value) if symbology == 'code39'
                       else code128.ucc_check_digit(value))
@@ -2101,8 +2104,12 @@ class BarcodeElement(DesignElement):
         return self.takes_font() and bool(self.font) and self.mode != 'D'
 
     def text_line(self) -> str:
-        """What the interpretation line says, as it prints."""
-        return self.encoded_value()
+        """What the interpretation line says, as it prints: a Code 39's with
+        its start and stop characters, which a LOGMARS's goes without."""
+        value = self.encoded_value()
+        if self.symbology == 'code39':
+            return f"*{value}*"
+        return value
 
     def _text_piece(self, text: str = '') -> BarcodeText:
         code, height, width = self.text_font()

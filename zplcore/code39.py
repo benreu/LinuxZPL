@@ -33,6 +33,13 @@ _TABLE = {
 _START_STOP = (1, 2, 1, 1, 2, 1, 2, 1, 1)  # the '*' character
 
 
+def normalize(data: str) -> str:
+    """The characters the symbol carries: lower case as capitals, and anything
+    Code 39 has no pattern for left out - a start or stop * typed into the
+    data with the rest, since those are added whatever the data has."""
+    return ''.join(char for char in data.upper() if char in _TABLE)
+
+
 def mod43_check_digit(data: str) -> str:
     """The Mod-43 check character for a Code 39 value.
 
@@ -55,7 +62,7 @@ def encode(data: str) -> list:
     narrow inter-character gap - one more space - separates every pair of
     them, the start and stop characters included.
     """
-    patterns = ([_START_STOP] + [_TABLE.get(ch, _TABLE[' ']) for ch in data.upper()]
+    patterns = ([_START_STOP] + [_TABLE[char] for char in normalize(data)]
                 + [_START_STOP])
     mods = list(patterns[0])
     for pattern in patterns[1:]:
