@@ -2098,6 +2098,34 @@ for bl_module, bl_in in zip((1, 2, 3, 4), (10, 21, 31, 42)):
 check("the GTK canvas draws another symbology's line in the printer's own "
       "font, where it prints", not bl_off, bl_off)
 
+# An EAN-13's digits among its guard bars, the first of them left of the bars:
+# font A twice over at 2 dots a module, and font E at 3
+bl_off = []
+for bl_module, bl_first, bl_feet in ((2, -18, 58), (3, -27, 67)):
+    bl_el = bl_parser.parse_zpl(
+        f"^XA^PW600^LL400^FO100,100^BY{bl_module}^BEN,40,Y,N"
+        "^FD123456789012^FS^XZ")[0].elements[0]
+    bl_surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 600, 400)
+    bl_ctx = cairo.Context(bl_surface)
+    bl_ctx.set_source_rgb(1, 1, 1)
+    bl_ctx.paint()
+    canvas._draw_barcode_element(bl_ctx, bl_el, False)
+    bl_surface.flush()
+    bl_page = BlImage.frombuffer(
+        'RGBA', (600, 400), bytes(bl_surface.get_data()), 'raw', 'BGRA',
+        bl_surface.get_stride(), 1).convert('L').point(
+        lambda v: 255 if v < 90 else 0)
+    bl_line = bl_page.getbbox()
+    # The second bar, a guard bar, is one module wide two modules in
+    bl_bar = bl_page.crop((100 + 2 * bl_module, 100, 100 + 3 * bl_module,
+                           153)).getextrema()
+    if not (bl_first - 1 <= bl_line[0] - 100 <= bl_first + 6
+            and bl_line[2] - 100 == 95 * bl_module
+            and abs(bl_line[3] - 100 - bl_feet) <= 1 and bl_bar == (255, 255)):
+        bl_off.append((bl_module, bl_line, bl_bar))
+check("the GTK canvas draws an EAN-13's digits and guard bars where they print",
+      not bl_off, bl_off)
+
 # --- a field whose ^FT leaves a coordinate out follows as the canvas paints -
 # The Qt half is in test_core. Whatever edits the field before it, the
 # follower catches up in on_draw, where the printer will put it.

@@ -2358,11 +2358,11 @@ check("its own Mod-10 check digit is added before the even-length padding",
 # UPC/EAN Extension: a 2-digit or 5-digit add-on, no check digit at all.
 ext2 = BarcodeElement(0, 0, 60, '05', symbology='upcean_extension')
 check("two digits stay a two-digit extension",
-      ext2.encoded_value() == '05' and sum(ext2.modules()) == 21,
+      ext2.encoded_value() == '05' and sum(ext2.modules()) == 20,
       (ext2.encoded_value(), sum(ext2.modules())))
 ext5 = BarcodeElement(0, 0, 60, '12345', symbology='upcean_extension')
 check("five digits are a five-digit extension",
-      ext5.encoded_value() == '12345' and sum(ext5.modules()) == 48,
+      ext5.encoded_value() == '12345' and sum(ext5.modules()) == 47,
       (ext5.encoded_value(), sum(ext5.modules())))
 check("the extension's own default prints its line above the bars, not below",
       BarcodeElement(0, 0, 60, '05', symbology='upcean_extension').text_above,
@@ -4325,12 +4325,15 @@ for symbology, value in (('code128', '12345'), ('code39', 'AB'),
     mods = el.modules()
     # What the three sinks used to compute for themselves, from the widths.
     # A symbology whose line prints above the bars - the UPC/EAN extension -
-    # starts them that far down, which is the offset barcode_layout applies.
+    # starts them that far down, which is the offset barcode_layout applies. An
+    # EAN-13's guard bars, its first, middle and last two, are 13 dots longer.
     top = el.text_height() if el.text_above else 0
+    guards = (0, 1, 14, 15, 28, 29) if symbology == 'ean13' else ()
     expected, x = [], 0
     for index, width in enumerate(mods):
         if index % 2 == 0 and width:
-            expected.append((x, top, width * 3, 60))
+            expected.append((x, top, width * 3,
+                             73 if index // 2 in guards else 60))
         x += width * 3
     check(f"{symbology}'s rects are the bars it always drew",
           layout['rects'] == expected,
@@ -13019,6 +13022,131 @@ check("Qt: a Code 128 with no ^A gains one when its Text Height changes, and "
       "not before",
       _shown == [18, (70, None, False), (27, None), (('0', 30, 30), True)],
       _shown)
+
+# A UPC or EAN's digits stand among guard bars that reach 13 dots past the rest,
+# the first and last outside them, in font A magnified by the module width and
+# from 3 dots a module in font E. Each run of them as (text, the x of its first
+# cell at module widths 1 to 4), with the bars that are the longer.
+_UPC_EAN = {
+    'an EAN-13': ('^BEN,40,Y,N', '123456789012', (0, 1, 14, 15, 28, 29), (
+        ('1', (-9, -18, -27, -36)), ('234567', (9, 19, 16, 62)),
+        ('890128', (50, 101, 151, 202)))),
+    'an EAN-8': ('^B8N,40,Y,N', '1234567', (0, 1, 10, 11, 20, 21), (
+        ('1234', (7, 15, 14, 46)), ('5670', (36, 73, 109, 146)))),
+    'a UPC-A': ('^BUN,40,Y,N,Y', '12345678901',
+                (0, 1, 2, 3, 14, 15, 26, 27, 28, 29), (
+        ('1', (-9, -18, -27, -36)), ('23456', (15, 31, 36, 82)),
+        ('78901', (50, 101, 151, 202)), ('2', (97, 194, 291, 388)))),
+    'a UPC-A not showing its check digit': (
+        '^BUN,40,Y,N,N', '12345678901', (0, 1, 2, 3, 14, 15, 26, 27, 28, 29), (
+        ('1', (-9, -18, -27, -36)), ('23456', (15, 31, 36, 82)),
+        ('78901', (50, 101, 151, 202)))),
+    'a UPC-E': ('^B9N,40,Y,N,Y', '1230000045', (0, 1, 14, 15, 16), (
+        ('0', (-9, -18, -27, -36)), ('123453', (7, 15, 16, 42)),
+        ('1', (53, 106, 159, 212))))}
+for _what, (_command, _data, _guards, _runs) in _UPC_EAN.items():
+    _off, _bars_off, _drawn_off = [], [], []
+    for _i, _module in enumerate((1, 2, 3, 4)):
+        _cell = ('E', 28, 15) if _module > 2 else ('A', 9 * _module, 5 * _module)
+        _field = (f"^FO100,100^BY{_module}^A0N,30,30{_command}^FD{_data}^FS")
+        _el = _barcode_of(_field)
+        _got = (_line_of(_el), _el.height, _el.x)
+        if _got != ([(text, *_cell, starts[_i], 44) for text, starts in _runs],
+                    40 + max(13, 4 + _cell[1]), 100):
+            _off.append((_module, _got))
+        _longer = tuple(i for i, rect in
+                        enumerate(geometry.barcode_layout(_el)['rects'])
+                        if rect[3] == 53)
+        if _longer != _guards or {r[3] for r in geometry.barcode_layout(_el)[
+                'rects']} != {40, 53}:
+            _bars_off.append((_module, _longer))
+        # Drawn there: the feet of the digits below the guard bars', at font A
+        # twice over and font E's, and the ends of the outermost
+        if _module in (2, 3):
+            _last, _starts = _runs[-1]
+            _step = 12 if _module == 2 else 20
+            _ends = (min(0, _runs[0][1][_i]),
+                     max(_el.width, _starts[_i] + _step * len(_last)))
+            _feet = 44 + (14 if _module == 2 else 23)
+            for _image in (_inked(_field, 600, 400), _canvas_ink(_el)):
+                _box = _image.getbbox()
+                if not (_ends[0] - 1 <= _box[0] - 100 <= _ends[0] + 6
+                        and _ends[1] - 12 <= _box[2] - 100 <= _ends[1] + 1
+                        and abs(_box[3] - 100 - _feet) <= 1):
+                    _drawn_off.append((_module, _box, _ends, _feet))
+    check(f"the digits of {_what} are in the font and the places they printed",
+          not _off, _off)
+    check(f"and {_what}'s guard bars are the ones that printed longer",
+          not _bars_off, _bars_off)
+    check(f"and the preview and the Qt canvas draw {_what} so",
+          not _drawn_off, _drawn_off)
+
+# With its digits over the bars, or none, the guard bars are as long, and the
+# digits are one line in font A at every module width
+_got = {}
+for _flags in ('Y,Y', 'N,N'):
+    for _module in (2, 3):
+        _el = _barcode_of(f"^FO100,100^BY{_module}^BEN,40,{_flags}"
+                          "^FD123456789012^FS")
+        _got[_flags, _module] = (_line_of(_el), _el.height, _bars_on_label(_el)[1:4:2])
+check("over the bars, an EAN-13's digits are one line",
+      _got == {('Y,Y', 2): ([('1234567890128', 'A', 18, 10, 17, -26)], 79,
+                            (100, 153)),
+               ('Y,Y', 3): ([('1234567890128', 'A', 27, 15, 25, -35)], 88,
+                            (100, 153)),
+               ('N,N', 2): ([], 53, (100, 153)),
+               ('N,N', 3): ([], 53, (100, 153))}, _got)
+
+# The ^FO and the ^FT name the ordinary bars, and a turn takes the guard bars
+# and the digits round with them
+_got = {}
+for _command in ('FO', 'FT'):
+    for _turn in 'NRIB':
+        _el = _barcode_of(f"^{_command}200,200^BY1^BE{_turn},40,Y,N"
+                          "^FD123456789012^FS")
+        _got[_command, _turn] = tuple(v - 200 for v in _bars_on_label(_el))
+check("an EAN-13's ^FO and ^FT name its bars less the guard bars' reach",
+      _got == {('FO', 'N'): (0, 0, 95, 53), ('FO', 'R'): (-13, 0, 40, 95),
+               ('FO', 'I'): (0, -13, 95, 40), ('FO', 'B'): (0, 0, 53, 95),
+               ('FT', 'N'): (0, -39, 95, 14), ('FT', 'R'): (-13, 0, 40, 95),
+               ('FT', 'I'): (-95, -13, 0, 40), ('FT', 'B'): (-39, -95, 14, 0)},
+      _got)
+
+# An extension's digits stand 4 dots over its bars, in font E from 3 dots a
+# module, twice over at the most; under them it is as every other symbology
+_got = {}
+for _data in ('12', '12345'):
+    _els = [_barcode_of(f"^FO100,100^BY{_module}^BSN,40,Y,Y^FD{_data}^FS")
+            for _module in (1, 2, 3, 4)]
+    _got[_data] = [(_el.symbol_size()[0], *_line_of(_el)[0][1:]) for _el in _els]
+check("an extension's digits are over its bars as they printed",
+      _got == {'12': [(20, 'A', 9, 5, 4, -11), (40, 'A', 18, 10, 8, -18),
+                      (60, 'E', 28, 15, 10, -27), (80, 'E', 28, 15, 20, -27)],
+               '12345': [(47, 'A', 9, 5, 8, -11), (94, 'A', 18, 10, 17, -18),
+                         (141, 'E', 28, 15, 20, -27),
+                         (188, 'E', 28, 15, 44, -27)]}, _got)
+_got = [_line_of(_barcode_of(f"^FO20,20^BY{_module}^BSN,40,Y,{_above}^FD12^FS"))
+        [0][1:4] for _module, _above in ((6, 'Y'), (9, 'Y'), (3, 'N'))]
+check("in font E twice over at the most, and in font A under them",
+      _got == [('E', 56, 30), ('E', 56, 30), ('A', 27, 15)], _got)
+
+# The manual gives the module width font E starts at by resolution
+_got = {}
+for _dpi in (203, 300, 600):
+    _el = _barcode_of("^FO20,20^BY1^BUN,40,Y,N,Y^FD12345678901^FS")
+    _el.dpi, _fonts = _dpi, ''
+    for _el.module_width in range(1, 11):
+        _fonts += _el.text_font()[0]
+    _got[_dpi] = _fonts.index('E') + 1
+check("a UPC-A's digits change font at the module width the manual gives",
+      _got == {203: 3, 300: 5, 600: 9}, _got)
+
+# A value that cannot be a UPC-E draws its placeholder, and what was typed
+_el = _barcode_of("^FO20,20^BY2^B9N,40,Y,N,Y^FD12345^FS")
+_el.barcode_value = '9999999999'
+_got = ([run[0] for run in _line_of(_el)], bool(_el.symbol_error))
+check("a UPC-E that cannot be built has one line of text",
+      len(_got[0]) == 1 and _got[1], _got)
 
 # --- printer_status: what the printer reports about itself -------------------
 # Every fixture below is either the ZPL manual's own worked example or a reply
