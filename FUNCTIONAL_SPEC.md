@@ -564,7 +564,7 @@ else, so a symbology that is not bars and spaces needs nothing from them.
 | `barcode_value` | `"123456789"` |
 | `bar_height` | 100 dots - the bars themselves |
 | `module_width` | 2 dots - and, for a matrix symbology, the magnification its own command carries instead of `^BY`'s w. An omitted one is the manual's default for the print resolution: 1 at 150 dpi, 2 at 200, 3 at 300, 6 at 600 |
-| `ratio` | 3.0 - the wide-to-narrow ratio Code 39 and Interleaved 2 of 5 draw their wide elements at; the other three are fixed-ratio and ignore it. A TLC39 carries its Code 39's in its own command, `^BT`'s r1, 2.0 when left out, and writes no `^BY` |
+| `ratio` | 3.0 - the wide-to-narrow ratio Code 39, LOGMARS, the 2 of 5s, Codabar, Code 11, MSI and Plessey draw their wide elements at (below); the rest are fixed-ratio and ignore it. A TLC39 carries its Code 39's in its own command, `^BT`'s r1, 2.0 when left out, and writes no `^BY` |
 | `micro_width`, `micro_height` | `2`, `4` - a TLC39's MicroPDF417 module width and row height in dots, `^BT`'s w2 and h2. What an omitted one means depends on the head - the manual's 2 and 4 up to 300 dpi, 4 and 8 at 600 - and they are always written |
 | `orientation` | none - `N` upright, `R` 90°, `I` 180°, `B` 270°. None is written as no letter; a letter the file leaves out is `^FW`'s (§8.3) |
 | `show_text` | true - whether the value prints as an interpretation line |
@@ -601,8 +601,10 @@ rotated:
 
 ```
 linear:  run = sum(module widths) × module_width,  stack = bar_height
+         a wide element is floor(module_width × ratio) dots
 grid:    run = columns × module_width,             stack = rows × module_width
-postal:  run = (2 × bars - 1) × module_width,      stack = bar_height
+postal:  run = bars × pitch,                       stack = bar_height
+         pitch = floor(2.5 × module_width) dots
 stacked: run = modules across × module_width,     stack = rows × bar_height
 dots:    MaxiCode's one size at the document's resolution - 28.14 mm across:
          225 × 213 dots at 203 dpi, 333 × 315 at 300, 665 × 630 at 600
@@ -611,12 +613,26 @@ box      = (run, above + stack + below) upright,  transposed rotated
            side of the bars, and 13 dots below for a UPC or EAN's guard bars
 ```
 
+**A wide element is a whole number of dots, rounded down** (`wide_dots()`):
+`^BY2,2.5` makes it 5, and so does `^BY2,2.7`. The manual's Table 12 says so
+and a printer did it at all 66 combinations read, though the manual's example
+beside the table rounds `^BY9,2.4`'s 21.6 up to 22. Two symbologies have an
+element of a third width. Code 11's `0`, `9` and `-` have one wide element where
+the other characters have two, and it is `floor(5 × module_width × ratio / 3)`
+dots, which at 3.0 makes every character as long as the rest. Plessey's
+terminator starts with a bar as wide as a wide and a narrow together.
+
 The postal codes are the one family that does not vary bar *width*. Every bar
-is one module wide with one module between them; what carries the data is how
-tall each bar is and where it sits, so `^BY`'s ratio means nothing to them.
-Their encoder returns each bar's top and bottom as a fraction of the symbol's
-height - `(0.0, 1.0)` a full bar, `(0.6, 1.0)` a short one - and the
-Intelligent Mail barcode uses four such extents rather than two.
+is one module wide and two and a half from the next, rounded down, and the gap
+after the last is part of the symbol: a printer centres the text and turns the
+bars with it counted in. What carries the data is how tall each bar is and
+where it sits. `^BY`'s ratio
+changes nothing in them, though the manual gives `^BZ` one. Their encoder
+returns each bar's top and bottom as a fraction of the symbol's height -
+`(0.0, 1.0)` a full bar, `(0.6, 1.0)` a short one - and the Intelligent Mail
+barcode uses four such extents rather than two. In dots (`bar_span()`) a short
+bar is two for every whole five of height, and an Intelligent Mail bar stops
+`floor(height / 3)` short of the edge it does not reach.
 
 A matrix symbology has no bar height at all - its size is its grid - so
 neither its own command nor `^BY` carries one, and the Bar Height row is not
@@ -1999,8 +2015,7 @@ instead, `e,e` for a symbol left out.
 Each command is on its own line. `^BY` must be emitted: without it the printer
 uses its own default module width of 2, which pins the barcode's physical size
 to the head resolution and makes it the one element that cannot be rescaled.
-Its ratio is written too, for Code 39 and Interleaved 2 of 5, when it is not
-the default 3.0.
+Its ratio is written too when it is not the default 3.0.
 
 **Field data holding `^` or `~` is written with them as `^FH` escapes** (`_5E`,
 `_7E`). Raw, a `^` ends the field and a `~` starts a control command even
@@ -2289,11 +2304,11 @@ the power-up module width of 2 and **printed at half the width the file asked
 for** (404 dots to 202), and a save wrote that back. Nothing was said either,
 because `^BY` is a command the model holds.
 
-The ratio is carried but not modelled for Code 128, EAN-13 and the UPC/EAN
-extension: ZPL states it has no effect on fixed-ratio symbologies, and all
-three are, so it changes nothing this designer draws for them. Code 39 and
-Interleaved 2 of 5 are not fixed-ratio, and it does change their own wide
-elements' width (§3.3). Either way it round-trips so that a file which gave
+The ratio is carried but not modelled for the fixed-ratio symbologies - Code
+128, Code 93, and the UPC and EAN family - since ZPL states it has no effect on
+them, nor for the postal codes, which a printer drew the same at any. In the
+others (`USES_RATIO`) it changes how wide the wide elements are (§3.3). Either
+way it round-trips so that a file which gave
 one does not lose it. `^BY`'s `h` is read but not written, because the
 height always goes on the barcode command itself and there is nowhere for the
 two to disagree - but for a QR code, below.
@@ -3992,14 +4007,21 @@ rather than requirements:
   fit either; the only other reading of "Standard 2 of 5" is the Matrix
   variant, whose start carries a wide *space*, and `^BJ` is explicit that
   "all of the information is contained in the bars".
-- **`^BP` Plessey is drawn at fixed proportions.** Every other ratio-bearing
-  symbology draws its wide elements at `^BY`'s ratio; Plessey's reference
-  rendering uses its own, and its terminator is a fixed pattern rather than
-  four more bits. The ratio round-trips but does not change the symbol.
+- **`^BP` Plessey and `^B1` Code 11 are drawn as a printer draws them, not as
+  BWIPP does.** BWIPP's Plessey has proportions of its own where the printer's
+  has `^BY`'s ratio, and its Code 11 has one width of wide element where the
+  printer's has two (§3.3). The bits and the characters are the same.
 - **Industrial and Standard 2 of 5, Code 11, MSI and Plessey are not read
   back by the test decoder**, which does not know them. Each was checked
-  module for module against BWIPP, the reference implementation, when it was
-  written - see `tests/test_decode.py`.
+  against BWIPP, the reference implementation, when it was written - see
+  `tests/test_decode.py` - and then bar for bar against a ZT410's.
+- **How wide a bar code's bars are was read off a ZT410 at 203 dpi**, in the
+  same way as where they go (below): nine symbologies at 18 combinations of
+  module width and ratio, Interleaved 2 of 5 at 66 more, and the postal codes
+  at module widths 1 to 10 and heights of 5 to 83 dots. Another resolution is
+  not checked, and the postal codes' spacing may follow it. A TLC39's Code 39
+  is still drawn with its wide bars rounded to the nearest dot (§3.3); the
+  printer rounds them some other way when its ratio does not come out whole.
 - **What a decoder calls a UPC or a Codabar is the decoder's, not the
   symbol's.** zxing-cpp 2.2.1 names a UPC-A `UPCA` and gives its twelve
   digits, hands a UPC-E back in its compressed eight-digit form, and reports
