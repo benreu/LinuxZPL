@@ -750,9 +750,9 @@ class TextElement(DesignElement):
     def face(self, default_font_path: Optional[str] = None) -> Optional[str]:
         """The font file this field is measured and drawn in, or None for
         none: its own, else the document's - with either it is written ^A@ -
-        else, sent as ^A0, font 0's stand-in (fonts.resident_face) - or, sent
-        as an ^A@ whose font is not installed here, the stand-in for that
-        (fonts.missing_face).
+        else, sent as ^A0, the face that draws font 0 (fonts.resident_face) -
+        or, sent as an ^A@ whose font is not installed here, the stand-in for
+        that (fonts.missing_face).
 
         The one spelling of that rule, which every measure and every drawing
         path asks rather than choosing a face for itself. A stand-in is
@@ -827,13 +827,19 @@ class TextElement(DesignElement):
         self.font_height = height
         self.font_width = self.natural_width(height, default_font_path, dpi)
 
+    def in_font0(self, default_font_path: Optional[str] = None) -> bool:
+        """Whether this field prints in the printer's own font 0, whose widths
+        are known a character at a time (font0), whatever face draws it."""
+        return isinstance(self.face(default_font_path), zpl_fonts.ResidentFace)
+
     def by_character(self, default_font_path: Optional[str] = None,
                      dpi: int = zpl_fonts.DEFAULT_DPI) -> bool:
         """Whether this field is laid out a character at a time: any ^FP
         direction but H, any gap between characters - which every bitmap
-        font has - and not only the whole string at once."""
+        font has - or font 0, and not only the whole string at once."""
         return (self.direction != 'H'
-                or bool(self.cell(default_font_path, dpi).row_gap))
+                or bool(self.cell(default_font_path, dpi).row_gap)
+                or self.in_font0(default_font_path))
 
     def character_layout(self, default_font_path: Optional[str] = None,
                          dpi: int = zpl_fonts.DEFAULT_DPI, text=None):
@@ -843,6 +849,8 @@ class TextElement(DesignElement):
         laid out with."""
         from . import textraster
         shown = self.text if text is None else text
+        if not shown and self.in_font0(default_font_path):
+            shown = " "         # a box to click on, as printed_width() gives
         cell = self.cell(default_font_path, dpi)
         gap = cell.spacing(self.direction)
         measure, _font = textraster.measurer(
@@ -871,23 +879,24 @@ class TextElement(DesignElement):
         ^A@ selects a downloaded TrueType, which is proportional - every glyph
         has its own advance - so the string has to be measured. Assuming fixed
         width there is what made "IIII" print far narrower and "WWWW" far
-        wider than the designer showed. ^A0 with no font file is measured the
-        same way in font 0's stand-in, and only where that is not installed
-        estimated as len(text) * font_width, which is two to four times what
-        font 0 prints. A resident bitmap font is a row of its magnified cells
-        with its own gap between them.
+        wider than the designer showed. ^A0 with no font file is the sum of
+        font 0's own character widths, read off a printer (font0). A resident
+        bitmap font is a row of its magnified cells with its own gap between
+        them.
         """
         shown = self.text if text is None else text
         font_path = self.face(default_font_path)
         cell = self.cell(default_font_path, dpi)
-        if cell.row_gap:
+        font0 = self.in_font0(default_font_path)
+        if cell.row_gap or font0:
             # A gap goes between characters, so they are measured one at a
             # time, as the printer places them - the same arithmetic the
-            # layout they are drawn from does.
+            # layout they are drawn from does. Font 0's widths are only known
+            # a character at a time.
             from . import textraster
             measure, _font = textraster.measurer(
                 font_path, cell.height, cell.width, cell.row_gap)
-            return max(1, round(measure(shown)))
+            return max(1, round(measure(shown or (" " if font0 else ""))))
         natural = self._measure(font_path, shown) if font_path else 0.0
         if natural <= 0:
             return max(1, len(shown) * self.font_width)
@@ -903,12 +912,15 @@ class TextElement(DesignElement):
         Top to bottom (^FPV) the width is the column's, which is its widest
         character; with a gap it is the characters' and the gaps between
         them, and only the characters scale with the font. A bitmap font can
-        only be a whole number of its base width, so the nearest is chosen.
+        only be a whole number of its base width, and font 0 rounds every
+        character to a dot, so for those the nearest is chosen.
         """
         shown = self.text if text is None else text
         font_path = self.face(default_font_path)
         if self.cell(default_font_path, dpi).baseline is not None:
             return self._bitmap_width_for(target_width, shown, dpi)
+        if self.in_font0(default_font_path):
+            return self._font0_width_for(target_width, shown, font_path)
         if self.direction == 'V' or self.char_gap:
             from . import textraster
             pieces = textraster.clusters(shown) or [" "]
@@ -930,6 +942,35 @@ class TextElement(DesignElement):
             # clamped 1 and ask for a font as wide as the whole box.
             return max(1, round(target_width / max(1, len(shown))))
         return max(1, round(target_width * max(1, self.font_height) / natural))
+
+    def _font0_width_for(self, target_width: int, shown: str,
+                         font_path: str) -> int:
+        """The font width whose font 0 characters, each a whole number of
+        dots, come nearest `target_width` - and of those that tie, the one
+        nearest where they would without the rounding."""
+        from . import textraster
+        pieces = textraster.clusters(shown) or [" "]
+        vertical = self.direction == 'V'
+        if not vertical:
+            target_width -= self.char_gap * (len(pieces) - 1)
+
+        def run(font_width):
+            measure, _font = textraster.measurer(font_path, self.font_height,
+                                                 font_width)
+            widths = [measure(piece) for piece in pieces]
+            return max(widths) if vertical else sum(widths)
+
+        # Wide enough that rounding to the dot is lost in it
+        wide = 10000
+        natural = run(wide)
+        if natural <= 0:
+            return max(1, round(target_width / len(pieces)))
+        guess = target_width * wide / natural
+        # Half a dot a character either way moves the width no further than
+        # this, the narrowest character being 5/54 of it
+        near = range(max(1, int(guess) - 6), max(1, int(guess) + 7) + 1)
+        return min(near, key=lambda width: (abs(run(width) - target_width),
+                                            abs(width - guess)))
 
     def _bitmap_width_for(self, target_width: int, shown: str, dpi: int) -> int:
         """The base width times whichever magnification lays `shown` out

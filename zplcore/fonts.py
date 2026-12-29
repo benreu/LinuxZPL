@@ -536,6 +536,7 @@ def set_extra_font_dir(path: str):
     EXTRA_FONT_DIR = path
     _families_cache = _paths_cache = _scan_cache = None
     _name_map_cache = None
+    _resident_cache.clear()
 
 
 def scan_font_directories(refresh: bool = False) -> FontScanReport:
@@ -604,24 +605,37 @@ def font_discovery_status(refresh: bool = False) -> Tuple[bool, FontScanReport]:
 # --- a stand-in for the resident scalable font ------------------------------
 
 # Font 0 is CG Triumvirate Bold Condensed, in the printer's firmware, so there
-# is no file of it here to measure or draw with. Nimbus Sans Narrow Bold
-# (Debian's fonts-urw-base35) stands in for it: printed on a 203 dpi printer
-# at ^A0N,40,40, rows of I, W, digits, lower case and H came out within 4% of
-# its widths on average and 13% at worst (the I row), where the len x w
-# estimate it replaces was 2 to 4 times too wide.
+# is no file of it here to draw with. How wide it prints is known (font0), so
+# what is needed is letters to put in those widths. Nimbus Sans Narrow Bold
+# (Debian's fonts-urw-base35) is the nearest to its shapes, and DejaVu Sans
+# draws it where that is not installed.
 #
-# Only the OpenType file, which is the one that was measured. The Type 1
-# files the same package installs are what fc-match offers first, and a
-# TrueType copy would be one the font chooser offers as a font to upload,
-# which would make the path below ambiguous: a font this app sends the
-# printer is drawn at the size ^A asks, and the stand-in is not.
+# Only the OpenType file of Nimbus Sans Narrow, which is the one its cap height
+# was read from. The Type 1 files the same package installs are what fc-match
+# offers first.
 _RESIDENT_STANDINS = {'0': ('Nimbus Sans Narrow', 'Bold',
                             'NimbusSansNarrow-Bold.otf')}
-# The stand-in's cap height is 0.718 em; font 0's printed 0.745 of the height
-# ^A asked for (29.8 dots at 40), so the stand-in is opened that much bigger.
-_STANDIN_EM_SCALE = 0.745 / 0.718
+# Font 0's capitals printed 0.745 of the height ^A asked for (29.8 dots at 40),
+# so each stand-in is opened at the size that makes its own that tall: these
+# are their cap heights, in ems.
+_FONT0_CAP_HEIGHT = 0.745
+_NIMBUS_CAP_HEIGHT = 0.718
+_DEJAVU_CAP_HEIGHT = 0.729
 
-_resident_cache: Dict[str, Optional[str]] = {}
+
+class ResidentFace(str):
+    """The path of a face that draws a font the printer holds and this machine
+    has no file of. A path like any other to whatever opens it; being one of
+    these is what says the font's widths and baseline are the printer's, not
+    this file's. `em_scale` is how much bigger than ^A's height to open it."""
+
+    def __new__(cls, path: str, em_scale: float = 1.0):
+        face = super().__new__(cls, path)
+        face.em_scale = em_scale
+        return face
+
+
+_resident_cache: Dict[str, Optional[ResidentFace]] = {}
 
 
 def _fc_list_standin(family: str, style: str, filename: str) -> Optional[str]:
@@ -654,24 +668,33 @@ def _scan_standin(filename: str) -> Optional[str]:
     return None
 
 
-def resident_face(code: str) -> Optional[str]:
-    """The installed face that stands in for a resident scalable font, or
-    None: for font 0, Nimbus Sans Narrow Bold's OpenType file when it is
-    installed, and None for every other font and where it is not.
+def resident_face(code: str) -> Optional[ResidentFace]:
+    """The installed face that draws a resident scalable font, or None: for
+    font 0, Nimbus Sans Narrow Bold's OpenType file, or DejaVu Sans where that
+    is not installed, and None for every other font.
 
     Never a font_path of its own: a field's font_path is a font this app
     uploads and reports missing, and font 0 is already in the printer.
-    Fonts P-V are estimated as font 0 is without one - see
+    Fonts P-V are estimated at a font width a character - see
     FUNCTIONAL_SPEC.md section 18 - and get none. Cached, since every text
     field asks it on every measure.
     """
     code = (code or '').upper()
     if code not in _resident_cache:
-        standin = _RESIDENT_STANDINS.get(code)
-        _resident_cache[code] = (
-            (_fc_list_standin(*standin) or _scan_standin(standin[2]))
-            if standin else None)
+        _resident_cache[code] = _find_resident_face(code)
     return _resident_cache[code]
+
+
+def _find_resident_face(code: str) -> Optional[ResidentFace]:
+    standin = _RESIDENT_STANDINS.get(code)
+    if standin is None:
+        return None
+    path = _fc_list_standin(*standin) or _scan_standin(standin[2])
+    if path:
+        return ResidentFace(path, _FONT0_CAP_HEIGHT / _NIMBUS_CAP_HEIGHT)
+    path = file_for_family('DejaVu Sans')
+    return (ResidentFace(path, _FONT0_CAP_HEIGHT / _DEJAVU_CAP_HEIGHT)
+            if path else None)
 
 
 def missing_face() -> Optional[str]:
@@ -702,35 +725,29 @@ def font_row_text(path: Optional[str], family: Optional[str],
     return f"Default ({label_family})" if label_family else "Default"
 
 
-def _is_standin(font_path: Optional[str]) -> bool:
-    return bool(font_path) and font_path == resident_face('0')
-
-
 def em_size(font_path: Optional[str], height) -> float:
     """The size to open `font_path` at for text `height` dots tall.
 
     The height itself for any font the printer is sent, which it scales to
-    exactly that; for font 0's stand-in, the size that gives it the cap
-    height font 0 prints with - not a whole number, which rounded would be
-    1.2% out at 40 dots and more at smaller sizes. Widths follow, as for any
-    face - an advance at this size scales by width / height - so this is the
-    one place the two faces' proportions are reconciled.
+    exactly that; for a face standing in for font 0, the size that gives it the
+    cap height font 0 prints with - not a whole number, which rounded would be
+    1.2% out at 40 dots and more at smaller sizes.
     """
     height = max(1, int(height))
-    if _is_standin(font_path):
-        return height * _STANDIN_EM_SCALE
+    if isinstance(font_path, ResidentFace):
+        return height * font_path.em_scale
     return height
 
 
 def resident_baseline(font_path: Optional[str], height) -> Optional[int]:
-    """Dots from the top of the cell down to the baseline for font 0's
-    stand-in at `height`, or None for any other face.
+    """Dots from the top of the cell down to the baseline for font 0 at
+    `height`, or None for a face that is not standing in for it.
 
     Table 33 gives font 0's baseline as 3 x height / 4, and it is what ^FT
-    names. Measured from the stand-in instead it would be its ascent,
-    0.718 of the height, since its ascent is its cap height. Rounded down.
+    names. Measured from the stand-in instead it would be its ascent, which
+    is not font 0's. Rounded down.
     """
-    if not _is_standin(font_path):
+    if not isinstance(font_path, ResidentFace):
         return None
     return (3 * max(1, int(height))) // 4
 

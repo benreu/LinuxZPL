@@ -139,8 +139,8 @@ class ZPLRenderer:
 
     def _text_face(self, element: TextElement) -> str:
         """The face a text field is drawn with: the one the canvas measures
-        and draws it in (TextElement.face), font 0's stand-in included, or
-        DejaVu Sans for a field that has none."""
+        and draws it in (TextElement.face), font 0's included, or DejaVu Sans
+        for a field that has none."""
         return element.face(self.custom_font_path) or self.DEFAULT_FONT_PATH
 
     def _text_baseline(self, element: TextElement, cell) -> int:
@@ -387,9 +387,9 @@ class ZPLRenderer:
         return self.current_block_turn or self.current_font_orientation
 
     def _render_directed(self, element: TextElement):
-        """A field laid out a character at a time - by ^FP, or in a bitmap
-        font's cells - by the layout both canvases draw, and placed by the
-        anchor the parser reads its ^FO with.
+        """A field laid out a character at a time - by ^FP, in a bitmap
+        font's cells, or in font 0 - by the layout both canvases draw, and
+        placed by the anchor the parser reads its ^FO with.
 
         Laid out by the metrics the parser's element was sized by - a bitmap
         font's cells, a face, or the fixed-width estimate for a field with
@@ -429,6 +429,10 @@ class ZPLRenderer:
         # The ink alone, as the mask ^FR inverts under or black is pasted
         # through - so the padding covers nothing already on the label.
         mask = drawn.getchannel('A')
+        if element.in_font0(self.custom_font_path):
+            # Its baseline is known (Table 33), so its capitals stand on it to
+            # the dot, as _render_text's do, and not the raster's padding lower
+            mask = mask.crop((0, textraster.MARGIN) + mask.size)
         wide, tall = mask.size
         angle = geometry.text_layout(element)['angle']
         if angle:

@@ -13,24 +13,30 @@ import unicodedata
 from PIL import (Image as PILImage, ImageDraw as PILImageDraw,
                  ImageFont as PILImageFont)
 
+from . import font0
 from . import fonts as zpl_fonts
 
-# One entry per string at one size. A label has a handful of text elements, so
-# this only has to survive editing one of them; it exists because the whole
-# string is drawn rather than a truncated preview of it, and a drag can repaint
-# many times a second.
-_CACHE_LIMIT = 64
+# One entry per string at one size. It exists because the whole string is drawn
+# rather than a truncated preview of it, and a drag can repaint many times a
+# second - so it has to hold every string of a full label at once, or each
+# repaint would draw them all again.
+_CACHE_LIMIT = 256
 _cache = {}
 
 # Padding around the glyphs, so an overhanging edge is not clipped
 MARGIN = 2
 
+# How much wider than its own shape a stand-in's glyph is drawn to fill the
+# width font 0 gives it. Past that it is centred instead: font 0 leaves a good
+# deal of room around a |, + or <, and a | drawn right across it is a block.
+MOST_STRETCH = 1.5
+
 
 def open_face(font_path: str, font_height):
     """The face at the size that draws text font_height dots tall - the
-    height itself, or for font 0's stand-in the size that gives it font 0's
-    cap height (fonts.em_size). Every face opened to measure or draw a field
-    comes from here, so the box and the glyphs cannot be sized apart."""
+    height itself, or for a face standing in for font 0 the size that gives it
+    font 0's cap height (fonts.em_size). Every face opened to measure or draw a
+    field comes from here, so the box and the glyphs cannot be sized apart."""
     size = zpl_fonts.em_size(font_path, font_height)
     try:
         return PILImageFont.truetype(font_path, size)
@@ -61,7 +67,7 @@ def raster(text: str, font_path: str, font_height: int, ink=(0, 0, 0, 255)):
     """
     text = text or " "
     height = max(1, int(font_height))
-    key = (text, font_path, height, ink)
+    key = (text, font_path, zpl_fonts.em_size(font_path, height), ink)
     hit = _cache.get(key)
     if hit is not None:
         return hit
@@ -80,6 +86,11 @@ def raster(text: str, font_path: str, font_height: int, ink=(0, 0, 0, 255)):
     PILImageDraw.Draw(image).text((MARGIN - bbox[0], MARGIN - bbox[1]), text,
                                   fill=ink, font=font)
 
+    return _keep(key, image)
+
+
+def _keep(key, image):
+    """Cache `image`, starting over when the cache is full."""
     if len(_cache) >= _CACHE_LIMIT:
         _cache.clear()
     _cache[key] = image
@@ -168,8 +179,18 @@ def raster_directed(text, font_path, font_height, font_width, direction,
     own: the preview draws a field with no face at all in DejaVu Sans, but
     has to place its characters where the fixed-width estimate the canvas
     sized its box by puts them.
+
+    Cached, as raster() is, when it is laid out by the face's own - which for
+    font 0 are the printer's: every font 0 field is drawn here.
     """
     height = max(1, int(font_height))
+    key = None
+    if measure is None:
+        key = (text, font_path, zpl_fonts.em_size(font_path, height), ink,
+               int(font_width), direction, gap)
+        hit = _cache.get(key)
+        if hit is not None:
+            return hit
     try:
         font = open_face(font_path, height)
     except Exception:
@@ -192,11 +213,18 @@ def raster_directed(text, font_path, font_height, font_width, direction,
     # out by the face's own metrics it is font_width / font_height and each
     # glyph fills its cell exactly; laid out by the fixed-width estimate a
     # narrow glyph is centred in its cell rather than stretched to fill it.
+    # Font 0's cells are the printer's own widths for letters another face
+    # draws, so there each letter is fitted to its cell by itself, as far as
+    # MOST_STRETCH.
     naturals = [advance(probe, piece, font) for piece, _x, _y in places]
     cells = [measure(piece) for piece, _x, _y in places]
-    squeeze = (sum(cells) / sum(naturals) if sum(naturals) > 0
+    overall = (sum(cells) / sum(naturals) if sum(naturals) > 0
                else max(1, int(font_width)) / height)
+    fitted = isinstance(font_path, zpl_fonts.ResidentFace)
+    most = MOST_STRETCH * max(1, int(font_width)) / height
     for (piece, x, y), natural, cell in zip(places, naturals, cells):
+        squeeze = (min(cell / natural, most)
+                   if fitted and natural > 0 and cell > 0 else overall)
         x += (cell - natural * squeeze) / 2
         box = font.getbbox(piece, anchor='ls')
         glyph = PILImage.new('RGBA', (max(1, max(box[2], int(natural)))
@@ -214,7 +242,7 @@ def raster_directed(text, font_path, font_height, font_width, direction,
         left = int(round(x - MARGIN * squeeze))
         image.alpha_composite(glyph, (max(0, left), int(round(y))),
                               (max(0, -left), 0))
-    return image
+    return _keep(key, image) if key is not None else image
 
 
 # --- field blocks (^FB) and text blocks (^TB) ---------------------------------
@@ -263,7 +291,8 @@ def measurer(font_path, font_height, font_width, gap=0):
     The printer scales the em square to font_width x font_height, so a width
     measured at font_height scales by font_width / font_height - the same rule
     TextElement.printed_width() uses, so a wrap and the box that holds it
-    cannot disagree. With no font file there are no metrics, and the built-in
+    cannot disagree. Font 0's widths are the printer's own, whatever face
+    draws it (font0). With no face there are no metrics, and the built-in
     fixed-width estimate is all there is.
 
     `gap` is ^FP's extra dots between characters. With one, the string is
@@ -290,6 +319,19 @@ def measurer(font_path, font_height, font_width, gap=0):
     draw = PILImageDraw.Draw(PILImage.new('RGBA', (1, 1)))
     scale = max(1, int(font_width)) / height
 
+    if isinstance(font_path, zpl_fonts.ResidentFace):
+        def width(char):
+            dots = font0.char_width(char, font_width)
+            # One the printer was not measured for is as wide as the face
+            # that draws it has it, in whole dots as the rest are
+            return (dots if dots is not None
+                    else int(round(advance(draw, char, font) * scale)))
+
+        def printed(text):
+            gaps = gap * max(0, len(clusters(text)) - 1) if gap else 0
+            return sum(width(char) for char in text or "") + gaps
+        return printed, font
+
     def measure(text):
         if not gap:
             return advance(draw, text, font) * scale
@@ -311,9 +353,9 @@ def baseline_offset(font_path, font_height) -> int:
 
     ^FT names the baseline where ^FO names the top, so converting one into the
     other needs this. Asked of the same library that measures the advance, so
-    the glyphs and the origin that places them cannot disagree - except for
-    font 0's stand-in, whose own ascent is not where font 0's baseline is:
-    that one is Table 33's (fonts.resident_baseline).
+    the glyphs and the origin that places them cannot disagree - except for a
+    face standing in for font 0, whose own ascent is not where font 0's
+    baseline is: that one is Table 33's (fonts.resident_baseline).
     """
     height = max(1, int(font_height))
     resident = zpl_fonts.resident_baseline(font_path, height)
@@ -463,12 +505,14 @@ def raster_block(text, font_path, font_height, font_width, block,
     is in final dots, so the horizontal squeeze from font_width is applied
     here, per line. With ^FP's gap each piece is laid out a character at a
     time instead, since squeezing a whole piece to its gapped width would
-    widen the glyphs rather than the spaces between them. `measure`, as for
+    widen the glyphs rather than the spaces between them - and so is font 0,
+    each of whose letters has a width of its own to fit. `measure`, as for
     raster_directed(), lays the block out by other metrics than the face's.
     """
     own, font = measurer(font_path, font_height, font_width, gap)
     if font is None:
         return None
+    resident = isinstance(font_path, zpl_fonts.ResidentFace)
     measure = measure or own
 
     marked = wrap_marked(text, font_path, font_height, font_width, block, gap,
@@ -483,9 +527,10 @@ def raster_block(text, font_path, font_height, font_width, block,
         if not line:
             continue
         for piece, x in placements(line, measure, block, last):
-            if gap:
+            if gap or resident:
                 spaced = raster_directed(piece, font_path, font_height,
-                                         font_width, 'H', gap, ink, measure)
+                                         font_width, 'H', gap, ink,
+                                         None if resident else measure)
                 if spaced is not None:
                     image.alpha_composite(spaced, (x, row * step))
                 continue

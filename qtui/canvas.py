@@ -467,9 +467,9 @@ class DesignCanvas(QWidget):
         directed = element.by_character(self.document.font_path,
                                         self.document.dpi)
         if block is not None or directed:
-            # A ^FB block, or a field laid out a character at a time - by ^FP
-            # or in a bitmap font's cells - is rasterised at its printed size,
-            # so nothing further is scaled here.
+            # A ^FB block, or a field laid out a character at a time - by ^FP,
+            # in a bitmap font's cells or in font 0 - is rasterised at its
+            # printed size, so nothing further is scaled here.
             shown = self.document.display_text(element)
             if not font_path:
                 laid = None
@@ -601,8 +601,8 @@ class DesignCanvas(QWidget):
 
     def _draw_text_fallback(self, painter, element, font_path, reverse=False):
         """Draw with a Qt face when the font file cannot be rasterised, or
-        there is none: font 0 where its stand-in is not installed, or a font
-        this app has no cell for."""
+        there is none: font 0 where neither face it is drawn in is installed,
+        or a font this app has no cell for."""
         family = element.font_family or self.document.font_family or "monospace"
         font = QFont(family)
         font.setPixelSize(max(1, element.font_height))
@@ -614,9 +614,9 @@ class DesignCanvas(QWidget):
         if font_path:
             h_scale = element.font_width / max(1, element.font_height)
         else:
-            # No face means the fixed-width estimate - font 0 where its
-            # stand-in is not installed: every character occupies font_width
-            # dots, so the text spans the whole box. Stretch the proportional
+            # No face means the fixed-width estimate - font 0 where neither
+            # face it is drawn in is installed, or P-V: every character
+            # occupies font_width dots, so the text spans the whole box. Stretch the proportional
             # screen face to match rather than leaving a gap. (A bitmap font
             # never reaches here: it is laid out in its cells by
             # _draw_text_directed.)

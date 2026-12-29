@@ -733,7 +733,7 @@ class DesignCanvas(Gtk.DrawingArea):
             draw_affordance()
 
         # Draw text using PIL when there is a face to draw with - a font file,
-        # or font 0's stand-in - otherwise Cairo toy font
+        # or the one font 0 is drawn in - otherwise Cairo toy font
         # ^FR: white ink under an OPERATOR_DIFFERENCE invert whatever is
         # already on the canvas under the glyphs, rather than being painted
         # a flat colour of its own.
@@ -771,9 +771,9 @@ class DesignCanvas(Gtk.DrawingArea):
             if font_path:
                 horizontal_scale = element.font_width / max(1, element.font_height)
             else:
-                # No face means the fixed-width estimate - font 0 where its
-                # stand-in is not installed: every character occupies
-                # font_width dots, so the text spans the whole box. Stretch
+                # No face means the fixed-width estimate - font 0 where neither
+                # face it is drawn in is installed, or P-V: every character
+                # occupies font_width dots, so the text spans the whole box. Stretch
                 # the proportional screen face to match rather than leaving a
                 # gap. (A bitmap font never reaches here: it is laid out in
                 # its cells by _draw_text_directed.)
