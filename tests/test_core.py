@@ -15143,7 +15143,31 @@ check("a bare document handler leaves the title and the question to the window",
       _bare.title() is None and _bare.check_unsaved() is None)
 check("and takes every notice without complaint",
       _bare.opened(None) is None and _bare.opened('/tmp/a.zpl') is None
-      and _bare.saved('/tmp/a.zpl') is None and _bare.dirty_changed(True) is None)
+      and _bare.saved('/tmp/a.zpl') is None and _bare.dirty_changed(True) is None
+      and _bare.recording(None) is None and _bare.restored(None) is None
+      and _bare.history_started(None) is None)
+
+# --- the undo history both windows keep -------------------------------------
+from zplcore.history import History, UndoEntry
+_hist = History('a', limit=2)
+_hist_a = _hist.current
+check("a history starts at the state given, with nowhere to go",
+      _hist_a.snapshot == 'a' and _hist.step_back() is None
+      and _hist.step_forward() is None and _hist.current is _hist_a)
+_hist_b, _hist_c, _hist_d = UndoEntry('b'), UndoEntry('c'), UndoEntry('d')
+_hist.record(_hist_b)
+check("undo and redo give back the entries themselves",
+      _hist.step_back() is _hist_a and _hist.step_forward() is _hist_b)
+_hist.step_back()
+_hist.record(_hist_c)
+check("a new entry discards what could be redone",
+      not _hist.redo and _hist.undo == [_hist_a] and _hist.current is _hist_c)
+_hist.record(_hist_d)
+_hist.record(_hist_b)
+check("the oldest entries go past the limit", _hist.undo == [_hist_c, _hist_d])
+check("an entry equals only itself", UndoEntry('b') != _hist_b)
+check("a history can be made standing at an entry already held",
+      History(_hist_b, undo=[_hist_a], redo=[_hist_c]).step_back() is _hist_a)
 
 # --- Lock Ratio: a text field kept at its font's own proportions -----------
 # The width is the one "the standard matrix for that font" gives the height,

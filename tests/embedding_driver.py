@@ -18,11 +18,13 @@ Each frontend runs in its own process, as in conformance_driver.py.
 """
 
 import argparse
+import gc
 import json
 import os
 import shutil
 import sys
 import tempfile
+import weakref
 from pathlib import Path
 
 from PIL import Image
@@ -32,6 +34,8 @@ sys.path.insert(0, str(ROOT))
 import _isolate  # a throwaway settings file, before any frontend is imported
 from zplcore import helpdocs, workflow
 from zplcore.embedding import DocumentHandler
+from zplcore.history import History
+from zplcore.model import Document
 
 LABEL_ZPL = "^XA\n^FO20,20^A0N,30,30^FDFrom a file^FS\n^XZ\n"
 TEXT_ZPL = "^XA\n^FO20,20^A0N,30,30^FDFrom text^FS\n^FO20,80^GB100,50,3^FS\n^XZ\n"
@@ -60,6 +64,9 @@ class QtUI:
     def title(self):
         return self.window.windowTitle()
 
+    def document(self):
+        return self.window.document
+
     def elements(self):
         return self.window.document.elements
 
@@ -71,6 +78,9 @@ class QtUI:
 
     def undo(self):
         self.window.on_undo()
+
+    def redo(self):
+        self.window.on_redo()
 
     def new(self):
         self.window.on_new()
@@ -159,6 +169,9 @@ class GtkUI:
     def title(self):
         return self.window.get_title()
 
+    def document(self):
+        return self.window.design_canvas.document
+
     def elements(self):
         return self.window.design_canvas.document.elements
 
@@ -170,6 +183,9 @@ class GtkUI:
 
     def undo(self):
         self.window.on_undo()
+
+    def redo(self):
+        self.window.on_redo()
 
     def new(self):
         self.window.on_new_clicked()
@@ -421,6 +437,139 @@ def session(ui, check):
     w.unsaved_changes = False
 
 
+class Historian(DocumentHandler):
+    """A handler that keeps a note of its own beside each undo entry, and can
+    tidy the label as an entry is recorded."""
+
+    def __init__(self, window):
+        self.window = window
+        self.events = []
+        self.tidy = None
+
+    def opened(self, filepath):
+        self.events.append(('opened', None))
+
+    def recording(self, entry):
+        self.events.append(('recording', entry, self.window.history.current))
+        if self.tidy:
+            self.tidy()
+
+    def restored(self, entry):
+        self.events.append(('restored', entry))
+
+    def history_started(self, entry):
+        self.events.append(('started', entry))
+
+    def take(self):
+        events, self.events = self.events, []
+        return events
+
+
+def history_session(ui, check):
+    """Undo entries a program can keep state beside, and another document of
+    the same label put on the canvas."""
+    w = ui.window
+    folder = tempfile.mkdtemp(prefix='linuxzpl-history-')
+    path = os.path.join(folder, 'label.zpl')
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(LABEL_ZPL)
+    h = Historian(w)
+    w.set_document_handler(h)
+
+    w.load_zpl_file(path)
+    events = h.take()
+    first = w.history.current
+    check("a load starts the history afresh, before opened",
+          events == [('started', first), ('opened', None)], events)
+
+    # --- entries -----------------------------------------------------------
+    h.tidy = lambda: setattr(ui.elements()[0], 'x', 77)
+    ui.add_text()
+    h.tidy = None
+    events = h.take()
+    second = w.history.current
+    check("a change is announced once, before it is recorded, with the entry "
+          "it becomes", events == [('recording', second, first)]
+          and second is not first, events)
+    check("the history lists the entry before it", w.history.undo == [first],
+          w.history.undo)
+    ui.undo()
+    events = h.take()
+    check("undo gives back the entry it goes to", events == [('restored', first)],
+          events)
+    check("and undoes what the handler did as it was recorded",
+          ui.elements()[0].x == 20 and len(ui.elements()) == 1,
+          ui.elements()[0].x)
+    ui.redo()
+    events = h.take()
+    check("redo gives back the same entry", events == [('restored', second)],
+          events)
+    check("and brings back what the handler did",
+          ui.elements()[0].x == 77 and len(ui.elements()) == 2,
+          ui.elements()[0].x)
+    ui.redo()
+    check("redo with nothing to redo says nothing", not h.take())
+    beside = weakref.WeakKeyDictionary({first: 'first', second: 'second'})
+    ui.undo()
+    del second, events
+    h.take()
+    ui.add_text()
+    h.take()
+    gc.collect()
+    check("what is kept beside an entry in a WeakKeyDictionary goes when a "
+          "new change discards it", list(beside.values()) == ['first'],
+          list(beside.values()))
+
+    # --- another document of the same label ----------------------------------
+    ui.show_panel()
+    shown, its_history = ui.document(), w.history
+    ui.select(ui.elements()[0])
+    w.save_zpl_file(path, ui.to_zpl())
+    depth = len(its_history.undo)
+    ui.type_in_id_box("pending")
+    h.take()
+    other = Document(600, 900, dpi=300)
+    other.add_text_element("Other")
+    before = History(other.snapshot())
+    other.add_text_element("Another")
+    given = History(other.snapshot(), undo=[before.current])
+    w.show_document(other, given)
+    events = h.take()
+    check("show_document records a pending edit for the document it replaces",
+          [e[0] for e in events] == ['recording']
+          and len(its_history.undo) == depth + 1
+          and shown.elements[0].element_id == "pending", events)
+    check("and puts the other on the canvas with the history given",
+          ui.document() is other and w.history is given)
+    check("still the same label: its file and unsaved flag are kept",
+          w.current_filepath == path and w.unsaved_changes,
+          (w.current_filepath, w.unsaved_changes))
+    check("the document's own resolution is left alone", other.dpi == 300,
+          other.dpi)
+    ui.undo()
+    events = h.take()
+    check("undo goes back through the history given",
+          events == [('restored', before.current)] and len(ui.elements()) == 1,
+          (events, len(ui.elements())))
+
+    w.unsaved_changes = False
+    w.show_document(shown, its_history)
+    check("the first comes back with its own history, and an unsaved flag "
+          "that is off stays off", ui.document() is shown
+          and w.history is its_history and not w.unsaved_changes)
+    ui.undo()
+    check("which undoes the edit that was pending",
+          not ui.elements()[0].element_id, ui.elements()[0].element_id)
+    h.take()
+    w.show_document(other)
+    check("without a history it gets a fresh one, and no hook is called",
+          not w.history.undo and not w.history.redo and not h.take())
+    ui.spin()
+    w.set_document_handler(None)
+    ui.undo()
+    w.unsaved_changes = False
+
+
 def extras_session(ui, check):
     """The Properties panel's form hook, where the image choosers open, and
     the help handler."""
@@ -624,6 +773,7 @@ def main():
                        'detail': "" if ok else repr(detail)[:300]})
 
     session(ui, check)
+    history_session(ui, check)
     extras_session(ui, check)
     json.dump({'frontend': args.frontend, 'checks': checks}, sys.stdout)
 
