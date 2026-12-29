@@ -2931,8 +2931,13 @@ _MODE33_PRINTED = [900, 387, 423, 146, 843, 119, 900, 838]
 check("^BF pads as a printer does - its mode 33 'Mode 33' module for module",
       zpl_micropdf417.encode('Mode 33', 33)
       == zpl_micropdf417._rows(_MODE33_PRINTED, 33)
-      and zpl_micropdf417.PADDING
+      and zpl_micropdf417.PADDING[:8]
       == (900, 838, 779, 867, 865, 898, 868, 839))
+_long_pad = zpl_micropdf417.encode('AB', 32)
+check("three times over, and then a 900 more before it starts again",
+      _long_pad == zpl_micropdf417._rows(
+          [900, 1] + (([900, 838, 779, 867, 865, 898, 868, 839] * 3 + [900])
+                      * 5)[:124], 32))
 
 # And every mode, filled to capacity with letters: a digest of zint's 34
 # symbols, since 34 symbols of up to 44 rows are too many to spell out.
@@ -2953,6 +2958,99 @@ check("a message that opens with text latches into it: MicroPDF417 starts in "
       and zpl_micropdf417.data_codewords('12345678')[0] == 902,
       (zpl_micropdf417.data_codewords('AB'),
        zpl_micropdf417.data_codewords('12345678')))
+
+# --- how a printer compacts a message -----------------------------------------
+# Read back codeword by codeword from ^BF and ^B7 symbols a ZT410 drew into its
+# memory: what each of these came out as, less the padding.
+_ZT_MICRO = {
+    '1': [902, 11],
+    '1234567': [902, 13, 782, 767],
+    '12345678A': [900, 841, 63, 125, 187, 268, 29],
+    'A1234567890123': [900, 28, 32, 94, 156, 218, 270, 32, 119],
+    'A12345678901234B': [900, 29, 902, 171, 209, 269, 12, 434, 900, 59],
+    'aABCDa': [900, 810, 810, 811, 812, 813, 29],
+    'aABCDEa': [900, 810, 868, 1, 63, 147, 29],
+    'A!".A': [900, 29, 329, 629, 510],
+    'A!".;A': [900, 28, 760, 617, 29, 29],
+    'a,.-/b': [900, 810, 865, 407, 499, 897, 59],
+    'aABC DE': [900, 810, 868, 1, 86, 94],
+    'WXYZ wxyz 7890': [900, 683, 745, 807, 683, 745, 808, 218, 270],
+    'A-1234567890123-B': [900, 29, 508, 32, 94, 156, 218, 270, 32, 106, 841],
+    'A\x01': [900, 29, 913, 1],
+    'A\x01B': [901, 65, 1, 66],
+    'ABCD\x01E': [924, 109, 326, 368, 108, 21],
+    'ABCDE\x01': [900, 1, 63, 149, 913, 1],
+    'ABCDE\x01FGHI': [900, 1, 63, 149, 901, 1, 70, 71, 72, 73],
+    'ABCDE\x01FGHIJ': [900, 1, 63, 149, 913, 1, 156, 218, 299],
+    'ABCDE\x01\x02FGHIJ': [900, 1, 63, 149, 901, 1, 2, 900, 156, 218, 299],
+    '\x01ABCD': [901, 1, 65, 66, 67, 68],
+    '\x01ABCDE': [901, 1, 900, 1, 63, 149],
+    'ABC\x01\x02\x03': [924, 109, 326, 362, 629, 399],
+    '12\x0134': [902, 112, 901, 1, 51, 52],
+    'A\x0112345678901234\x02B': [901, 65, 1, 902, 171, 209, 269, 12, 434, 901,
+        2, 66],
+    'ABCDE\x011234567\x01ABCDE': [900, 1, 63, 149, 913, 1, 841, 63, 125, 187,
+        913, 1, 840, 32, 94],
+    'ABCDE\x0112345678\x01ABCDE': [900, 1, 63, 149, 913, 1, 902, 138, 628, 478,
+        901, 1, 900, 1, 63, 149],
+    '\x0112345\x01ABCDE': [901, 1, 902, 124, 745, 901, 1, 900, 1, 63, 149],
+}
+_ZT_PDF = {
+    '1': [841],
+    '1234567': [841, 63, 125, 187],
+    'A1234567890123': [28, 32, 94, 156, 218, 270, 32, 119],
+    'A!".A': [29, 329, 629, 510],
+    'WXYZ wxyz 7890': [683, 745, 807, 683, 745, 808, 218, 270],
+    'A\x01': [29, 913, 1],
+    'A\x01B': [901, 65, 1, 66],
+    'ABCDE\x01': [1, 63, 149, 913, 1],
+    'ABCDE\x01FGHI': [1, 63, 149, 901, 1, 70, 71, 72, 73],
+    '\x01ABCD': [901, 1, 65, 66, 67, 68],
+    'ABC\x01\x02\x03': [924, 109, 326, 362, 629, 399],
+    '12\x0134': [901, 49, 50, 1, 51, 52],
+    'A\x0112345678901234\x02B': [901, 65, 1, 902, 171, 209, 269, 12, 434, 901,
+        2, 66],
+    'ABCDE\x011234567\x01ABCDE': [1, 63, 149, 913, 1, 841, 63, 125, 187, 913,
+        1, 840, 32, 94],
+    'ABCDE\x0112345678\x01ABCDE': [1, 63, 149, 913, 1, 902, 138, 628, 478, 901,
+        1, 900, 1, 63, 149],
+    '\x0112345\x01ABCDE': [913, 1, 841, 63, 125, 913, 1, 840, 32, 94],
+    '1234': [841, 63, 149],
+    '12345678': [902, 138, 628, 478],
+    '123456789': [902, 1, 486, 885, 289],
+}
+_zt_wrong = {data: zpl_micropdf417.data_codewords(data)
+             for data, printed in _ZT_MICRO.items()
+             if zpl_micropdf417.data_codewords(data) != printed}
+check("printed: ^BF compacts a message as a printer does - five capitals or "
+      "four of punctuation latch, fourteen digits are numeric, and short text "
+      "goes in with the bytes it meets", not _zt_wrong, _zt_wrong)
+_zt_wrong = {data: zpl_pdf417.compact(data)
+             for data, printed in _ZT_PDF.items()
+             if zpl_pdf417.compact(data) != printed}
+check("printed: and so does ^B7, but for starting in text, where fewer than "
+      "eight digits stay", not _zt_wrong, _zt_wrong)
+
+# Text that does not fit the size asked for goes in bytes alone if it fits so
+_BYTES_PRINTED = [924, 109, 226, 867, 437, 815, 167, 832, 536, 38, 793]
+check("printed: letters and digits by turns, too long for their size as text, "
+      "go in as bytes",
+      zpl_micropdf417.encode('A1b2C3d4E5A1', 23)
+      == zpl_micropdf417._rows(_BYTES_PRINTED + [900], 23)
+      and zpl_pdf417.byte_codewords('A1b2C3d4E5A1') == _BYTES_PRINTED)
+check("and in a ^B7 given both its columns and its rows",
+      len(zpl_pdf417.encode('A1b2C3d4E5F6', 2, 7)) == 7
+      and [len(zpl_pdf417.encode('A1b2C3d4E5F6', c, r))
+           for c, r in ((2, 0), (0, 6))] == [8, 6])
+for _encode in (lambda: zpl_micropdf417.encode('A1b2C3d4E5F6g7H8', 23),
+                lambda: zpl_pdf417.encode('A1b2C3d4E5F6g7', 2, 7)):
+    try:
+        _encode()
+        _refused = False
+    except ValueError:
+        _refused = True
+    check("printed: nothing is drawn when the bytes do not fit either",
+          _refused)
 
 # The manual's own example: ^BY6^BFN,8,3. Its drawing has modules 6 dots
 # wide and rows 8 tall, so h is each row's height in dots, not a multiple of
@@ -3226,26 +3324,83 @@ for _bad in ("12345", "ABCDEF,SERIAL"):
     except ValueError:
         _refused = True
     check(f"{_bad!r} is refused: the ECI is six digits", _refused)
-check("the MicroPDF417 is sized for its data in byte compaction, which gives "
-      "the manual's example the twelve rows it printed in",
-      zpl_tlc39.micro_mode('ABCd12345678901234*5551212*88899') == 26
-      and zpl_micropdf417.size(26)[:2] == (4, 12)
-      and zpl_micropdf417.byte_codewords('AB')[0] == 901,
-      zpl_tlc39.micro_mode('ABCd12345678901234*5551212*88899'))
+check("printed: what is not a letter or a digit is left out, and a comma at "
+      "the end",
+      [zpl_tlc39.split('123456,' + rest)[1]
+       for rest in ('AB-12 c', 'AB,', ',,', 'AB,,CD', 'A.b,(1)/2', '', '\u00e9A')]
+      == ['AB12c', 'AB', '*', 'AB**CD', 'Ab*12', '', 'A'])
+for _bad, _why in (('A' * 26, '25'), (','.join(['A' * 25] * 6), '150')):
+    try:
+        zpl_tlc39.split('123456,' + _bad)
+        _refused = ''
+    except ValueError as exc:
+        _refused = str(exc)
+    check(f"printed: more than {_why} characters draws nothing",
+          _why in _refused, _refused)
+check("up to 25 between commas, and 150 in all, is taken",
+      len(zpl_tlc39.split('123456,' + ','.join(['A' * 25] * 5 + ['A' * 20])
+                          )[1]) == 150)
+
+# How many rows of MicroPDF417 a printer leaves room for goes by the number of
+# characters: the last length at each size, read from every length there is
+_ROWS_ALONE = {1: 6, 22: 6, 23: 8, 25: 8}
+_ROWS_MORE = {13: 6, 14: 8, 20: 8, 21: 10, 27: 10, 28: 12, 34: 12, 35: 15,
+              45: 15, 46: 20, 63: 20, 64: 26, 85: 26, 86: 32, 106: 32,
+              107: 38, 128: 38, 129: 44, 150: 44}
+_rows_laid = lambda rest: zpl_micropdf417.size(
+    zpl_tlc39.laid_out_mode(rest))[1]
+check("printed: a serial number alone has six rows up to 22 characters and "
+      "eight past it",
+      {n: _rows_laid('A' * n) for n in _ROWS_ALONE} == _ROWS_ALONE
+      and _rows_laid('') == 6,
+      {n: _rows_laid('A' * n) for n in _ROWS_ALONE})
+check("printed: with more after it, as many as it needs in bytes alone",
+      {n: _rows_laid(('A' * 4 + '*') * 30 + 'A' * 150
+                     if n > 150 else (('A' * 4 + '*') * 30)[:n - 1] + 'A')
+       for n in _ROWS_MORE} == _ROWS_MORE,
+      {n: _rows_laid((('A' * 4 + '*') * 30)[:n - 1] + 'A')
+       for n in _ROWS_MORE})
+# What does not fit the rows left for it: text first, then bytes with no
+# linkage flag, then the same a size up, then none at all
+_alternate = 'A1b2C3d4E5F6g7H8i9J0k1L2m3'
+_UP = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+_micro_of = lambda rest: (len(zpl_tlc39.micro_symbol(rest)[0]),
+                          zpl_tlc39.micro_symbol(rest)[1])
+check("printed: a serial number too long for its rows is drawn a size up, in "
+      "the room of the smaller",
+      [_micro_of(rest) for rest in
+       (_UP[:20], _UP[:21], _UP[:23], _alternate[:13], _alternate[:14],
+        _alternate[:20], _alternate[:23])]
+      == [(6, 6), (8, 6), (8, 8), (6, 6), (8, 6), (8, 6), (10, 8)],
+      [_micro_of(rest) for rest in (_UP[:20], _UP[:21], _UP[:23])])
+check("printed: as text with the linkage flag if that fits, and as bytes "
+      "without it if not",
+      zpl_tlc39.micro_symbol(_alternate[:10])[0]
+      == zpl_micropdf417._rows([918] + zpl_micropdf417.data_codewords(
+          _alternate[:10]), 23)
+      and zpl_tlc39.micro_symbol(_alternate[:11])[0]
+      == zpl_micropdf417._rows(zpl_pdf417.byte_codewords(_alternate[:11])
+                               + [900], 23)
+      and zpl_tlc39.micro_symbol('')[0]
+      == zpl_micropdf417._rows(list(zpl_micropdf417.PADDING[:12]), 23))
+_bt_none = BarcodeElement(0, 0, 40, '123456,' + _alternate[:21],
+                          symbology='tlc39', module_width=2)
+check("a printer leaves the MicroPDF417 off what does not fit a size up "
+      "either, and the element says so",
+      _bt_none.symbol() == ('dots', [])
+      and 'does not fit' in _bt_none.symbol_error, _bt_none.symbol_error)
 # Read back from the new_commands label: the linkage flag, then the data in
 # text, numeric and text compaction, then a printer's padding
 _TLC_PRINTED = [918, 900, 1, 87, 119, 902, 171, 209, 269, 12, 434, 900, 892,
                 845, 155, 32, 32, 668, 248, 279, 900, 838, 779, 867, 865, 898,
                 868, 839, 900, 838]
-check("but written as a printer wrote it: the linkage flag, then the shortest "
-      "compaction, module for module",
+check("printed: the linkage flag, then the message as ^BF compacts it, module "
+      "for module",
       zpl_micropdf417.encode('ABCd12345678901234*5551212*88899', 26,
                              linked=True)
       == zpl_micropdf417._rows(_TLC_PRINTED, 26))
-check("and the smallest four-column size that holds it is chosen",
-      zpl_tlc39.micro_mode('A1') == 33
-      and zpl_tlc39.micro_mode('A' * 12) == 23,
-      (zpl_tlc39.micro_mode('A1'), zpl_tlc39.micro_mode('A' * 12)))
+check("in the twelve rows the manual's example printed in",
+      _micro_of('ABCd12345678901234*5551212*88899') == (12, 12))
 
 _bt_doc = zpl_parser.parse_zpl(f"^XA^FO100,100^BT^FD{_TLC}^FS^XZ")[0]
 _bt = _bt_doc.elements[0]
@@ -3255,10 +3410,10 @@ check("^BT is read as a TLC39, at a 203 dpi head's defaults",
            _bt.micro_height) == (2, 2.0, 40, 2, 4),
       (_bt.module_width, _bt.ratio, _bt.bar_height, _bt.micro_width,
        _bt.micro_height, _bt.symbol_error))
-_bt_width, _bt_height, _bt_runs = _bt.symbol()[1]
-# As printed: the MicroPDF417 a module in and half of one down, 198 x 48;
+_bt_runs = _bt.symbol()[1].runs
+# As printed: the MicroPDF417 a module in and a dot down, 198 x 48;
 # the Code 39 a module under it, 206 x 40, at the left; and the T a quiet
-# zone past it, 24 wide, four modules past each end - 250 x 99 in all
+# zone past it, 24 wide, 8 dots past each end - 250 x 99 in all
 _bt_at = lambda x0, x1, y0, y1: sorted({(x, y) for x, y, n in _bt_runs
                                         if x0 <= x < x1 and y0 <= y < y1})
 check("the MicroPDF417 goes above the Code 39, and a T beside it, as a "
@@ -3273,6 +3428,92 @@ check("the MicroPDF417 goes above the Code 39, and a T beside it, as a "
            min(y for x, y, _l in _bt_runs if x >= 207),
            max(y for x, y, _l in _bt_runs if x >= 207)) == (226, 43, 98),
       (_bt.width, _bt.height))
+# Printed: w1, r1, h1, w2 and h2 each on its own, as the Code 39's first and
+# last row, the T's left edge, its first and last row, and its right edge -
+# from the ^FO's own dot
+_BT_PRINTED = {
+    (2, 2.0, 40, 2, 4): (27, 67, 226, 19, 75, 250),
+    (1, 2.0, 40, 2, 4): (26, 66, 113, 18, 74, 125),
+    (3, 2.0, 40, 2, 4): (28, 68, 339, 20, 76, 375),
+    (4, 2.0, 40, 2, 4): (29, 69, 452, 21, 77, 500),
+    (2, 2.0, 80, 2, 4): (27, 107, 226, 10, 124, 250),
+    (2, 2.0, 20, 2, 4): (27, 47, 226, 23, 51, 250),
+    (2, 2.0, 40, 5, 4): (27, 67, 226, 19, 75, 250),
+    (2, 2.0, 40, 2, 2): (15, 55, 226, 7, 63, 250),
+    (2, 2.0, 40, 2, 8): (51, 91, 226, 43, 99, 250),
+    (2, 2.0, 60, 1, 1): (9, 69, 226, -3, 81, 250),
+    (2, 2.0, 150, 1, 1): (9, 159, 226, -23, 191, 250),
+    (1, 2.3, 12, 1, 1): (8, 20, 120, 6, 22, 132),
+    (2, 2.7, 12, 1, 1): (9, 21, 259, 7, 23, 286),
+    (3, 2.4, 12, 1, 1): (10, 22, 367, 8, 24, 406),
+    (3, 2.5, 12, 1, 1): (10, 22, 375, 8, 24, 414),
+    (4, 2.9, 12, 1, 1): (11, 23, 538, 9, 25, 595),
+}
+
+
+def _bt_parts(sizes):
+    whole = zpl_tlc39.symbol('123456,A', *sizes)
+    code = [y for x, y, _l in whole.runs if x == 0]
+    # Nothing but the T is in the last row, and it goes up unbroken from there
+    link = min(x for x, y, _l in whole.runs if y == whole.height - 1)
+    rows = {y for x, y, _l in whole.runs if x == link}
+    top = whole.height - 1
+    while top - 1 in rows:
+        top -= 1
+    return code[0], code[-1] + 1, link, top, whole.height, whole.width
+
+
+_bt_wrong = {sizes: _bt_parts(sizes) for sizes, printed in _BT_PRINTED.items()
+             if _bt_parts(sizes) != printed}
+check("printed: each part of a TLC39 goes with the size it goes with",
+      not _bt_wrong, _bt_wrong)
+check("printed: the MicroPDF417 is one Code 39 module in and one dot down, "
+      "whatever its own modules are",
+      all((min(x for x, y, _l in runs if y == 1), min(y for _x, y, _l in runs))
+          == (w1, 1) for w1, w2 in ((1, 1), (3, 1), (2, 4), (4, 2))
+          for runs in [zpl_tlc39.symbol('123456,A', w1, 2.0, 10, w2, 4).runs]))
+_LINK_PRINTED = {5: 1, 12: 2, 20: 4, 35: 7, 40: 8, 50: 10, 65: 13, 70: 14,
+                 80: 17, 90: 19, 100: 21, 120: 25, 150: 32, 400: 85, 500: 106,
+                 600: 128, 700: 149, 3000: 640, 4000: 854, 4500: 961,
+                 5000: 1067, 5170: 1104}
+_overhangs = {h: int(h * zpl_tlc39._LINK_OVERHANG) for h in _LINK_PRINTED}
+check("printed: the T stands past the Code 39 by a part of its height",
+      _overhangs == _LINK_PRINTED,
+      {h: (v, _LINK_PRINTED[h]) for h, v in _overhangs.items()
+       if v != _LINK_PRINTED[h]})
+
+# Printed: where a turned one stands, and that an ^FT names the last row of
+# the Code 39 - as the box of the ink
+def _ink_of(zpl, width=832, height=1243):
+    return ZPLRenderer(width, height).render(
+        f"^XA{zpl}^XZ").convert('L').point(
+        lambda v: 255 if v < 128 else 0).getbbox()
+
+
+_BT_TURNED = {
+    '^FO20,50^BTN': (20, 51, 270, 125), '^FO310,50^BTR': (310, 50, 384, 300),
+    '^FO420,50^BTI': (420, 50, 670, 124), '^FO720,50^BTB': (721, 50, 795, 300),
+    '^FT20,750^BTN': (20, 685, 270, 759),
+    '^FT310,750^BTR': (302, 750, 376, 1000),
+    '^FT420,750^BTI': (170, 742, 420, 816),
+    '^FT720,750^BTB': (655, 500, 729, 750)}
+_turned = {at: _ink_of(at + ',2,2.0,40,2,4^FD123456,A^FS') for at in _BT_TURNED}
+check("printed: a TLC39 stands at its ^FO and ^FT at every turn as a printer "
+      "put it", _turned == _BT_TURNED, _turned)
+# A T that reaches up past the ^FO, and a MicroPDF417 wider than the Code 39
+_BT_PAST = {
+    '^FO200,250^BTN,2,2.0,150,2,1^FD123456,A': (200, 227, 450, 441),
+    '^FO200,700^BTI,1,2.0,20,2,4^FD123456,ABCDEFGHIJKLMNOPQRSTUV':
+        (126, 700, 325, 757)}
+_past = {at: _ink_of(at + '^FS') for at in _BT_PAST}
+check("printed: and what reaches past its corner is drawn past it",
+      _past == _BT_PAST, _past)
+_bt_tall = zpl_parser.parse_zpl(
+    "^XA^FO200,250^BTN,2,2.0,150,2,1^FD123456,A^FS^XZ")[0].elements[0]
+check("its box holds the whole of the T, and its ^FO is written back",
+      (_bt_tall.y, _bt_tall.height) == (227, 214)
+      and "^FO200,250\n" in _bt_tall.to_zpl(),
+      (_bt_tall.y, _bt_tall.height, _bt_tall.to_zpl()))
 check("and ^BT writes every parameter back, and no ^BY",
       "^FO100,100\n^BT,2,2.0,40,2,4\n" in _bt.to_zpl()
       and "^BY" not in _bt.to_zpl(), _bt.to_zpl().replace('\n', ' '))
@@ -12037,15 +12278,15 @@ check("printed: data that fits one symbol carries a control block of one - "
       box_of(_nc_one) == (440, 420, 240, 32)
       and _nc_one.symbol()[1] == zpl_pdf417.encode(
           'One symbol', 3, 0, 1, macro=zpl_pdf417.control_block(0, 1))
-      and zpl_pdf417._compact('One symbol') == _NC_ONE_PRINTED[1:7],
+      and zpl_pdf417.compact('One symbol') == _NC_ONE_PRINTED[1:7],
       box_of(_nc_one))
 # Printed: the manual's TLC39 - a 4 x 12 MicroPDF417 above the Code 39 and a
 # T beside it, 250 x 99; the MicroPDF417 is the printer's module for module
 check("printed: the manual's TLC39 is a 4 x 12 MicroPDF417 over its Code 39, "
       "and a T",
       box_of(_nc_bars[8]) == (70, 560, 250, 99)
-      and zpl_tlc39.micro_mode(
-          zpl_tlc39.split(_nc_bars[8].barcode_value)[1]) == 26,
+      and _micro_of(zpl_tlc39.split(_nc_bars[8].barcode_value)[1])
+      == (12, 12),
       box_of(_nc_bars[8]))
 # Printed: ^TB's lines, at font 0's own widths. Each block broke where these do, 38 dots a line, the last cut off at
 # the block's height.
