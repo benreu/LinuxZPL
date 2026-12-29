@@ -106,14 +106,16 @@
       <item>
         <title><gui>Value Text</gui> and <gui>Text Height</gui></title>
         <p>Whether the value is printed in words <gui>Below the bars</gui>,
-        <gui>Above the bars</gui>, or <gui>Not printed</gui>, and how
-        tall. A Code 128's value starts at the left edge of the bars, and
-        runs on past them if it is longer. The other kinds centre it.</p>
-        <p>LinuxZPL names a font for the value, the printer's font 0 at
-        <gui>Text Height</gui>. A barcode in a label you opened keeps the
-        font the label names for it. Code 128 prints in that font. For the
-        other kinds the printer uses a font of its own, sized by <gui>Module
-        Width</gui>, which the canvas does not show.</p>
+        <gui>Above the bars</gui>, or <gui>Not printed</gui>.</p>
+        <p>A Code 128's value prints in a font you can size, with <gui>Text
+        Height</gui>: the printer's font 0, or the font a label you opened
+        names for it. It starts at the left edge of the bars, and runs on
+        past them if it is longer.</p>
+        <p>The other kinds have no <gui>Text Height</gui>. The printer sets
+        their values in a small font of its own, which grows with
+        <gui>Module Width</gui>, and centres them. A Code 128 in a label that
+        names no font for it prints that way too, until you change its
+        <gui>Text Height</gui>.</p>
       </item>
       <item>
         <title>The check digit</title>

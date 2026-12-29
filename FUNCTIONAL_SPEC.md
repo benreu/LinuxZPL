@@ -162,6 +162,8 @@ box, and the accent on a capital rises out of it, as it prints. Lining text up
 by the top of its ink instead drew `ace` where `ACE` goes, 15 dots too high at
 89. The rasters (`textraster`) start `headroom()` rows above the field's frame
 to hold what rises out of it, and are ink alone, covering nothing under them.
+Along the line, text starts at its `^FO` and its first letter's ink at that
+letter's own side bearing.
 
 Getting the width wrong is the single most visible defect a port can have:
 assuming fixed width for a proportional font makes `IIII` print far narrower
@@ -590,7 +592,7 @@ else, so a symbology that is not bars and spaces needs nothing from them.
 | `quality` | QR's error correction: `Q` when `^BQ` leaves it out, `M` when `^BQ` names a letter QR has no level for - the manual distinguishes the two |
 | `qr_model` | `2`, the model the manual recommends. `1` is carried but drawn as 2 |
 | `qr_mask` | `7`, the manual's own default rather than "whichever scores best" |
-| `font` | `('0', 20, 20)` for a new barcode, font 0 at 20 dots - the `^A` before the barcode command, which sets the interpretation line's font; for one read from a file, the `^A` it had, else none, whatever the file's `^CF` (§8.3) |
+| `font` | `('0', 20, 20)` for a new barcode, font 0 at 20 dots - the `^A` before the barcode command, which sets a Code 128's interpretation line's font and no other symbology's (below); for one read from a file, the `^A` it had, else none, whatever the file's `^CF` (§8.3) |
 | `printer_font_name`, `printer_font_spec`, `font_path` | none - for an `^A@` before the barcode command: the font's name, its `d:f.x` path as the file gave it, and its file on this machine if it is installed (§10.2). A save writes the path back |
 
 **`width` and `height` are the footprint, not the bars.** The element box is
@@ -732,22 +734,34 @@ run costs more than it saves.
 
 The interpretation line prints the encoded value - including a check digit
 when there is one, and EAN-13's own thirteenth digit or the extension's fitted
-length always - in the font the `^A` selected, at that font's dot height. After
-an `^A@` that is the downloaded font it names, when it is installed here. A
-new barcode is given one, `DEFAULT_FONT` (font 0 at 20 dots, the font the
-canvas already drew its line in), and so is any barcode its editor applies with
-the line switched on. UPC-A is the manual's exception: its
-line's font is chosen by the module width - OCR-B from 3 dots up at 203 dpi,
-font A below - whatever `^A` precedes it, and the canvas does not yet draw
-that (§18).
+length always. What it is set in is `text_font()`:
+
+- a Code 128's is the font its `^A` selected, at that font's dot height. After
+  an `^A@` that is the downloaded font it names, when it is installed here. It
+  is never the font set for the whole label, which is the text fields';
+- a Code 128's with no `^A`, and every other symbology's whatever `^A` comes
+  before it, is font A magnified by the module width: 9 dots high for each dot
+  of module width at 203 dpi;
+- an Intelligent Mail barcode's is font 0, 40 dots high and 8 wide for each
+  dot of module width, 10 at least.
+
+So the editor offers Text Height for a Code 128 only (`text_font` in
+`BARCODE_FEATURES`). A new barcode is given a font, `DEFAULT_FONT` (font 0 at
+20 dots), so that it has a height to set. One read with no `^A` shows the
+height the printer gives it, and gains an `^A` only when that is changed: an
+edit of its bars leaves its line as it prints.
 
 The line's cell starts 6 dots under the bars, or ends 8 dots above them
 (`TEXT_GAP_BELOW`, `TEXT_GAP_ABOVE`), and the box takes in the line and its
 gap. A Code 128's starts at the bars' left edge once an `^A` has named its
-font, and one longer than the bars runs on past them, and past the box. The
-line of a Code 128 with no `^A` or in UCC case mode, and of every other
-symbology, is centred (`text_from_left`). All of it turns with the bars. A
-printer settled each of these (§18).
+font, and one longer than the bars runs on past them, and past the box. So
+does an Intelligent Mail barcode's. The line of a Code 128 with no `^A` or in
+UCC case mode, and of every other symbology, is centred (`text_from_left`),
+counting the gap after its last character as part of it. All of it turns with
+the bars. A printer settled each of these (§18).
+
+The canvases and the preview draw the line as they draw a text field: it is
+one, `BarcodeText`, which `text_pieces()` places in the bar code's own frame.
 
 **EAN-13 and the UPC/EAN extension fit the value to a fixed length rather than
 validating it.** EAN-13 takes the last 12 digits (padding on the left with
@@ -3753,12 +3767,9 @@ message — never a swallowed exception or a placeholder.
 Behaviours in the current implementation that a port should treat as decisions
 rather than requirements:
 
-- **UPC-A's interpretation line is drawn in its element's font, not the
-  printer's choice.** The manual gives `^BU` a line whose font depends on the
-  module width - OCR-B from 2 dots up at 6 dots/mm, 3 at 8, 5 at 12 and 9 at
-  24, font A below - whatever `^A` precedes it. The canvas draws the line in
-  the element's font like any other barcode's, so a UPC-A's printed digits can
-  differ in face from the canvas's, though the bars do not.
+- **UPC-A's interpretation line is drawn in font A at every module width.** The
+  manual gives `^BU` a line whose font depends on the module width - OCR-B from
+  2 dots up at 6 dots/mm, 3 at 8, 5 at 12 and 9 at 24, font A below.
 - **Canvas text is truncated to the first 20 characters for display**, while
   the element box and the printed output use the whole string. A longer text
   element therefore shows less on screen than it prints. Text in a block is
@@ -4005,14 +4016,15 @@ rather than requirements:
   which drew them into its memory (`^IS`) to be read back dot for dot; no
   label was printed. ZPL documents neither. The line's cell started 6 dots
   under the bars, or ended 8 above them, in font 0 at 20, 30 and 60 dots, in
-  fonts A, D and F and in a downloaded one, at module widths 1 to 4 and with a
-  dozen symbologies. Another resolution is not checked. `^FO` and `^FT` were
+  fonts A, D and F and in a downloaded one, at module widths 1 to 4 and with
+  every symbology that has a line. Another resolution is not checked: its own
+  font A is taken to be magnified by the module width there too. `^FO` and
+  `^FT` were
   read at every turn, justified left and right, with the line below and above.
   What the canvas still draws differently:
-  - every symbology but Code 128 sets its line in a font of the printer's own,
-    whatever `^A` precedes it: font A magnified by the module width, and OCR-B
-    for the UPC/EAN family from a module width of 3. A Code 128 with no `^A`
-    does the same, and one in UCC case mode has a size of its own;
+  - a Code 128 in UCC case mode has its line in font 0 at a size of the
+    printer's own;
+  - the UPC/EAN family's digits are in OCR-B, font E, from a module width of 3;
   - an EAN-13's, EAN-8's, UPC-A's and UPC-E's digits start 4 dots under the
     bars and are split between guard bars 13 dots longer than the rest, the
     first and last standing outside them;
