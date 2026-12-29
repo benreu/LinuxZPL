@@ -50,6 +50,11 @@ def field_anchor(element) -> tuple:
     baseline instead, which named_offset finds by the same justification and
     direction.
 
+    A bar code's is measured from its bars (symbol_box), never from the line of
+    text with them: a 203 dpi printer put the bars' corner on the ^FO at every
+    turn, with the line above them or below, and let the line hang outside. The
+    footprint holds both, so its own corner is not the one to name.
+
     The manual's Field Interactions charts (Tables 45-48) are the authority.
     Left to right (^FPH) and top to bottom (^FPV) the point is the footprint's
     top-left, or its top-right when right justified, at every orientation -
@@ -77,6 +82,9 @@ def field_anchor(element) -> tuple:
     """
     width, height = element.width, element.height
     right = getattr(element, 'justify', None) == JUSTIFY_RIGHT
+    if getattr(element, 'element_type', None) == 'barcode':
+        x, y, w, _h = symbol_box(element)
+        return (x + w if right else x, y)
     # Text only: a ^GD's `direction` is which way it leans, and its R is not
     # ^FP's
     if (getattr(element, 'element_type', None) != 'text'
@@ -97,9 +105,9 @@ def field_anchor(element) -> tuple:
 def typeset_depth(element, font_path, dpi) -> int:
     """Dots down an element to the line an ^FT names for it: the first
     baseline of text - down its own frame, which turns with it
-    (named_offset) - the bottom of a ^GS symbol's cell, and
-    the bottom of everything else - the bottom-left corner the manual gives
-    ^FT for boxes, bar codes and images.
+    (named_offset) - the bottom of a ^GS symbol's cell, the bottom of a bar
+    code's bars, and the bottom of everything else - the bottom-left corner
+    the manual gives ^FT for boxes, bar codes and images.
 
     What a field placed by ^FT keeps as `typeset`, and what one placed by ^FO
     is asked for when the field after it follows it: the printer's pen stops
@@ -112,7 +120,23 @@ def typeset_depth(element, font_path, dpi) -> int:
         return element.baseline(font_path, dpi)
     if kind == 'graphic_symbol':
         return element.baseline_offset()
+    if kind == 'barcode' and not element.in_series():
+        # Down the bars' own frame, past a line of text above them
+        line = element.text_height()
+        return (frame_size(element)[1]
+                - (0 if element.text_above else line))
     return element.height
+
+
+def symbol_box(element) -> tuple:
+    """Where a bar code's bars sit in its footprint, as (x, y, width, height)
+    from the footprint's top-left: all of it but the line of text, which a turn
+    carries round to any side."""
+    run, stack = frame_size(element)
+    line = element.text_height()
+    above = line if element.text_above else 0
+    return _turned_rects([(0, above, run, stack - line)], run, stack,
+                         (element.orientation or 'N').upper())[0]
 
 
 def typeset_point(element) -> tuple:
@@ -170,13 +194,35 @@ def named_offset(element) -> tuple:
     ^FT250,150^GSR,48,48 printed its cell from x = 249.6 and y = 149.6 down,
     and at I and B the cell hung below the line and stood left of it, where
     keeping the offset down the label had drawn each 48 dots away. Upright
-    this is field_anchor's corner with the baseline under it; anything else
-    keeps its offset down the label.
+    this is field_anchor's corner with the baseline under it.
+
+    A bar code's line is the last row of its bars, wherever its line of text
+    is, and turns with them too: a printer put the bars of ^FT with ^BC at R
+    from the point right and down, at I left of it and down, and at B left of
+    it and up - every kind of bar code the same, matrix codes included. The
+    dot named is in that row and not under it, so upright the bars' bottom
+    edge is a dot below y. It is measured from the box each time rather than
+    from `typeset`: an edit to the bars' height or to the line moves it.
+
+    Anything else keeps its offset down the label.
     """
     dx, dy = field_anchor(element)
     if element.typeset is None:
         return dx, dy
     kind = getattr(element, 'element_type', None)
+    if kind == 'barcode' and not element.in_series():
+        run, _stack = frame_size(element)
+        right = getattr(element, 'justify', None) == JUSTIFY_RIGHT
+        dx, dy = frame_point(element, run if right else 0,
+                             typeset_depth(element, None, None))
+        # An edge at the right or bottom of a box is the dot after its last
+        # row, which is the one the ^FT names; at the left or top it is it.
+        angle = turn(element)['angle']
+        if angle == 270:
+            dx -= 1
+        elif angle == 0:
+            dy -= 1
+        return dx, dy
     if kind not in ('text', 'graphic_symbol'):
         return dx, dy + element.typeset
     run, _stack = frame_size(element)

@@ -77,7 +77,9 @@ class DesignElement:
     # Dots down this element to the ^FT baseline it was placed by - down a
     # text field's own frame, which turns with it (geometry.named_offset) -
     # or None when it was placed by ^FO. Kept rather than normalised away so
-    # a file written with ^FT is written back with ^FT, at the same point.
+    # a file written with ^FT is written back with ^FT, at the same point. A
+    # bar code's only marks that an ^FT placed it: where its bars end is
+    # measured whenever it is asked for.
     typeset = None
 
     # ^FO/^FT's third parameter, or None when the field named none. An element

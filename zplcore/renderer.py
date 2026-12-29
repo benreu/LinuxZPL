@@ -248,8 +248,16 @@ class ZPLRenderer:
 
         if layout['angle']:
             panel = panel.rotate(-layout['angle'], expand=True)
-        pos = (x, y - element.height if self.typeset and not element.in_series()
-               else y)
+        if not element.in_series():
+            # The point the ^FO or ^FT named, placed by the rule the parser
+            # reads it with: a corner of the bars, whatever side of them the
+            # line of text is on
+            element.justify = self.current_justify
+            if self.typeset:
+                element.typeset = geometry.typeset_depth(element, None, self.dpi)
+            dx, dy = geometry.named_offset(element)
+            x, y = x - dx, y - dy
+        pos = (x, y)
         element.x, element.y = pos
         self._advance(element, element.height)
         if self.current_reverse:
