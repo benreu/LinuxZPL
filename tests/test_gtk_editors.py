@@ -1506,9 +1506,11 @@ from gtkui import canvas as gtk_canvas
 from zplcore.model import BarcodeElement as _PlBarcode, Document as _PlDocument
 
 
-def _gtk_barcode_surface(element):
-    """`element` as the GTK canvas draws it at zoom 1, on white."""
+def _gtk_barcode_surface(element, label_font=None):
+    """`element` as the GTK canvas draws it at zoom 1, on white, on a label
+    whose own font is the file `label_font`."""
     pl_canvas = gtk_canvas.DesignCanvas(document=_PlDocument(400, 400, dpi=203))
+    pl_canvas.document.font_path = label_font
     pl_canvas.set_zoom(1.0)
     pl_surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 400, 400)
     pl_context = cairo.Context(pl_surface)
@@ -1551,6 +1553,34 @@ pl_ok_surface = _gtk_barcode_surface(pl_ok)
 check("GTK: a symbol that is there has no placeholder",
       not any(_gtk_is_line(_gtk_pixel(pl_ok_surface, x, y))
               for x in range(0, 200) for y in range(0, 200)))
+
+# --- a barcode's own downloaded font ------------------------------------------
+# The Qt half is in test_core: the line is drawn in the font its ^A@ names, and
+# editing the barcode leaves that font named.
+from gtkui import editors as gtk_editors
+
+bf_doc = zpl_parser.parse_zpl('^XA^FO20,20^A@N,40,40,E:DEJAVUSA.TTF^BCN,60'
+                              '^FD12345^FS^XZ')[0]
+bf_bar = bf_doc.elements[0]
+bf_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+bf_form = gtk_editors.barcode_form(window, bf_box, bf_bar)
+bf_form.after_show()
+next(w for w in _find_all(bf_box, Gtk.SpinButton)
+     if w.get_value() == 40).set_value(30)
+bf_form.apply()
+check("GTK: changing a barcode's Text Height keeps its font",
+      '^A@N,30,30,E:DEJAVUSA.TTF\n^BC' in bf_doc.to_zpl(), bf_doc.to_zpl())
+
+
+def _bf_pixels(element, label_font=None):
+    return bytes(_gtk_barcode_surface(element, label_font).get_data())
+
+
+bf_plain = _PlBarcode(20, 20, 60, '12345', font=('0', 30, 30))
+check("GTK: the canvas draws a barcode's line in its own font",
+      bf_bar.font_path
+      and _bf_pixels(bf_bar) == _bf_pixels(bf_plain, bf_bar.font_path)
+      != _bf_pixels(bf_plain))
 
 # --- a rotated fallback field still honours font_width -----------------------
 # The toy-font fallback (^AF, i.e. no downloaded font) used to scale a field

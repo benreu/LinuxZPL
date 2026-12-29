@@ -3976,9 +3976,11 @@ check("the layout says why the symbol is missing, and nothing when it is there",
        geometry.barcode_layout(_fm_short)['error']))
 
 
-def _qt_barcode_image(element):
-    """`element` as the Qt canvas draws it at zoom 1, on white."""
+def _qt_barcode_image(element, label_font=None):
+    """`element` as the Qt canvas draws it at zoom 1, on white, on a label
+    whose own font is the file `label_font`."""
     pl_canvas = qt_canvas.DesignCanvas(Document(400, 400, dpi=203))
+    pl_canvas.document.font_path = label_font
     pl_canvas.set_zoom(1.0)
     image = QImage(400, 400, QImage.Format_ARGB32)
     image.fill(Qt.white)
@@ -4075,6 +4077,75 @@ finally:
 check("a machine without qrcode says that is why a QR code is not drawn",
       _bl_missing == "QR Code needs a Python package this machine does not "
       "have: qrcode.", _bl_missing)
+
+# --- a barcode's own downloaded font ------------------------------------------
+# "The interpretation line can be printed in any font by placing the font
+# command before the bar code command." An ^A@'s path was dropped there, and only
+# its sizes kept, so a save wrote ^A@N,40,40: whatever font the printer last had.
+def _bf_open(command, rest='^BCN,60'):
+    return zpl_parser.parse_zpl('^XA^FO20,20' + command + rest
+                                + '^FD12345^FS^XZ')[0]
+
+def _bf_written(document):
+    return [w for w in document.to_zpl().split() if w.startswith('^A')]
+
+_bf_paths = ['R:MYFONT.TTF', 'B:CYRI_UB.FNT', 'A:MYFONT.TTE', 'MYFONT.TTF',
+             'E:myfont.ttf']
+_bf_back = {p: _bf_written(_bf_open('^A@N,40,40,' + p)) for p in _bf_paths}
+check("a barcode's ^A@ keeps its font's path through a save, as the file gave it",
+      all(back == ['^A@N,40,40,' + p] for p, back in _bf_back.items()), _bf_back)
+check("and one naming no path, with none named before it, still names none",
+      _bf_written(_bf_open('^A@N,40,40')) == ['^A@N,40,40'],
+      _bf_written(_bf_open('^A@N,40,40')))
+_bf_named = zpl_parser.parse_zpl(
+    '^XA^FO20,20^A@N,30,30,R:MYFONT.TTF^FDx^FS'
+    '^FO20,80^A@N,40,40^BCN,60^FD12345^FS^XZ')[0]
+check("one naming no path means the last one named, as on a text field",
+      _bf_written(_bf_named) == ['^A@N,30,30,R:MYFONT.TTF',
+                                 '^A@N,40,40,R:MYFONT.TTF'],
+      _bf_written(_bf_named))
+check("a built-in font before a barcode is written as it was",
+      _bf_written(_bf_open('^A0N,40,30')) == ['^A0N,40,30'],
+      _bf_written(_bf_open('^A0N,40,30')))
+
+_bf_doc = _bf_open('^A@N,40,40,E:DEJAVUSA.TTF')
+_bf = _bf_doc.elements[0]
+check("its file is found on this machine by name, as a text field's is",
+      (_bf.printer_font_name, _bf.font_path) == ('DEJAVUSA', FONT),
+      (_bf.printer_font_name, _bf.font_path))
+check("so the check before printing asks for it, and can upload it",
+      _bf_doc.font_sources() == {'E:DEJAVUSA.TTF': FONT}, _bf_doc.font_sources())
+check("and no other font is given its name",
+      _bf_doc.printer_font_names() == {'DEJAVUSA'}
+      and _bf_doc.printer_font_names(same_file=FONT) == set(),
+      _bf_doc.printer_font_names())
+_bf_unused = {rest: (_bf_open('^A@N,40,40,E:DEJAVUSA.TTF', rest).font_sources(),
+                     _bf_written(_bf_open('^A@N,40,40,E:DEJAVUSA.TTF', rest)))
+              for rest in ('^BCN,60,N', '^BQN,2,4')}
+check("one that prints no line does not ask for its font, but still names it",
+      all(use == ({}, ['^A@N,40,40,E:DEJAVUSA.TTF'])
+          for use in _bf_unused.values()), _bf_unused)
+
+_bf_form = qt_dialogs.barcode_form(_bf)
+next(s for s in _bf_form.body.findChildren(_QSpinBox)
+     if s.value() == 40).setValue(30)
+_bf_form.apply()
+check("Qt: changing its Text Height keeps its font",
+      _bf_written(_bf_doc) == ['^A@N,30,30,E:DEJAVUSA.TTF'],
+      _bf_written(_bf_doc))
+
+_bf_plain = BarcodeElement(20, 20, 60, '12345', font=('0', 30, 30))
+_bf_own = _qt_barcode_image(_bf)
+check("Qt: the canvas draws its line in its own font",
+      _bf_own == _qt_barcode_image(_bf_plain, label_font=FONT)
+      and _bf_own != _qt_barcode_image(_bf_plain))
+_bf_mono = zpl_fonts.file_for_family('DejaVu Sans Mono')
+if _bf_mono:
+    check("Qt: before the label's",
+          _qt_barcode_image(_bf, label_font=_bf_mono) == _bf_own
+          != _qt_barcode_image(_bf_plain, label_font=_bf_mono))
+else:
+    print("SKIPPED: DejaVu Sans Mono is not installed")
 
 # --- every symbology reaches the canvas as plain rectangles ------------------
 

@@ -8,7 +8,7 @@ import _isolate  # noqa: F401
 
 from PIL import ImageChops
 
-from zplcore import Label, parser, renderer
+from zplcore import Label, fonts, parser, renderer
 
 failures = 0
 
@@ -131,6 +131,24 @@ for turn in 'NRIB':
     check(f"render draws ^A@{turn} text in its own font, filling its box",
           left >= box.x and top >= box.y and right <= box.x + box.width
           and bottom <= box.y + box.height and max(along) <= 10)
+
+# A barcode's printed line too, in the font its ^A@ names. Not DejaVu Sans,
+# which is what a line with no font of its own is drawn in, nor DejaVu Sans
+# Mono, whose printer name is the same one cut to 8 characters.
+line_font = fonts.file_for_family('DejaVu Serif')
+if line_font:
+    name = fonts.printer_font_name(line_font)
+    lined = Label.from_zpl(f"^XA^PW400^LL150^FO20,20^A@N,40,40,E:{name}.TTF"
+                           "^BCN,60^FD12345^FS^XZ")
+    plain = Label.from_zpl("^XA^PW400^LL150^FO20,20^A0N,40,40"
+                           "^BCN,60^FD12345^FS^XZ")
+    named = renderer.ZPLRenderer(400, 150)
+    named.set_font(line_font)
+    check("render draws a barcode's line in the font its ^A@ names",
+          lined.render().tobytes() == named.render(plain.to_zpl()).tobytes()
+          != plain.render().tobytes())
+else:
+    print("SKIPPED: DejaVu Serif is not installed")
 
 IDENTIFIED = ("^XA^FO10,10^FXid:customer^A0N,30,30^FDplaceholder^FS\n"
          "^FO10,60^FX id: sku ^BCN,60^FD000000^FS\n"
