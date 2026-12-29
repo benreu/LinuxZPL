@@ -590,7 +590,7 @@ else, so a symbology that is not bars and spaces needs nothing from them.
 | `quality` | QR's error correction: `Q` when `^BQ` leaves it out, `M` when `^BQ` names a letter QR has no level for - the manual distinguishes the two |
 | `qr_model` | `2`, the model the manual recommends. `1` is carried but drawn as 2 |
 | `qr_mask` | `7`, the manual's own default rather than "whichever scores best" |
-| `font` | `('0', 20, 20)` for a new barcode, font 0 at 20 dots - the `^A` before the barcode command, which sets the interpretation line's font; for one read from a file, the `^A` it had, else the file's `^CF` font when its line prints (§8.3), else none |
+| `font` | `('0', 20, 20)` for a new barcode, font 0 at 20 dots - the `^A` before the barcode command, which sets the interpretation line's font; for one read from a file, the `^A` it had, else none, whatever the file's `^CF` (§8.3) |
 | `printer_font_name`, `printer_font_spec`, `font_path` | none - for an `^A@` before the barcode command: the font's name, its `d:f.x` path as the file gave it, and its file on this machine if it is installed (§10.2). A save writes the path back |
 
 **`width` and `height` are the footprint, not the bars.** The element box is
@@ -736,8 +736,7 @@ length always - in the font the `^A` selected, at that font's dot height. After
 an `^A@` that is the downloaded font it names, when it is installed here. A
 new barcode is given one, `DEFAULT_FONT` (font 0 at 20 dots, the font the
 canvas already drew its line in), and so is any barcode its editor applies with
-the line switched on, so what prints is stated rather than inherited from
-whatever `^CF` the printer last selected. UPC-A is the manual's exception: its
+the line switched on. UPC-A is the manual's exception: its
 line's font is chosen by the module width - OCR-B from 3 dots up at 203 dpi,
 font A below - whatever `^A` precedes it, and the canvas does not yet draw
 that (§18).
@@ -2192,17 +2191,14 @@ dots. Requiring an explicit `^A` before building a text element does not
 degrade such a field — it **discards** it, and the element is gone from the
 canvas, the preview and the next save.
 
-**A barcode whose line prints takes a `^CF` font as its own `^A`.** Its
-interpretation line prints in the `^CF` font too, and a save writes no `^CF`
-- a text field carries the font in the `^A` it is written with - so a barcode
-left naming none would print its line in the printer's power-up font once the
-label was saved, and opening and saving would change what prints. It is
-therefore given the `^CF`'s font, and the file grows an `^A` before its `^BC`
-that prints exactly what the `^CF` did. A barcode is left naming none when
-nothing would change: no `^CF` other than the power-up font A at 9 × 5, a line
-switched off, or a symbology with no line (a matrix code). Until 2026-11-07
-the rule was the reverse - never grow an `^A` - which kept the file's spelling
-and lost what it printed.
+**A barcode takes nothing from `^CF`.** With no `^A` of its own its
+interpretation line prints in a font the printer picks, and a save writes no
+`^A` for it. A ZT410 at 203 dpi drew twelve kinds of bar code the same to the
+dot under `^CF0,60`, `^CF0,30,30`, `^CFF,52,26` and `^CFD,36,20` as under no
+`^CF`, set at the top of the label or inside the field. An `^A` with no sizes
+does take `^CF`'s, before a barcode as before text. From 2026-11-07 to
+2026-12-29 a barcode was given the `^CF`'s font, on the belief that its line
+printed in it, and a save then wrote an `^A` that changed what printed.
 
 **`^FW` is the default orientation, and a field that leaves its orientation
 out is not an upright field.** `^FW<r>` sets the orientation every later
@@ -3994,7 +3990,7 @@ rather than requirements:
   - every symbology but Code 128 sets its line in a font of the printer's own,
     whatever `^A` precedes it: font A magnified by the module width, and OCR-B
     for the UPC/EAN family from a module width of 3. A Code 128 with no `^A`
-    does the same, and takes no notice of `^CF` (§8.3 takes it to), and one in
+    does the same, and one in
     UCC case mode has a size of its own;
   - an EAN-13's, EAN-8's, UPC-A's and UPC-E's digits start 4 dots under the
     bars and are split between guard bars 13 dots longer than the rest, the
