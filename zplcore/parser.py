@@ -1755,8 +1755,9 @@ def _build_element(field, doc, renderer):
                               variable_data=field['variable_data'],
                               dpi=bc['dpi'],
                               origins=origins,
-                              font=(font['code'], font['height'], font['width'])
-                              if font else None)
+                              font=_font_key(font) if font else None)
+        if font:
+            _name_font(element, font, renderer)
         # With no ^A of its own, the line prints in whatever ^CF last set. The
         # ^CF is read, not written back - a text field bakes it into its own
         # ^A - so a barcode left without one would print its line in the
@@ -1810,6 +1811,24 @@ def _font_key(font: dict) -> tuple:
     return (font['code'], font['height'], font['width'])
 
 
+def _name_font(element, font, renderer):
+    """Give an element the downloaded font its ^A@ names, if it names one, and
+    that font's file if it is installed here.
+
+    A .zpl records only the printer font name, but that name is derived from
+    the font file, so the installed .ttf can usually be found again - without
+    it the label reopens in a substitute face and at the wrong width.
+    """
+    element.printer_font_name = font['name']
+    element.printer_font_spec = font['spec']
+    local = zpl_fonts.file_for_printer_name(font['name']) if font['name'] else None
+    if local:
+        element.font_path = local
+        zpl_fonts.register_app_font(local)
+        if renderer is not None:
+            renderer.register_font(font['name'], local)
+
+
 def _build_text(x, y, field, doc, renderer):
     """A text element, with its font found again on this machine if it can be."""
     # No ^A in the field means whatever ^CF last set, which is what the printer
@@ -1840,25 +1859,16 @@ def _build_text(x, y, field, doc, renderer):
     # own shape, which is what a ratio-locked field writes - so it reads
     # back locked, and keeps that shape through every change of size.
     element.ratio_locked = bool(font.get('matrix'))
-    element.printer_font_name = font['name']
-    element.printer_font_spec = font['spec']
     element.block = field['block']
     if isinstance(element.block, TextBlock):
         element.block = element.block.for_field(field['justify'])
 
-    # A .zpl records only the printer font name, but that name is derived from
-    # the font file, so the installed .ttf can usually be found again - without
-    # it the label reopens in a substitute face and at the wrong width.
-    local = zpl_fonts.file_for_printer_name(font['name']) if font['name'] else None
-    if local:
-        element.font_path = local
+    _name_font(element, font, renderer)
+    if element.font_path:
         try:
-            element.font_family = zpl_fonts.family_for_file(local)
+            element.font_family = zpl_fonts.family_for_file(element.font_path)
         except Exception:
             element.font_family = None
-        zpl_fonts.register_app_font(local)
-        if renderer is not None:
-            renderer.register_font(font['name'], local)
     doc.sync_text_width(element)
     # Sizing keeps a field's anchor where it is, which is right for an edit
     # and wrong here: until _apply_justification has run, x and y are still

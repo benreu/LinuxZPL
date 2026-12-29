@@ -91,6 +91,9 @@ class ZPLRenderer:
         self.custom_font_path: Optional[str] = None
         self.current_field_font_path: Optional[str] = None
         self.font_registry: dict = {}
+        # Files _local_font found for names nothing registered, by name, for
+        # the label being drawn: None for one that is not installed
+        self.found_fonts: dict = {}
         # The last ^FO/^FT as the file wrote it, before ^LH/^LS: printer state
         # that outlives ^FS, and places every field that names no origin of its
         # own - see parser.read_field_origin. A coordinate an ^FT left out is
@@ -114,6 +117,18 @@ class ZPLRenderer:
     def register_font(self, printer_font_name: str, font_path: str):
         self.font_registry[printer_font_name.upper()] = font_path
         self.font_cache.clear()
+
+    def _local_font(self, name: Optional[str]) -> Optional[str]:
+        """The file a downloaded font is drawn from: the one registered for
+        its printer name, or the installed one the parser would find for it.
+        None if there is neither."""
+        if not name:
+            return None
+        if name in self.font_registry:
+            return self.font_registry[name]
+        if name not in self.found_fonts:
+            self.found_fonts[name] = zpl_fonts.file_for_printer_name(name)
+        return self.found_fonts[name]
 
     DEFAULT_FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 
@@ -694,6 +709,8 @@ class ZPLRenderer:
         self.image = Image.new('RGB', (self.width, self.height), color='white')
         self.draw = ImageDraw.Draw(self.image)
         self.current_field_font_path = None
+        # Looked up again for each label, as font_names.ini may have changed
+        self.found_fonts = {}
         self.default_font = dict(parser.DEFAULT_FONT)
         self.default_orientation = parser.DEFAULT_ORIENTATION
         self.typeset = False
@@ -1001,8 +1018,7 @@ class ZPLRenderer:
             self.current_font_size = font['height']
             self.current_font_width = font['width']
             self.current_font_code = font['code']
-            self.current_field_font_path = (self.font_registry.get(font['name'])
-                                            if font['name'] else None)
+            self.current_field_font_path = self._local_font(font['name'])
         elif command == 'FR':
             # Reverse print: applies to whatever this field draws, so it has
             # to be known before ^GB (drawn eagerly, below) or ^FS (which

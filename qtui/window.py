@@ -1740,8 +1740,9 @@ class ZPLDesignerWindow(QMainWindow):
     def _new_renderer(self) -> ZPLRenderer:
         """A renderer preloaded with the fonts this session knows about.
 
-        A bare ZPLRenderer has an empty font_registry, so every ^A@ would fall
-        back to the default face and custom fonts would never show in a preview.
+        A bare ZPLRenderer finds an installed font by its printer name alone.
+        It cannot find one whose name does not come from its file, such as the
+        suffixed name a second face of one family gets.
         """
         renderer = ZPLRenderer(width=self.document.label_width,
                                height=self.document.label_height)

@@ -1300,6 +1300,7 @@ def barcode_layout(element) -> dict:
         'text': element.encoded_value() if element.show_text else None,
         'text_y': text_y,
         'font': element.font or element.DEFAULT_FONT,
+        'font_path': element.font_path,
     }
 
 
@@ -1339,4 +1340,5 @@ def _series_layout(element) -> dict:
         'text': None,
         'text_y': 0,
         'font': element.font or element.DEFAULT_FONT,
+        'font_path': element.font_path,
     }

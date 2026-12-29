@@ -3976,9 +3976,11 @@ check("the layout says why the symbol is missing, and nothing when it is there",
        geometry.barcode_layout(_fm_short)['error']))
 
 
-def _qt_barcode_image(element):
-    """`element` as the Qt canvas draws it at zoom 1, on white."""
+def _qt_barcode_image(element, label_font=None):
+    """`element` as the Qt canvas draws it at zoom 1, on white, on a label
+    whose own font is the file `label_font`."""
     pl_canvas = qt_canvas.DesignCanvas(Document(400, 400, dpi=203))
+    pl_canvas.document.font_path = label_font
     pl_canvas.set_zoom(1.0)
     image = QImage(400, 400, QImage.Format_ARGB32)
     image.fill(Qt.white)
@@ -4075,6 +4077,75 @@ finally:
 check("a machine without qrcode says that is why a QR code is not drawn",
       _bl_missing == "QR Code needs a Python package this machine does not "
       "have: qrcode.", _bl_missing)
+
+# --- a barcode's own downloaded font ------------------------------------------
+# "The interpretation line can be printed in any font by placing the font
+# command before the bar code command." An ^A@'s path was dropped there, and only
+# its sizes kept, so a save wrote ^A@N,40,40: whatever font the printer last had.
+def _bf_open(command, rest='^BCN,60'):
+    return zpl_parser.parse_zpl('^XA^FO20,20' + command + rest
+                                + '^FD12345^FS^XZ')[0]
+
+def _bf_written(document):
+    return [w for w in document.to_zpl().split() if w.startswith('^A')]
+
+_bf_paths = ['R:MYFONT.TTF', 'B:CYRI_UB.FNT', 'A:MYFONT.TTE', 'MYFONT.TTF',
+             'E:myfont.ttf']
+_bf_back = {p: _bf_written(_bf_open('^A@N,40,40,' + p)) for p in _bf_paths}
+check("a barcode's ^A@ keeps its font's path through a save, as the file gave it",
+      all(back == ['^A@N,40,40,' + p] for p, back in _bf_back.items()), _bf_back)
+check("and one naming no path, with none named before it, still names none",
+      _bf_written(_bf_open('^A@N,40,40')) == ['^A@N,40,40'],
+      _bf_written(_bf_open('^A@N,40,40')))
+_bf_named = zpl_parser.parse_zpl(
+    '^XA^FO20,20^A@N,30,30,R:MYFONT.TTF^FDx^FS'
+    '^FO20,80^A@N,40,40^BCN,60^FD12345^FS^XZ')[0]
+check("one naming no path means the last one named, as on a text field",
+      _bf_written(_bf_named) == ['^A@N,30,30,R:MYFONT.TTF',
+                                 '^A@N,40,40,R:MYFONT.TTF'],
+      _bf_written(_bf_named))
+check("a built-in font before a barcode is written as it was",
+      _bf_written(_bf_open('^A0N,40,30')) == ['^A0N,40,30'],
+      _bf_written(_bf_open('^A0N,40,30')))
+
+_bf_doc = _bf_open('^A@N,40,40,E:DEJAVUSA.TTF')
+_bf = _bf_doc.elements[0]
+check("its file is found on this machine by name, as a text field's is",
+      (_bf.printer_font_name, _bf.font_path) == ('DEJAVUSA', FONT),
+      (_bf.printer_font_name, _bf.font_path))
+check("so the check before printing asks for it, and can upload it",
+      _bf_doc.font_sources() == {'E:DEJAVUSA.TTF': FONT}, _bf_doc.font_sources())
+check("and no other font is given its name",
+      _bf_doc.printer_font_names() == {'DEJAVUSA'}
+      and _bf_doc.printer_font_names(same_file=FONT) == set(),
+      _bf_doc.printer_font_names())
+_bf_unused = {rest: (_bf_open('^A@N,40,40,E:DEJAVUSA.TTF', rest).font_sources(),
+                     _bf_written(_bf_open('^A@N,40,40,E:DEJAVUSA.TTF', rest)))
+              for rest in ('^BCN,60,N', '^BQN,2,4')}
+check("one that prints no line does not ask for its font, but still names it",
+      all(use == ({}, ['^A@N,40,40,E:DEJAVUSA.TTF'])
+          for use in _bf_unused.values()), _bf_unused)
+
+_bf_form = qt_dialogs.barcode_form(_bf)
+next(s for s in _bf_form.body.findChildren(_QSpinBox)
+     if s.value() == 40).setValue(30)
+_bf_form.apply()
+check("Qt: changing its Text Height keeps its font",
+      _bf_written(_bf_doc) == ['^A@N,30,30,E:DEJAVUSA.TTF'],
+      _bf_written(_bf_doc))
+
+_bf_plain = BarcodeElement(20, 20, 60, '12345', font=('0', 30, 30))
+_bf_own = _qt_barcode_image(_bf)
+check("Qt: the canvas draws its line in its own font",
+      _bf_own == _qt_barcode_image(_bf_plain, label_font=FONT)
+      and _bf_own != _qt_barcode_image(_bf_plain))
+_bf_mono = zpl_fonts.file_for_family('DejaVu Sans Mono')
+if _bf_mono:
+    check("Qt: before the label's",
+          _qt_barcode_image(_bf, label_font=_bf_mono) == _bf_own
+          != _qt_barcode_image(_bf_plain, label_font=_bf_mono))
+else:
+    print("SKIPPED: DejaVu Sans Mono is not installed")
 
 # --- every symbology reaches the canvas as plain rectangles ------------------
 
@@ -8930,6 +9001,74 @@ graphic_store.clear()
 check("and no ink at all once the session forgets the source",
       _preview_ink(_sg_recall, 812, 1218) is None,
       _preview_ink(_sg_recall, 812, 1218))
+
+# --- ^A@ in a renderer nothing registered a font on ---------------------------
+# Parsing finds a downloaded font's file by its printer name and registers it on
+# the renderer it is given. One that was given nothing - an ^IS snapshot, the
+# Open window's preview, Label.render() - drew the text in DejaVu Sans at a full
+# font width per character, so the renderer looks the name up itself.
+def _da_zpl(name, rest=''):
+    return ("^XA^PW900^LL120^FO20,20^A@N,60,60,E:" + name
+            + ".TTF^FDIllinois 111^FS" + rest + "^XZ")
+
+def _da_ink(image):
+    return ImageOps.invert(image.convert('L')).getbbox()
+
+_da_registered = ZPLRenderer(900, 120)
+_da_registered.register_font('DEJAVUSA', FONT)
+_da_want = _da_registered.render(_da_zpl('DEJAVUSA'))
+_da_element = zpl_parser.parse_zpl(_da_zpl('DEJAVUSA'))[0].elements[0]
+_da_bare = ZPLRenderer(900, 120)
+_da_got = _da_bare.render(_da_zpl('DEJAVUSA'))
+check("a renderer with no font registered draws ^A@ in the installed one",
+      _da_got.tobytes() == _da_want.tobytes(),
+      (_da_ink(_da_got), _da_ink(_da_want)))
+check("which is as wide as the element's own box",
+      0 <= _da_element.x + _da_element.width - _da_ink(_da_got)[2] <= 10,
+      (_da_ink(_da_got), _da_element.x + _da_element.width))
+check("and registers nothing by it", _da_bare.font_registry == {},
+      _da_bare.font_registry)
+
+_da_missing = ZPLRenderer(900, 120).render(_da_zpl('NOSUCHXX'))
+check("a font that is not installed is still drawn, in the substitute",
+      _da_ink(_da_missing) is not None
+      and _da_missing.tobytes() != _da_want.tobytes(), _da_ink(_da_missing))
+_da_other = ZPLRenderer(900, 120)
+_da_other.register_font('NOSUCHXX', FONT)
+check("and in the file registered for its name, when there is one",
+      _da_other.render(_da_zpl('NOSUCHXX')).tobytes() == _da_want.tobytes())
+
+# The names are looked up once a label, and again for the next one, so a name
+# font_names.ini comes to give is not held to what it was before
+_da_asked = []
+_da_lookup = zpl_fonts.file_for_printer_name
+try:
+    zpl_fonts.file_for_printer_name = lambda name: _da_asked.append(name)
+    _da_other.render(_da_zpl('NOSUCHXX'))
+    check("a registered font wins, with no lookup", _da_asked == [], _da_asked)
+    _da_twice = _da_zpl('DEJAVUSA', '^FO20,60^A@N,20,20^FDagain^FS')
+    _da_bare.render(_da_twice)
+    check("a name is looked up once a label, found or not",
+          _da_asked == ['DEJAVUSA'], _da_asked)
+    _da_bare.render(_da_twice)
+    check("and again for the next label", _da_asked == ['DEJAVUSA'] * 2,
+          _da_asked)
+finally:
+    zpl_fonts.file_for_printer_name = _da_lookup
+
+zpl_parser.parse_zpl(_da_zpl('DEJAVUSA', '^ISR:SNAP.GRF,Y^FS'))
+_da_snap = graphic_store.recall('R:SNAP.GRF')
+check("an ^IS snapshot holds the text in its own font",
+      _da_ink(_da_snap) == _da_ink(_da_want), _da_ink(_da_snap))
+graphic_store.clear()
+
+with tempfile.TemporaryDirectory() as _da_dir:
+    _da_path = os.path.join(_da_dir, 'font.zpl')
+    with open(_da_path, 'w') as _da_file:
+        _da_file.write(_da_zpl('DEJAVUSA'))
+    check("and so does the preview of a file not opened yet",
+          ZPLRenderer(900, 120).render_from_file(_da_path).tobytes()
+          == _da_want.tobytes())
 
 # graphic_store.key() normalisation: device is not distinguished, and a bare
 # or partial spec still resolves - see FUNCTIONAL_SPEC.md section 18.

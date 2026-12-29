@@ -6,7 +6,9 @@ import tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 import _isolate  # noqa: F401
 
-from zplcore import Label, parser, renderer
+from PIL import ImageChops
+
+from zplcore import Label, fonts, parser, renderer
 
 failures = 0
 
@@ -114,6 +116,39 @@ with tempfile.TemporaryDirectory() as d:
     png = os.path.join(d, 'l.png')
     api.save_image(png)
     check("save_image writes a file", os.path.getsize(png) > 0)
+
+# A field in a downloaded font is drawn in that font, found on this machine by
+# its printer name, and so in the box the element gives it. Drawn in no font of
+# its own it was DejaVu Sans at one full font width per character, twice as wide.
+for turn in 'NRIB':
+    downloaded = Label.from_zpl(f"^XA^PW900^LL900^FO20,20^A@{turn},60,60,"
+                                "E:DEJAVUSA.TTF^FDIllinois 111^FS^XZ")
+    box = downloaded.elements[0]
+    left, top, right, bottom = ImageChops.invert(
+        downloaded.render().convert('L')).getbbox()
+    along = ((left - box.x, box.x + box.width - right) if turn in 'NI' else
+             (top - box.y, box.y + box.height - bottom))
+    check(f"render draws ^A@{turn} text in its own font, filling its box",
+          left >= box.x and top >= box.y and right <= box.x + box.width
+          and bottom <= box.y + box.height and max(along) <= 10)
+
+# A barcode's printed line too, in the font its ^A@ names. Not DejaVu Sans,
+# which is what a line with no font of its own is drawn in, nor DejaVu Sans
+# Mono, whose printer name is the same one cut to 8 characters.
+line_font = fonts.file_for_family('DejaVu Serif')
+if line_font:
+    name = fonts.printer_font_name(line_font)
+    lined = Label.from_zpl(f"^XA^PW400^LL150^FO20,20^A@N,40,40,E:{name}.TTF"
+                           "^BCN,60^FD12345^FS^XZ")
+    plain = Label.from_zpl("^XA^PW400^LL150^FO20,20^A0N,40,40"
+                           "^BCN,60^FD12345^FS^XZ")
+    named = renderer.ZPLRenderer(400, 150)
+    named.set_font(line_font)
+    check("render draws a barcode's line in the font its ^A@ names",
+          lined.render().tobytes() == named.render(plain.to_zpl()).tobytes()
+          != plain.render().tobytes())
+else:
+    print("SKIPPED: DejaVu Serif is not installed")
 
 IDENTIFIED = ("^XA^FO10,10^FXid:customer^A0N,30,30^FDplaceholder^FS\n"
          "^FO10,60^FX id: sku ^BCN,60^FD000000^FS\n"
