@@ -14,6 +14,7 @@ import itertools
 import math
 import os
 import re
+from fractions import Fraction
 from typing import Dict, List, NamedTuple, Optional
 
 from PIL import Image as PILImage, ImageDraw as PILImageDraw
@@ -1932,7 +1933,8 @@ class BarcodeElement(DesignElement):
         return rows
 
     def modules(self) -> list:
-        """The bar and space widths of the symbol, in modules.
+        """The bar and space widths of the symbol, in modules. A wide one can
+        be a fraction, of as many parts as the module has dots.
 
         EAN-13 and the UPC/EAN extension always fit and checksum their own
         way (see their `normalize`), which `encoded_value` also calls for the
@@ -1964,11 +1966,13 @@ class BarcodeElement(DesignElement):
                 codabar.encode(raw, self.start_char, self.stop_char))
         if symbology == 'code11':
             return self._ratio_scaled(
-                code11.encode(raw, self._code11_count()))
+                code11.encode(raw, self._code11_count()),
+                code11.wider(max(1, self.module_width), self.ratio))
         if symbology == 'msi':
-            return msi.encode(raw, self.msi_check)
+            return self._ratio_scaled(msi.encode(raw, self.msi_check))
         if symbology == 'plessey':
-            return plessey.encode(raw)
+            return self._ratio_scaled(
+                plessey.encode(raw), self.wide_dots() + max(1, self.module_width))
         if symbology in ('industrial2of5', 'standard2of5'):
             return self._ratio_scaled(twoof5.encode(raw, symbology))
         if symbology == 'databar':
@@ -1982,14 +1986,22 @@ class BarcodeElement(DesignElement):
             return self._ratio_scaled(code39.encode(value))
         return self._ratio_scaled(i2of5.encode(value))  # interleaved2of5
 
-    def _ratio_scaled(self, mods: list) -> list:
-        """Code 39 and Interleaved 2 of 5 encode a wide element as 2 - twice
-        a narrow one - because neither knows this barcode's own ratio. This
-        is where that 2 becomes however many narrow modules the ratio asks
-        for, rounded to a whole one the way a module width itself always is.
+    def wide_dots(self) -> int:
+        """How many dots a wide element is: the module width by ^BY's ratio,
+        rounded down. A 203 dpi printer rounded every one of 66 combinations
+        down, as the manual's Table 12 has them, though its example under ^BY
+        rounds 21.6 up."""
+        return int(max(1, self.module_width) * self.ratio + 1e-9)
+
+    def _ratio_scaled(self, mods: list, wider: int = 0) -> list:
+        """An encoder that does not know this barcode's ratio gives a wide
+        element as 2, and one of a width all its own as 3, `wider` dots. This
+        is where they become modules: as fractions, since either is a whole
+        number of dots and need not be one of modules.
         """
-        wide = max(1, round(self.ratio))
-        return [wide if m == 2 else m for m in mods]
+        module = max(1, self.module_width)
+        dots = {2: self.wide_dots(), 3: wider}
+        return [Fraction(dots[m], module) if m in dots else m for m in mods]
 
     def symbol_size(self) -> tuple:
         """(run, stack) in dots: the symbol alone, before the line under it.
@@ -2009,7 +2021,7 @@ class BarcodeElement(DesignElement):
             # A symbol that could not be built keeps a footprint, so the
             # element stays somewhere the user can select it and read why.
             modules = sum(payload) or symbologies.PLACEHOLDER_MODULES
-            return (modules * module, max(1, self.bar_height))
+            return (int(modules * module), max(1, self.bar_height))
         if kind == 'grid':
             # A symbol that could not be built keeps the footprint of the
             # smallest one its symbology has, so the element stays somewhere
@@ -2041,9 +2053,10 @@ class BarcodeElement(DesignElement):
                 rows = max(pdf417.MIN_ROWS, self.rows or 0)
             return (modules * module, rows * max(1, self.bar_height))
         if kind == 'postal':
-            # Narrow bars at a one-to-one pitch: n bars and n - 1 gaps.
+            # The gap after the last bar is part of the symbol: a printer
+            # centres its text and turns it with that counted in
             bars = len(payload) or symbologies.PLACEHOLDER_MODULES
-            return (max(1, 2 * bars - 1) * module, max(1, self.bar_height))
+            return bars * postal.pitch(module), max(1, self.bar_height)
         if kind == 'dots' and self.symbology == 'tlc39':
             # A TLC39 that could not be built keeps its Code 39's ground.
             if payload:

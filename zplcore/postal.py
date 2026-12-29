@@ -31,13 +31,35 @@ SHORT = 0.6
 # The Intelligent Mail barcode's four states, as the extent of each: a full
 # bar, an ascender that stops short of the baseline, a descender that starts
 # below the top, and a tracker that is only the middle third.
-_STATES = {'F': (0.0, 1.0), 'A': (0.0, 2 / 3), 'D': (1 / 3, 1.0),
-           'T': (1 / 3, 2 / 3)}
+_THIRD, _TWO_THIRDS = 1 / 3, 2 / 3
+_STATES = {'F': (0.0, 1.0), 'A': (0.0, _TWO_THIRDS), 'D': (_THIRD, 1.0),
+           'T': (_THIRD, _TWO_THIRDS)}
 
 # ^BZ's t: which postal code. 2 is reserved and draws nothing, which is what
 # the manual leaves it to mean.
 TYPES = {'0': 'postnet', '1': 'planet', '3': 'intelligent_mail'}
 DEFAULT_TYPE = '0'
+
+
+def pitch(module: int) -> int:
+    """Dots from one bar to the next: two and a half modules, rounded down. The
+    bars are one module wide. ^BY's ratio changes neither, though the manual
+    gives ^BZ one."""
+    return max(1, module) * 5 // 2
+
+
+def bar_span(extent: tuple, height: int) -> tuple:
+    """(top, height) in dots of a bar `extent` of a symbol `height` dots tall.
+
+    Rounded as a 203 dpi printer rounded them at 36 heights from 5 to 83: two
+    dots of short bar for every whole five of height, and the thirds an
+    Intelligent Mail bar stops at counted in from either edge, rounded down.
+    """
+    top, bottom = extent
+    third = height // 3
+    first = {SHORT: height - 2 * (height // 5), _THIRD: third}.get(top, 0)
+    last = height - third if bottom == _TWO_THIRDS else height
+    return min(first, height - 1), max(1, last - first)
 
 
 def check_digit(digits: str) -> str:

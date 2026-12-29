@@ -471,7 +471,8 @@ PLACEHOLDER_MODULES = 95
 # ^BY's ratio only changes symbologies whose wide elements are drawn at it.
 # The manual is explicit that it "has no effect on fixed-ratio bar codes".
 USES_RATIO = frozenset(('code39', 'interleaved2of5', 'logmars', 'codabar',
-                        'code11', 'industrial2of5', 'standard2of5'))
+                        'code11', 'industrial2of5', 'standard2of5', 'msi',
+                        'plessey'))
 
 
 def default_magnification(dpi: int) -> int:
@@ -543,8 +544,8 @@ BARCODE_FEATURES = {
     'code93':           _features(check_digit="Print Check Characters"),
     'codabar':          _features(ratio=True),
     'code11':           _features(ratio=True),
-    'msi':              _features(),
-    'plessey':          _features(check_digit="Print Check Digits"),
+    'msi':              _features(ratio=True),
+    'plessey':          _features(ratio=True, check_digit="Print Check Digits"),
     'industrial2of5':   _features(ratio=True),
     'standard2of5':     _features(ratio=True),
     # LOGMARS has no f parameter at all: the line always prints.

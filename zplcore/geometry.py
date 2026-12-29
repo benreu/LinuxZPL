@@ -8,7 +8,7 @@ comes out of the printer, and two copies of these rules would eventually
 disagree about it without ever raising an error.
 """
 
-from . import symbology
+from . import postal, symbology
 
 # Handles are squares this many dots across, and a click within this distance
 # of a handle's centre counts as grabbing it.
@@ -1124,8 +1124,8 @@ def _resize_barcode(element, run: int, stack: int) -> None:
     that keeps the symbol inside the box the pointer drew.
     """
     kind, payload = element.symbol()
-    if kind == 'linear':
-        element.module_width = max(1, round(run / max(1, sum(payload))))
+    if kind in ('linear', 'postal'):
+        _take_module_width(element, run, kind, payload)
         element.bar_height = max(MIN_SIZE, stack)
         return
     if kind == 'grid':
@@ -1147,16 +1147,25 @@ def _resize_barcode(element, run: int, stack: int) -> None:
         element.module_width = max(1, round(run / columns))
         element.bar_height = max(1, round(stack / rows))
         return
-    if kind == 'postal':
-        bars = max(1, 2 * len(payload) - 1)
-        element.module_width = max(1, round(run / bars))
-        element.bar_height = max(MIN_SIZE, stack)
-        return
     if kind == 'dots':
         # A MaxiCode is the one size the printer fixes; there is nothing a
         # drag could ask it for.
         return
     raise ValueError(f"unknown symbol kind {kind!r}")
+
+
+def _take_module_width(element, run: int, kind: str, payload) -> None:
+    """The module width whose symbol is nearest `run` dots long. Not quite in
+    proportion to it: a wide bar and a postal code's pitch are whole dots,
+    rounded down, so the widths either side are measured too."""
+    module = max(1, element.module_width)
+    nearest = max(1, round(run * module / element.payload_size(kind, payload)[0]))
+    lengths = {}
+    for width in range(max(1, nearest - 1), nearest + 2):
+        element.module_width = width
+        lengths[width] = element.symbol_size()[0]
+    element.module_width = min(lengths, key=lambda w: (abs(lengths[w] - run),
+                                                       w != nearest))
 
 
 def turn(element) -> dict:
@@ -1256,10 +1265,11 @@ def symbol_rects(element, kind: str, payload) -> list:
         rects = []
         x = 0
         for index, width in enumerate(payload):
+            dots = int(width * module)
             if index % 2 == 0 and width:
                 drop = element.GUARD_DROP if index // 2 in guards else 0
-                rects.append((x, 0, width * module, stack + drop))
-            x += width * module
+                rects.append((x, 0, dots, stack + drop))
+            x += dots
         return rects
 
     if kind == 'grid':
@@ -1302,15 +1312,15 @@ def symbol_rects(element, kind: str, payload) -> list:
         return rects
 
     if kind == 'postal':
-        # Every bar is one module wide with one module between them; what
-        # differs is how tall each is and where it sits, which is what the
-        # encoder returns as a fraction of the symbol's height.
+        # Every bar is one module wide and as far from the next; what differs
+        # is how tall each is and where it sits, which is what the encoder
+        # returns as a fraction of the symbol's height.
         module = max(1, element.module_width)
+        pitch = postal.pitch(module)
         rects = []
-        for index, (top, bottom) in enumerate(payload):
-            y = round(top * stack)
-            height = max(1, round(bottom * stack) - y)
-            rects.append((index * 2 * module, y, module, height))
+        for index, extent in enumerate(payload):
+            y, height = postal.bar_span(extent, stack)
+            rects.append((index * pitch, y, module, height))
         return rects
 
     if kind == 'dots':
