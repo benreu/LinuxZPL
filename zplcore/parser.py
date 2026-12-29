@@ -1758,18 +1758,9 @@ def _build_element(field, doc, renderer):
                               font=_font_key(font) if font else None)
         if font:
             _name_font(element, font, renderer)
-        # With no ^A of its own, the line prints in whatever ^CF last set. The
-        # ^CF is read, not written back - a text field bakes it into its own
-        # ^A - so a barcode left without one would print its line in the
-        # printer's power-up font once the label was saved. Give it the ^CF's
-        # font, as a text field gets it; one the file left at the power-up
-        # font prints the same either way and is left as it was.
-        default = field['default_font']
-        if (font is None and element.show_text
-                and symbologies.BARCODE_FEATURES[element.symbology]['text']
-                and _font_key(default) != _font_key(DEFAULT_FONT)):
-            element.font = _font_key(default)
-            element.sync_box()
+        # With no ^A of its own it is left naming none, whatever ^CF says: a
+        # printer sets the line in a font of its own then, and takes no notice
+        # of the ^CF a text field would print in.
         return element
 
     if field['glyph'] is not None:

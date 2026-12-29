@@ -165,10 +165,9 @@ class ZPLRenderer:
         self.current_font_code = self.default_font['code']
         self.current_font_orientation = self.default_orientation
         self.current_field_font_path = None
-        # Whether an ^A or a ^CF has named the font, rather than its being the
-        # printer's own power-up one
-        self.current_font_named = (parser._font_key(self.default_font)
-                                   != parser._font_key(parser.DEFAULT_FONT))
+        # Whether the field has an ^A of its own. A bar code's line of text
+        # asks, since a printer pays ^CF no heed there.
+        self.current_font_named = False
 
     def _get_font(self, size: int,
                   path: Optional[str] = None) -> ImageFont.FreeTypeFont:
@@ -213,8 +212,8 @@ class ZPLRenderer:
                    else getattr(self, 'ratio', 3.0)),
             dpi=self.dpi,
             origins=origins,
-            # None when neither an ^A nor a ^CF named one, as the parser
-            # leaves it: which side the line starts from turns on it
+            # None when no ^A named one, as the parser leaves it: which side
+            # the line starts from turns on it
             font=(('0', self.current_font_size,
                    self.current_font_width or self.current_font_size)
                   if self.current_font_named else None))
