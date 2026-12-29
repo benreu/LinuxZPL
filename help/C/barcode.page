@@ -116,6 +116,10 @@
         <gui>Module Width</gui>, and centres them. A Code 128 in a label that
         names no font for it prints that way too, until you change its
         <gui>Text Height</gui>.</p>
+        <p>The digits under an EAN-13, EAN-8, UPC-A or UPC-E stand among its
+        longer bars. The first digit of all but an EAN-8, and the last of a
+        UPC-A or UPC-E, print beside the bars and outside the barcode's box,
+        so leave room for them.</p>
       </item>
       <item>
         <title>The check digit</title>

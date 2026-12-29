@@ -606,7 +606,9 @@ postal:  run = (2 × bars - 1) × module_width,      stack = bar_height
 stacked: run = modules across × module_width,     stack = rows × bar_height
 dots:    MaxiCode's one size at the document's resolution - 28.14 mm across:
          225 × 213 dots at 203 dpi, 333 × 315 at 300, 665 × 630 at 600
-box      = (run, stack + text height) upright,  transposed rotated
+box      = (run, above + stack + below) upright,  transposed rotated
+           above, below = text_space(): the line's height and its gap on its
+           side of the bars, and 13 dots below for a UPC or EAN's guard bars
 ```
 
 The postal codes are the one family that does not vary bar *width*. Every bar
@@ -756,6 +758,11 @@ What the line is set in is `text_font()`:
 - a Code 128's with no `^A`, and every other symbology's whatever `^A` comes
   before it, is font A magnified by the module width: 9 dots high for each dot
   of module width at 203 dpi;
+- an EAN-13's, EAN-8's, UPC-A's or UPC-E's digits under the bars, and a UPC/EAN
+  extension's over them, change from font A to font E, OCR-B, at the module
+  width the manual gives for `^BU`: 3 dots at 203 dpi, 5 at 300 and 9 at 600
+  (`OCR_MODULE`). Font E is magnified once for each time that width goes into
+  the module width - an extension's twice at the most;
 - an Intelligent Mail barcode's is font 0, 40 dots high and 8 wide for each
   dot of module width, 10 at least.
 
@@ -774,8 +781,19 @@ UCC case mode, and of every other symbology, is centred (`text_from_left`),
 counting the gap after its last character as part of it. All of it turns with
 the bars. A printer settled each of these (§18).
 
+**A UPC or EAN's digits stand among its guard bars.** `GUARD_BARS` are the
+bars of an EAN-13, EAN-8, UPC-A and UPC-E that reach 13 dots past the rest
+(`GUARD_DROP`), whether or not the digits print and whichever side they are on.
+Digits under the bars start 4 dots below the ordinary ones and are in the runs
+of `GUARDED_DIGITS`: the first of an EAN-13, and the first and last of a UPC-A
+and a UPC-E, are outside the bars, and so outside the element's box, which is
+as wide as the bars. `^FO` and `^FT` name the ordinary bars' corner. Digits over
+the bars are one centred line like any other symbology's. A UPC/EAN extension
+has no guard bars; the feet of its digits are 4 dots over its bars.
+
 The canvases and the preview draw the line as they draw a text field: it is
-one, `BarcodeText`, which `text_pieces()` places in the bar code's own frame.
+one, `BarcodeText` - several, for digits among guard bars - which
+`text_pieces()` places in the bar code's own frame.
 
 **EAN-13 and the UPC/EAN extension fit the value to a fixed length rather than
 validating it.** EAN-13 takes the last 12 digits (padding on the left with
@@ -3781,9 +3799,6 @@ message — never a swallowed exception or a placeholder.
 Behaviours in the current implementation that a port should treat as decisions
 rather than requirements:
 
-- **UPC-A's interpretation line is drawn in font A at every module width.** The
-  manual gives `^BU` a line whose font depends on the module width - OCR-B from
-  2 dots up at 6 dots/mm, 3 at 8, 5 at 12 and 9 at 24, font A below.
 - **Canvas text is truncated to the first 20 characters for display**, while
   the element box and the printed output use the whole string. A longer text
   element therefore shows less on screen than it prints. Text in a block is
@@ -4032,16 +4047,13 @@ rather than requirements:
   under the bars, or ended 8 above them, in font 0 at 20, 30 and 60 dots, in
   fonts A, D and F and in a downloaded one, at module widths 1 to 4 and with
   every symbology that has a line. Another resolution is not checked: its own
-  font A is taken to be magnified by the module width there too. `^FO` and
-  `^FT` were
-  read at every turn, justified left and right, with the line below and above.
-  What the canvas still draws differently:
+  font A is taken to be magnified by the module width there too, its guard
+  bars to be 13 dots longer, and font E to start for the whole UPC/EAN family
+  at the width the manual gives for `^BU`. `^FO` and `^FT` were read at every
+  turn, justified left and right, with the line below and above. What the
+  canvas still draws differently:
   - a Code 128 in UCC case mode has its line in font 0 at a size of the
     printer's own;
-  - the UPC/EAN family's digits are in OCR-B, font E, from a module width of 3;
-  - an EAN-13's, EAN-8's, UPC-A's and UPC-E's digits start 4 dots under the
-    bars and are split between guard bars 13 dots longer than the rest, the
-    first and last standing outside them;
   - a right justified `^FO` at `R` put the bars one dot further right;
 - **`^FB`'s indent is applied to every line**, where ZPL hangs it on the second
   and later ones. The parameter round-trips; only where it lands differs.
