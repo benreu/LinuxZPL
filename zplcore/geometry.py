@@ -18,9 +18,6 @@ HANDLE_HALF = HANDLE_SIZE // 2
 # Smallest an element may be dragged down to
 MIN_SIZE = 20
 
-# Gap between a barcode's bars and its interpretation line, in dots
-TEXT_BASELINE_GAP = 2
-
 # Corner and edge-midpoint handles, in the order they are drawn
 HANDLE_NAMES = ('tl', 'tm', 'tr', 'ml', 'mr', 'bl', 'bm', 'br')
 
@@ -1332,7 +1329,7 @@ def barcode_layout(element) -> dict:
     # The line goes above the symbol or below it, and the symbol moves down
     # to make room when it is above.
     bars_y = text_h if (element.show_text and element.text_above) else 0
-    text_y = 0 if (element.show_text and element.text_above) else stack + TEXT_BASELINE_GAP
+    text_y = 0 if (element.show_text and element.text_above) else stack + element.text_gap()
     # Built before the error is read, so the error is this build's
     rects = [(x, y + bars_y, w, h) for x, y, w, h in barcode_rects(element)]
 
@@ -1346,9 +1343,19 @@ def barcode_layout(element) -> dict:
         'error': element.symbol_error,
         'text': element.encoded_value() if element.show_text else None,
         'text_y': text_y,
+        'text_from_left': element.text_from_left(),
         'font': element.font or element.DEFAULT_FONT,
         'font_path': element.font_path,
     }
+
+
+def barcode_text_x(layout, width) -> float:
+    """Where a bar code's line of text `width` dots long starts, across its
+    bars: at their left edge, or centred on them - and from the left edge
+    either way when it is longer than they are, running on past the end."""
+    if layout['text_from_left']:
+        return 0
+    return max(0, (layout['run'] - width) / 2)
 
 
 def _turned_rects(rects, run: int, stack: int, orientation: str) -> list:
@@ -1386,6 +1393,7 @@ def _series_layout(element) -> dict:
         'error': element.symbol_error,
         'text': None,
         'text_y': 0,
+        'text_from_left': False,
         'font': element.font or element.DEFAULT_FONT,
         'font_path': element.font_path,
     }

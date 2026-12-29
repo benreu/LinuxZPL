@@ -4,6 +4,7 @@ ZPL (Zebra Programming Language) Renderer
 Renders ZPL commands to PIL Image objects for display.
 """
 
+import math
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 from types import SimpleNamespace
 from typing import List, Optional
@@ -52,6 +53,7 @@ class ZPLRenderer:
         # ^A's font designator: a resident bitmap font prints in whole
         # magnifications of its cell, which the scalable 0 does not
         self.current_font_code = parser.DEFAULT_FONT['code']
+        self.current_font_named = False
         self.current_block = None
         # ^TB's rotation, which turns the whole field whatever its ^A says,
         # or None for none
@@ -163,6 +165,10 @@ class ZPLRenderer:
         self.current_font_code = self.default_font['code']
         self.current_font_orientation = self.default_orientation
         self.current_field_font_path = None
+        # Whether an ^A or a ^CF has named the font, rather than its being the
+        # printer's own power-up one
+        self.current_font_named = (parser._font_key(self.default_font)
+                                   != parser._font_key(parser.DEFAULT_FONT))
 
     def _get_font(self, size: int,
                   path: Optional[str] = None) -> ImageFont.FreeTypeFont:
@@ -207,26 +213,35 @@ class ZPLRenderer:
                    else getattr(self, 'ratio', 3.0)),
             dpi=self.dpi,
             origins=origins,
+            # None when neither an ^A nor a ^CF named one, as the parser
+            # leaves it: which side the line starts from turns on it
             font=(('0', self.current_font_size,
                    self.current_font_width or self.current_font_size)
-                  if self.current_font_size else None))
+                  if self.current_font_named else None))
         if element.in_series():
             # Its origins were given on the label, so its box is wherever
             # they put it, whatever ^FO or ^FT came before.
             x, y = element.x, element.y
         layout = geometry.barcode_layout(element)
 
-        # PIL cannot rotate what has not been drawn, so the symbol is drawn
-        # into its own image and turned as a whole.
         run = layout['run']
         stack = layout['stack'] + element.text_height()
-        # ^FR does not paint a background - it inverts whatever is already
-        # there under its own bars and interpretation line. A panel with a 0
-        # background and 255 ink is exactly the mask _invert_under() wants,
-        # so the same values that used to draw a (wrong) white-on-black panel
-        # now serve as that mask instead - see the paste at the end.
-        bg, ink = (0, 255) if self.current_reverse else (255, 0)
-        panel = Image.new('L', (max(1, run), max(1, stack)), bg)
+        font, width = None, 0
+        if layout['text']:
+            font = self._get_font(max(1, int(layout['font'][1])))
+            try:
+                width = textraster.advance(self.draw, layout['text'], font)
+            except Exception:
+                width = len(layout['text']) * layout['font'][1] * 0.6
+        text_x = geometry.barcode_text_x(layout, width)
+
+        # PIL cannot rotate what has not been drawn, so the symbol is drawn
+        # into its own image and turned as a whole. The image is the ink alone,
+        # as the mask black is pasted through or ^FR inverts under, and as long
+        # as a line of text that runs on past the bars.
+        run = max(1, run)
+        panel_run = max(run, math.ceil(text_x + width))
+        panel = Image.new('L', (panel_run, max(1, stack)), 0)
         draw = ImageDraw.Draw(panel)
 
         # PIL's rectangle includes both corners, so a rect w dots wide is
@@ -234,17 +249,12 @@ class ZPLRenderer:
         # wider than it prints, which a one-dot module - a matrix symbology
         # at magnification 1 - would close up into a solid block.
         for rx, ry, rw, rh in layout['rects']:
-            draw.rectangle([(rx, ry), (rx + rw - 1, ry + rh - 1)], fill=ink)
+            draw.rectangle([(rx, ry), (rx + rw - 1, ry + rh - 1)], fill=255)
 
-        if layout['text']:
-            font = self._get_font(max(1, int(layout['font'][1])))
-            try:
-                width = draw.textlength(layout['text'], font=font)
-            except Exception:
-                width = len(layout['text']) * layout['font'][1] * 0.6
-            draw.text((max(0, (run - width) / 2), layout['text_y']
+        if font is not None:
+            draw.text((text_x, layout['text_y']
                        + textraster.baseline_offset(layout['font'][1])),
-                      layout['text'], fill=ink, font=font, anchor='ls')
+                      layout['text'], fill=255, font=font, anchor='ls')
 
         if layout['angle']:
             panel = panel.rotate(-layout['angle'], expand=True)
@@ -257,13 +267,23 @@ class ZPLRenderer:
                 element.typeset = geometry.typeset_depth(element, None, self.dpi)
             dx, dy = geometry.named_offset(element)
             x, y = x - dx, y - dy
-        pos = (x, y)
-        element.x, element.y = pos
+        element.x, element.y = x, y
         self._advance(element, element.height)
+        # Upside down or reading upward, what runs on past the bars runs off
+        # the left of the box or the top of it
+        past = panel_run - run
+        pos = {180: (x - past, y), 270: (x, y - past)}.get(layout['angle'],
+                                                           (x, y))
         if self.current_reverse:
+            # ^FR paints no background - it inverts whatever is already there
+            # under the field's own bars and line of text.
             self._invert_under(panel, pos)
-        else:
-            self.image.paste(panel, pos)
+            return
+        # White behind the symbol's own box, as the canvases draw it, and ink
+        # alone past the end of it
+        self.image.paste((255, 255, 255), (x, y, x + element.width,
+                                           y + element.height))
+        self.image.paste((0, 0, 0), pos, panel)
 
     def _invert_under(self, mask, pos) -> None:
         """Invert the label wherever `mask` ('L', 0-255) is non-zero.
@@ -990,6 +1010,7 @@ class ZPLRenderer:
             self.current_font_size = font['height']
             self.current_font_width = font['width']
             self.current_font_code = font['code']
+            self.current_font_named = True
             self.current_field_font_path = self._local_font(font['name'])
         elif command == 'FR':
             # Reverse print: applies to whatever this field draws, so it has

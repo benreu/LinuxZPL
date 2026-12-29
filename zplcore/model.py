@@ -1505,8 +1505,11 @@ class BarcodeElement(DesignElement):
 
     data_attribute = 'barcode_value'
 
-    # Gap between the bars and the interpretation line, in dots
-    TEXT_GAP = 2
+    # Dots between the bars and the interpretation line's cell, under the bars
+    # and over them. Read off a 203 dpi printer, which kept to both whatever
+    # the font, its size, the module width and the symbology - but for the
+    # UPC/EAN family, whose digits it sets closer and between the guard bars.
+    TEXT_GAP_BELOW, TEXT_GAP_ABOVE = 6, 8
     # The font used for the interpretation line when the line is switched on
     # and the file named none
     DEFAULT_FONT = ('0', 20, 20)
@@ -2049,7 +2052,23 @@ class BarcodeElement(DesignElement):
         if not self.show_text:
             return 0
         font = self.font or self.DEFAULT_FONT
-        return int(font[1]) + self.TEXT_GAP
+        return int(font[1]) + self.text_gap()
+
+    def text_gap(self) -> int:
+        """Dots between the bars and the interpretation line."""
+        return self.TEXT_GAP_ABOVE if self.text_above else self.TEXT_GAP_BELOW
+
+    def text_from_left(self) -> bool:
+        """Whether the interpretation line starts at the bars' left edge,
+        rather than being centred on them.
+
+        A 203 dpi printer started a Code 128's there, however long it was,
+        once an ^A had named its font. It centred the line of one with no ^A,
+        and of one in UCC case mode, and every other symbology's, all of which
+        it set in a font of its own.
+        """
+        return (self.symbology == 'code128' and self.font is not None
+                and self.mode != 'D')
 
     def rotated(self) -> bool:
         """Whether the barcode is turned on its side."""

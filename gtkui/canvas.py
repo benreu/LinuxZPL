@@ -1189,7 +1189,8 @@ class DesignCanvas(Gtk.DrawingArea):
                   if font_path else None)
         if pixbuf:
             context.save()
-            context.translate(max(0, (layout['run'] - pixbuf.get_width()) / 2),
+            context.translate(geometry.barcode_text_x(layout,
+                                                      pixbuf.get_width()),
                               layout['text_y']
                               - textraster.headroom(font_height))
             Gdk.cairo_set_source_pixbuf(context, pixbuf, 0, 0)
@@ -1201,7 +1202,7 @@ class DesignCanvas(Gtk.DrawingArea):
         context.select_font_face("sans-serif", 0, 0)
         context.set_font_size(font_height)
         extents = context.text_extents(text)
-        context.move_to(max(0, (layout['run'] - extents.width) / 2),
+        context.move_to(geometry.barcode_text_x(layout, extents.width),
                         layout['text_y']
                         + textraster.baseline_offset(font_height))
         context.show_text(text)

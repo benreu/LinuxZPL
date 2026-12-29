@@ -899,7 +899,7 @@ class DesignCanvas(QWidget):
                   if font_path else None)
         if raster is not None:
             painter.drawImage(
-                QPointF(max(0, (layout['run'] - raster.width()) / 2),
+                QPointF(geometry.barcode_text_x(layout, raster.width()),
                         layout['text_y'] - textraster.headroom(font_height)),
                 raster)
             return
@@ -910,7 +910,8 @@ class DesignCanvas(QWidget):
         painter.setPen(QColor(255, 255, 255) if reverse else QColor(0, 0, 0))
         metrics = QFontMetricsF(font)
         painter.drawText(
-            QPointF(max(0, (layout['run'] - metrics.horizontalAdvance(text)) / 2),
+            QPointF(geometry.barcode_text_x(layout,
+                                            metrics.horizontalAdvance(text)),
                     layout['text_y']
                     + textraster.baseline_offset(font_height)), text)
 
