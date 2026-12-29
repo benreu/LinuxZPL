@@ -1962,6 +1962,50 @@ for bl_path in (bl_font, None):
           f"({'with' if bl_path else 'without'} a font file)",
           all(abs(foot - line) <= 1 for foot, line in bl_got), bl_got)
 
+# Where that line starts and stands, and where the bars are for the ^FO that
+# names them. The printed numbers, and the other half of this, are in test_core.
+from PIL import Image as BlImage, ImageChops as BlChops
+from zplcore import parser as bl_parser
+
+def bl_ink(turn, line, path):
+    """What the canvas draws for a bar code at 200,200, ink white on black."""
+    element = bl_parser.parse_zpl(
+        f"^XA^PW600^LL400^FO200,200^BY1^A0N,30,30^BC{turn},40,"
+        f"{'Y' if line else 'N'},{line or 'N'}^FDHE^FS^XZ")[0].elements[0]
+    element.font_path = path
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 600, 400)
+    ctx = cairo.Context(surface)
+    ctx.set_source_rgb(1, 1, 1); ctx.paint()
+    canvas._draw_barcode_element(ctx, element, False)
+    surface.flush()
+    image = BlImage.frombuffer('RGBA', (600, 400), bytes(surface.get_data()),
+                               'raw', 'BGRA', surface.get_stride(), 1)
+    # Darker than the grey outline round the element's box
+    return image.convert('L').point(lambda v: 255 if v < 90 else 0)
+
+bl_printed = {('N', 'N'): (2, 46, 31, 68), ('R', 'N'): (-29, 2, -7, 31),
+              ('I', 'N'): (26, -29, 55, -7), ('B', 'N'): (46, 26, 68, 55),
+              ('N', 'Y'): (2, -38, 31, -16), ('R', 'Y'): (55, 2, 77, 31),
+              ('I', 'Y'): (26, 55, 55, 77), ('B', 'Y'): (-38, 26, -16, 55)}
+# The end the line starts from, then its two long sides; the far end is the
+# length of whatever face draws it
+bl_sides = {'N': (0, 1, 3), 'R': (1, 0, 2), 'I': (2, 1, 3), 'B': (3, 0, 2)}
+for bl_path in (bl_font, None):
+    bl_off = []
+    for (bl_turn, bl_above), bl_want in bl_printed.items():
+        bl_bars = bl_ink(bl_turn, None, bl_path)
+        bl_box = (200, 200) + ((257, 240) if bl_turn in 'NI' else (240, 257))
+        bl_line = BlChops.difference(
+            bl_bars, bl_ink(bl_turn, bl_above, bl_path)).getbbox()
+        if (bl_bars.getbbox() != bl_box or bl_line is None
+                or any(abs(bl_line[i] - 200 - bl_want[i]) > 3
+                       for i in bl_sides[bl_turn])):
+            bl_off.append((bl_turn, bl_above, bl_bars.getbbox(), bl_line,
+                           bl_want))
+    check("the GTK canvas draws a bar code's bars and its line where they "
+          f"print ({'with' if bl_path else 'without'} a font file)",
+          not bl_off, bl_off)
+
 # --- a field whose ^FT leaves a coordinate out follows as the canvas paints -
 # The Qt half is in test_core. Whatever edits the field before it, the
 # follower catches up in on_draw, where the printer will put it.

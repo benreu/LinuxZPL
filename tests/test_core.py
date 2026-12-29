@@ -73,7 +73,7 @@ check("barcode width = (35 + len*11) * module_width",
       b.printed_width() == (35 + 6 * 11) * 3, b.printed_width())
 
 # --- ^GFA encoding ----------------------------------------------------------
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageOps
 src = Image.new('L', (40, 12), 255)
 for x in range(40): src.putpixel((x, 0), 0)          # a black top row
 img_el = ImageElement(0, 0, 13, 4, _pil_image=src.convert('RGB'))
@@ -488,7 +488,7 @@ _vf_zpl = _vf_doc.to_zpl()
 check("a new barcode names its value's font, so it prints in the font the "
       "canvas draws rather than whatever ^CF the printer last selected",
       _vf.font == _vf.DEFAULT_FONT and '^BY2\n^A0N,20,20\n^BC,100' in _vf_zpl
-      and _vf.height == _vf.bar_height + _vf.DEFAULT_FONT[1] + _vf.TEXT_GAP,
+      and _vf.height == _vf.bar_height + _vf.text_height(),
       (_vf.font, _vf_zpl))
 
 # An opened barcode with no ^A prints its line in the file's ^CF font. ^CF is
@@ -12553,8 +12553,209 @@ for _path in (FONT, None):
 _got = [_ink_lines(f"^FO20,20^BY2^A0N,40,40^BCN,60,Y,N,N^FD{t}^FS", 20)
         for t in ('HHH', 'vxz')]
 check("and so does the preview",
-      all(abs(bands[-1][1] - 60 - geometry.TEXT_BASELINE_GAP - 30) <= 1
-          for bands in _got), _got)
+      all(abs(bands[-1][1] - 60 - 6 - 30) <= 1 for bands in _got), _got)
+
+# --- a bar code's line of text, and the point its ^FO and ^FT name -----------
+# Every number here is off a ZT410 at 203 dpi, whose drawing was read back
+# dot for dot: ^BY1^A0N,30,30^BC<turn>,40,Y,<above>^FDHE, as the bars' box and
+# the line's ink, in dots from the point the ^FO or ^FT named.
+_BARS = {
+    ('FO', ''): {'N': (0, 0, 57, 40), 'R': (0, 0, 40, 57),
+                 'I': (0, 0, 57, 40), 'B': (0, 0, 40, 57)},
+    ('FT', ''): {'N': (0, -39, 57, 1), 'R': (0, 0, 40, 57),
+                 'I': (-57, 0, 0, 40), 'B': (-39, -57, 1, 0)},
+    # The turn to R printed one dot further right, (-39, 0, 1, 57)
+    ('FO', ',1'): {'N': (-57, 0, 0, 40), 'R': (-40, 0, 0, 57),
+                   'I': (-57, 0, 0, 40), 'B': (-40, 0, 0, 57)},
+    ('FT', ',1'): {'N': (-57, -39, 0, 1), 'R': (0, -57, 40, 0),
+                   'I': (0, 0, 57, 40), 'B': (-39, 0, 1, 57)}}
+# The line's ink from the bars' own top-left, by (turn, above)
+_LINE = {('N', 'N'): (2, 46, 31, 68), ('R', 'N'): (-29, 2, -7, 31),
+         ('I', 'N'): (26, -29, 55, -7), ('B', 'N'): (46, 26, 68, 55),
+         ('N', 'Y'): (2, -38, 31, -16), ('R', 'Y'): (55, 2, 77, 31),
+         ('I', 'Y'): (26, 55, 55, 77), ('B', 'Y'): (-38, 26, -16, 55)}
+
+def _bar_field(command, turn, above, place='', at=(200, 200), data='HE',
+               font='^A0N,30,30', kind='BC', tail='', module=1):
+    return (f"^{command}{at[0]},{at[1]}{place}^BY{module}{font}"
+            f"^{kind}{turn},40,{'N' if above is None else 'Y'},"
+            f"{above or 'N'}{tail}^FD{data}^FS")
+
+def _bars_on_label(element):
+    """The box round an element's bars, on the label."""
+    layout = geometry.barcode_layout(element)
+    run, stack = geometry.frame_size(element)
+    boxes = geometry._turned_rects(layout['rects'], run, stack,
+                                   element.orientation or 'N')
+    return (element.x + min(b[0] for b in boxes),
+            element.y + min(b[1] for b in boxes),
+            element.x + max(b[0] + b[2] for b in boxes),
+            element.y + max(b[1] + b[3] for b in boxes))
+
+def _barcode_of(field):
+    return zpl_parser.parse_zpl(f"^XA^PW600^LL400{field}^XZ")[0].elements[0]
+
+def _added(plain, more):
+    """The box of what `more` draws that `plain` does not."""
+    return ImageChops.difference(plain, more).getbbox()
+
+_off, _resaved, _drawn = [], [], []
+for (_command, _place), _turns_at in _BARS.items():
+    for _turn, _want in _turns_at.items():
+        for _above in 'NY':
+            _field = _bar_field(_command, _turn, _above, _place)
+            _el = _barcode_of(_field)
+            _got = tuple(v - 200 for v in _bars_on_label(_el))
+            if _got != _want:
+                _off.append((_command + _place, _turn, _above, _got, _want))
+            _out = _el.to_zpl()
+            if f"^{_command}200,200{_place}\n" not in _out:
+                _resaved.append((_command + _place, _turn, _above, _out))
+            # The preview, with the line and without it: the bars stay where
+            # they are, so what is added is the line
+            _bare = _inked(_bar_field(_command, _turn, None, _place), 600, 400)
+            _full = _inked(_field, 600, 400)
+            _bars = tuple(v - 200 for v in _bare.getbbox())
+            _line = _added(_bare, _full)
+            _drawn.append((_command + _place, _turn, _above, _bars, _want,
+                           _line and tuple(v - 200 - _want[i % 2]
+                                           for i, v in enumerate(_line)),
+                           _LINE[_turn, _above]))
+check("a bar code's ^FO and ^FT name its bars, at every turn and with its "
+      "line above or below them, as printed", not _off, _off)
+check("and a save writes the same point back", not _resaved, _resaved)
+check("the preview puts the bars there too",
+      all(bars == want for _c, _t, _a, bars, want, _l, _w in _drawn),
+      [d for d in _drawn if d[3] != d[4]])
+
+def _line_off(turn, got, want, slack=2):
+    """Whether a line drawn at `got` starts, and stands, elsewhere than the
+    printer's. Its far end is not asked: another face is another length."""
+    ends = {'N': (0, 1, 3), 'R': (1, 0, 2), 'I': (2, 1, 3), 'B': (3, 0, 2)}
+    return got is None or any(abs(got[i] - want[i]) > slack
+                              for i in ends[turn])
+check("and starts a Code 128's line at the bars' edge, 6 dots below them or 8 "
+      "above, as printed",
+      not [d for d in _drawn if _line_off(d[1], d[5], d[6])],
+      [d for d in _drawn if _line_off(d[1], d[5], d[6])])
+
+# The gap is the same whatever the font's height, the module width and the
+# symbology: the rows an H took in font 0, from the bars' bottom and top
+for _height, _below, _over in ((30, (6, 28), (-38, -16)),
+                               (60, (6, 50), (-68, -23))):
+    for _module in (1, 3):
+        _got = []
+        for _above in 'NY':
+            _args = dict(font=f"^A0N,{_height},{_height}", data='H',
+                         module=_module)
+            _box = _added(_inked(_bar_field('FO', 'N', None, **_args), 600, 400),
+                          _inked(_bar_field('FO', 'N', _above, **_args), 600, 400))
+            _got.append((_box[1] - 200, _box[3] - 200))
+        check(f"the gap is the same at {_height} dots and module width {_module}",
+              all(abs(a - b) <= 2 for a, b in
+                  zip(_got[0] + _got[1],
+                      (_below[0] + 40, _below[1] + 40) + _over)), _got)
+_boxes = {(kind, above): (lambda el: (el.height, geometry.barcode_layout(el)))(
+              _barcode_of(_bar_field('FO', 'N', above, kind=kind, data='12')))
+          for kind in ('BC', 'BA') for above in 'NY'}
+check("the box takes the line's height and its gap, whichever side it is on",
+      all(height == 40 + 30 + (6 if above == 'N' else 8)
+          and layout['bars'][1] == (0 if above == 'N' else 38)
+          and layout['text_y'] == (46 if above == 'N' else 0)
+          for (_kind, above), (height, layout) in _boxes.items()), _boxes)
+
+# Which side it starts from. A Code 128's line is at the left whatever its
+# subset mode, except in UCC case mode; one whose ^A was left out, and every
+# other symbology's, is centred.
+for _what, _args, _left in (
+        ('a Code 128 whose ^A names its font', {}, True),
+        ('one in mode U', dict(tail=',N,U', data='1234567890123456789', module=2),
+         True),
+        ('one in mode A', dict(tail=',N,A'), True),
+        ('one in UCC case mode', dict(tail=',N,D', data='0123456789012345678',
+                                      module=2), False),
+        ('one with no ^A', dict(font=''), False),
+        ('a Code 93', dict(kind='BA'), False)):
+    _args = dict(dict(module=3, data='HE'), **_args)
+    _bare = _inked(_bar_field('FO', 'N', None, at=(50, 200), **_args), 600, 400)
+    _line = _added(_bare, _inked(_bar_field('FO', 'N', 'N', at=(50, 200),
+                                            **_args), 600, 400))
+    _bars = _bare.getbbox()
+    _gaps = (_line[0] - _bars[0], _bars[2] - _line[2])
+    check(f"the line of {_what} is {'at the left' if _left else 'centred'}",
+          _gaps[0] <= 4 < _gaps[1] - 4 if _left
+          else abs(_gaps[0] - _gaps[1]) <= 6 and _gaps[0] > 6, _gaps)
+
+# A line longer than its bars runs on past them, at every turn, rather than
+# being cut off where they end - and covers only what its letters cover
+_long = dict(data='WWWW', font='^A0N,60,60')
+_got = {}
+for _turn in 'NRIB':
+    _bare = _inked(_bar_field('FO', _turn, None, at=(200, 150), **_long), 600, 400)
+    _line = _added(_bare, _inked(_bar_field('FO', _turn, 'N', at=(200, 150),
+                                            **_long), 600, 400))
+    _bars = _bare.getbbox()
+    _got[_turn] = {'N': _line[2] - _bars[2], 'R': _line[3] - _bars[3],
+                   'I': _bars[0] - _line[0], 'B': _bars[1] - _line[1]}[_turn]
+check("a line longer than the bars runs on past them in the preview",
+      all(past > 40 for past in _got.values()), _got)
+_beside = ("^XA^PW600^LL400^FO290,150^GB4,140,4^FS"
+           + _bar_field('FO', 'N', 'N', at=(200, 150), **_long) + "^XZ")
+check("and leaves what it does not touch",
+      ZPLRenderer(600, 400).render(_beside).convert('L').getpixel((292, 160)) == 0)
+
+# An edit changes where in the box the bars stand, and the saved point follows
+# them, so what prints is what the canvas shows
+_edited = _barcode_of(_bar_field('FT', 'N', 'N'))
+for _change in (dict(text_above=True), dict(bar_height=70),
+                dict(font=('0', 50, 50)), dict(orientation='R'),
+                dict(show_text=False), dict(orientation='B', text_above=True,
+                                            show_text=True)):
+    for _name, _value in _change.items():
+        setattr(_edited, _name, _value)
+    _edited.sync_box()
+    _back = _barcode_of(_edited.to_zpl())
+    check(f"a ^FT bar code saved after {', '.join(_change)} changed prints "
+          "where it was shown",
+          (_back.x, _back.y, _back.width, _back.height)
+          == (_edited.x, _edited.y, _edited.width, _edited.height)
+          and _bars_on_label(_back) == _bars_on_label(_edited),
+          [(e.x, e.y, e.width, e.height) for e in (_edited, _back)])
+
+# The Qt canvas draws what the preview does
+def _canvas_ink(element):
+    """What the canvas draws for an element alone on it, ink white on black."""
+    _bl.document.elements[:] = [element]
+    _bl.document.clear_selection()
+    surface = QImage(600, 400, QImage.Format_RGB888); surface.fill(Qt.white)
+    _bl.canvas.render(surface)
+    image = Image.frombytes('RGB', (600, 400), bytes(surface.constBits()), 'raw',
+                            'RGB', surface.bytesPerLine())
+    # Darker than the grey outline round the element's box
+    return image.convert('L').point(lambda v: 255 if v < 90 else 0)
+
+for _path in (FONT, None):
+    _off = []
+    for _turn in 'NRIB':
+        for _above in 'NY':
+            _ink = []
+            for _side in (None, _above):
+                _el = _barcode_of(_bar_field('FO', _turn, _side))
+                _el.font_path = _path
+                _ink.append(_canvas_ink(_el))
+            # The outline round the box is drawn over the bars' outer dots,
+            # so those come and go with the line beside them
+            _shown = _inked(_bar_field('FO', _turn, None), 600, 400).getbbox()
+            _line = ImageChops.difference(*_ink)
+            _line.paste(0, _shown)
+            _line = _line.getbbox()
+            _line = _line and tuple(v - 200 for v in _line)
+            if (any(abs(a - b) > 1 for a, b in zip(_ink[0].getbbox(), _shown))
+                    or _line_off(_turn, _line, _LINE[_turn, _above], 3)):
+                _off.append((_turn, _above, _ink[0].getbbox(), _line,
+                             _LINE[_turn, _above]))
+    check("the Qt canvas draws the bars and the line where they print "
+          f"({'with' if _path else 'without'} a font file)", not _off, _off)
 
 # --- printer_status: what the printer reports about itself -------------------
 # Every fixture below is either the ZPL manual's own worked example or a reply
