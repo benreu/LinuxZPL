@@ -6705,15 +6705,16 @@ preview = ZPLRenderer(400, 400).render(pdoc.to_zpl()).convert('L')
 _pcell = pt.cell(pdoc.font_path, pdoc.dpi)
 expected = textraster.raster_block(
     pt.text, ZPLRenderer.DEFAULT_FONT_PATH, _pcell.height, _pcell.width,
-    pt.block, gap=_pcell.row_gap,
+    pt.block, gap=_pcell.row_gap, baseline=_pcell.baseline,
     measure=textraster.measurer(None, _pcell.height, _pcell.width,
                                 _pcell.row_gap)[0])
 def _rows(get, width, height):
     return [y for y in range(height) if any(get(x, y) for x in range(width))]
 preview_rows = _rows(lambda x, y: preview.getpixel((x, y)) < 128,
                      expected.width, expected.height)
-raster_rows = _rows(lambda x, y: expected.getpixel((x, y))[3] > 0,
-                    expected.width, expected.height)
+raster_rows = [y - textraster.headroom(_pcell.height) for y in _rows(
+    lambda x, y: expected.getpixel((x, y))[3] >= 128,
+    expected.width, expected.height)]
 check("the preview puts a block's lines where the canvas does",
       preview_rows == raster_rows,
       (preview_rows[:6], raster_rows[:6]))
@@ -7895,8 +7896,7 @@ check("^FT gives everything but text its bottom-left corner",
 # the baseline is where the file said, not merely somewhere above the y
 baseline_page = "^XA^PW400^LL300^FT50,150^A0N,40,40^FDHxy^FS^XZ"
 baseline_ink = _preview_ink(baseline_page, 400, 300)
-sat_on = baseline_ink[1] + textraster.baseline_offset(
-    TextElement(font_code='0').face() or ZPLRenderer.DEFAULT_FONT_PATH, 40)
+sat_on = baseline_ink[1] + textraster.baseline_offset(40)
 check("the preview puts the baseline on the y ^FT named",
       abs(sat_on - 150) <= 1, (sat_on, baseline_ink))
 
@@ -12250,8 +12250,9 @@ if STANDIN:
         _off = abs(_ink[2] - _printed) / _printed
         check(f"the preview draws {_row} within 5% of the scanned print",
               _off <= 0.05, (_ink[2], _printed, f"{_off:.1%}"))
+        # a b or an f rises a dot out of it, as a printer's l did
         check(f"  inside the box the canvas draws for it",
-              _inside(_ink, _el, slack=0), (_ink, (_el.x, _el.y, _el.width)))
+              _inside(_ink, _el, slack=1), (_ink, (_el.x, _el.y, _el.width)))
     _el, _ink = _font0("^FO50,50^A0N,89,89^FDHHHH^FS")
     check("^A0N,89,89 HHHH is drawn the 203.7 x 65.0 it printed, within 3%",
           abs(_ink[2] - 203.7) <= 0.03 * 203.7 and abs(_ink[3] - 65) <= 2,
@@ -12302,9 +12303,7 @@ if STANDIN:
           ZPLRenderer(10, 10)._text_face(TextElement(font_code='0'))
           == STANDIN)
 
-    # The canvas's H stands where the preview's does, within the canvas's
-    # own two-dot margin: the toy-font fallback it used to take instead puts
-    # its baseline just above the foot of the cell, 8 dots lower.
+    # The canvas's H stands where the preview's does
     _fw = qt_main.ZPLDesignerWindow()
     _fw.unsaved_changes = False
     _fw.on_new()
@@ -12365,10 +12364,197 @@ check("a field whose ^FD ends at a line break loads, measured without it",
 zpl_fonts._resident_cache['0'] = None
 _without = zpl_parser.parse_zpl(
     "^XA^FT50,200^A0N,40,40^FDHHHH^FS^XZ")[0].elements[0]
-check("with no face at all, font 0 is len x w with a baseline 4/5 down",
-      (_without.width, _without.typeset) == (4 * 40, 32),
+check("with no face at all, font 0 is len x w with its baseline still 3/4 down",
+      (_without.width, _without.typeset) == (4 * 40, 30),
       (_without.width, _without.typeset))
 zpl_fonts._resident_cache['0'] = STANDIN
+
+# --- text stands on its baseline ---------------------------------------------
+# Whatever letters it has. Every path used to put the top of the text's own ink
+# at the top of its box, so "ace" stood as high as "ACE" would. Every number
+# here is where a ZT410 put the ink, read off the picture it draws in its own
+# memory: rows from the y its ^FO named, at 89 dots or the size given. Its
+# TrueType fonts stood on the same line as font 0, 3/4 of the way down.
+
+def _inked(fields, width, height, font=None):
+    """The preview of some fields, its ink white - in the font file given, as
+    with a label font set, or the fields' own."""
+    renderer = ZPLRenderer(width, height)
+    if font:
+        renderer.set_font(font)
+    return renderer.render(
+        f"^XA^PW{width}^LL{height}{fields}^XZ").convert('L').point(
+        lambda v: 255 if v < 128 else 0)
+
+def _ink_from(fields, x, y, font=None, width=600, height=400):
+    """The preview's ink as (left, top, right, bottom) from the point x, y."""
+    box = _inked(fields, width, height, font).getbbox()
+    return box and (box[0] - x, box[1] - y, box[2] - x, box[3] - y)
+
+def _ink_lines(fields, y, font=None, width=600, height=400):
+    """The bands of rows the preview's ink takes, down from y."""
+    image = _inked(fields, width, height, font)
+    bands = []
+    for row in range(height):
+        if image.crop((0, row, width, row + 1)).getbbox():
+            if bands and bands[-1][1] == row - y:
+                bands[-1][1] += 1
+            else:
+                bands.append([row - y, row - y + 1])
+    return bands
+
+_liberation = zpl_fonts.file_for_family('Liberation Sans')
+_faces = [("font 0", None,
+           {'H': (-1, 66), 'ace': (15, 67), 'gy': (15, 82)}, 4)]
+for _family, _rows_printed in (
+        ('Liberation Sans', {'H': (5, 66), 'ace': (18, 67), 'gy': (18, 84)}),
+        ('Carlito', {'H': (8, 66), 'ace': (23, 66), 'gy': (23, 81)}),
+        ('FreeSerif', {'H': (7, 66), 'ace': (25, 67), 'gy': (25, 85)})):
+    _file = zpl_fonts.file_for_family(_family)
+    if _file:
+        _faces.append((_family, _file, _rows_printed, 2))
+    else:
+        print(f"SKIPPED: {_family} is not installed - where it prints is not "
+              "checked in it")
+for _name, _file, _rows_printed, _slack in _faces:
+    _got = {t: _ink_from(f"^FO20,60^A0N,89,89^FD{t}^FS", 20, 60, _file)[1::2]
+            for t in _rows_printed}
+    check(f"{_name}: capitals, lower case and descenders are drawn on the "
+          "rows they printed on",
+          all(abs(a - b) <= _slack for t in _got
+              for a, b in zip(_got[t], _rows_printed[t])),
+          (_got, _rows_printed))
+    _feet = [_ink_from(f"^FT20,200^A0N,{h},{h}^FD{t}^FS", 20, 200, _file)[3]
+             for h in (21, 40, 41, 42, 43, 89) for t in ('H', 'vxz')]
+    check(f"  and ^FT stands both on its y at any height",
+          all(abs(foot) <= 1 for foot in _feet), _feet)
+
+# Turned, at 60 dots: ink left, top, right and bottom from the ^FO or ^FT
+_turned_printed = {
+    'FO': {'0': ((2, 10, 81, 46), (13, 2, 49, 81), (2, 13, 81, 49),
+                 (10, 2, 46, 81)),
+           '@': ((3, 12, 94, 46), (13, 3, 47, 94), (3, 13, 94, 47),
+                 (12, 3, 46, 94))},
+    'FT': {'0': ((2, -35, 81, 1), (-1, 2, 35, 81), (-81, -1, -2, 35),
+                 (-35, -81, 1, -2)),
+           '@': ((3, -33, 94, 1), (-1, 3, 33, 94), (-94, -1, -3, 33),
+                 (-33, -94, 1, -3))}}
+for _kind, _fonts in _turned_printed.items():
+    for _code, _printed in _fonts.items():
+        if _code == '@' and not _liberation:
+            continue
+        _got = [_ink_from(f"^{_kind}200,200^A0{t},60,60^FDace^FS", 200, 200,
+                          _liberation if _code == '@' else None)
+                for t in 'NRIB']
+        check(f"^{_kind} lower case in font {_code} turned to N, R, I and B "
+              "is where it printed",
+              all(abs(a - b) <= 3 for got, printed in zip(_got, _printed)
+                  for a, b in zip(got, printed)), (_got, _printed))
+
+# Wrapped lines each stand on their own, 60 dots apart
+for _code, _printed in (('0', ((10, 46), (70, 106), (120, 166))),
+                        ('@', ((12, 46), (72, 106), (124, 166)))):
+    if _code == '@' and not _liberation:
+        continue
+    _got = _ink_lines("^FO20,20^A0N,60,60^FB120,3,0,L^FDace ace\\&Hxe^FS",
+                      20, _liberation if _code == '@' else None)
+    check(f"each line of a ^FB in font {_code} is on the rows it printed on",
+          len(_got) == 3 and all(abs(a - b) <= 3 for got, printed in
+                                 zip(_got, _printed)
+                                 for a, b in zip(got, printed)),
+          (_got, _printed))
+_got = _ink_lines("^FO20,20^A0N,60,60^FPV,4^FDHaH^FS", 20)
+check("and each letter down a ^FPV column",
+      len(_got) == 3 and all(abs(a - b) <= 3 for got, printed in
+                             zip(_got, ((0, 45), (74, 110), (128, 173)))
+                             for a, b in zip(got, printed)), _got)
+
+# A resident bitmap font: F at three times its size stood 63 dots down, its
+# own baseline. Its letters are drawn in a screen face, so only the feet agree
+_got = [_ink_from(f"^FO20,60^AFN,78,39^FD{t}^FS", 20, 60)[3]
+        for t in ('H', 'vxz')]
+check("font F's capitals and lower case stand on its own baseline",
+      all(abs(foot - 63) <= 1 for foot in _got), _got)
+
+# What is tall rises out of its box, as it printed, rather than being cut off
+# or pushing the rest down: \u00c9 in font 0 from 20 dots above its ^FO
+_got = _ink_from("^FO20,60^A0N,89,89^FH^FD_C3_89^FS", 20, 60)
+check("the accent on a capital rises above the y its ^FO names",
+      abs(_got[1] + 20) <= 6 and abs(_got[3] - 66) <= 1, _got)
+_got = _ink_lines("^FO20,60^A0N,60,60^FB200,2,0,L^FH^FD_C3_89^FS", 60)
+check("in a wrapped block's first line too", _got and _got[0][0] <= -8, _got)
+
+# Text is ink and nothing else: the room around it covers nothing
+_under = ZPLRenderer(400, 200).render(
+    "^XA^PW400^LL200^FO0,0^GB400,200,200^FS^FO50,60^A0N,60,60^FDace^FS"
+    "^FO200,60^AFN,52,26^FB180,2,0,L^FDace^FS^XZ").convert('L')
+check("text over a black box leaves it black", _under.getextrema() == (0, 0),
+      _under.getextrema())
+
+# The design's box and the preview's agree about a block with a direction,
+# which is laid out left to right whatever its ^FP says
+_page = "^XA^PW600^LL400^FT300,200^A0N,40,40^FPR^FB200,1,0,L^FDace^FS^XZ"
+_el = zpl_parser.parse_zpl(_page)[0].elements[0]
+check("a ^FPR field's ^FB is drawn where its box is",
+      abs(_preview_ink(_page, 600, 400)[0] - _el.x) <= 4,
+      (_preview_ink(_page, 600, 400), _el.x))
+
+# The Qt canvas, for each way it has of drawing text: the shared raster for
+# font 0 and a font file, whole and wrapped, and a screen face for font F and
+# for a font it has nothing for
+_bl = qt_main.ZPLDesignerWindow()
+_bl.unsaved_changes = False
+_bl.on_new()
+_bl.document.set_label_size(600, 400)
+_bl.canvas.set_zoom(1.0)
+
+def _canvas_foot(element):
+    """The last row of ink the canvas draws for an element, alone on it."""
+    _bl.document.elements[:] = [element]
+    if element.element_type == 'text':
+        _bl.document.sync_text_width(element)
+    _bl.document.clear_selection()
+    surface = QImage(600, 400, QImage.Format_ARGB32); surface.fill(Qt.white)
+    _bl.canvas.render(surface)
+    box = _ink_box(surface, element)
+    return box and box[3] + 1
+
+for _code, _path, _block, _foot in (
+        ('0', None, None, 66), ('F', FONT, None, 66),
+        ('0', None, FieldBlock(400, 1, 0, 'L', 0), 66),
+        ('F', FONT, FieldBlock(400, 1, 0, 'L', 0), 66),
+        ('F', None, None, 63), ('F', None, FieldBlock(500, 1, 0, 'L', 0), 63),
+        ('P', None, None, 66), ('P', None, FieldBlock(500, 1, 0, 'L', 0), 66)):
+    _got = []
+    for _text in ('H', 'vxz'):
+        _el = TextElement(50, 50, _text, 89 if _code != 'F' or _path else 78,
+                          89 if _code != 'F' or _path else 39,
+                          font_code=_code)
+        _el.font_path, _el.block = _path, _block
+        _got.append((_canvas_foot(_el) or 0) - 50)
+    check(f"the Qt canvas stands capitals and lower case on one line: font "
+          f"{_code}{' with a file' if _path else ''}"
+          f"{', wrapped' if _block else ''}",
+          all(abs(foot - _foot) <= 1 for foot in _got), (_got, _foot))
+
+# A bar code's own line of text is drawn the same way, under the bars
+for _path in (FONT, None):
+    _got = []
+    for _text in ('HHH', 'vxz'):
+        _el = BarcodeElement(50, 50, 60, _text, module_width=2,
+                             font=('0', 40, 40))
+        _el.font_path = _path
+        _el.sync_box()
+        _got.append((_canvas_foot(_el), 50 + geometry.barcode_layout(_el)[
+            'text_y'] + 30))
+    check("the Qt canvas stands a bar code's line on its baseline "
+          f"({'with' if _path else 'without'} a font file)",
+          all(abs(foot - line) <= 1 for foot, line in _got), _got)
+_got = [_ink_lines(f"^FO20,20^BY2^A0N,40,40^BCN,60,Y,N,N^FD{t}^FS", 20)
+        for t in ('HHH', 'vxz')]
+check("and so does the preview",
+      all(abs(bands[-1][1] - 60 - geometry.TEXT_BASELINE_GAP - 30) <= 1
+          for bands in _got), _got)
 
 # --- printer_status: what the printer reports about itself -------------------
 # Every fixture below is either the ZPL manual's own worked example or a reply

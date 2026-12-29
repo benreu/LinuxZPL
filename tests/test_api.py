@@ -128,9 +128,12 @@ for turn in 'NRIB':
         downloaded.render().convert('L')).getbbox()
     along = ((left - box.x, box.x + box.width - right) if turn in 'NI' else
              (top - box.y, box.y + box.height - bottom))
+    # within a dot: an l is a little taller than the 3/4 of the box over its
+    # baseline, and rises out of it as it prints
     check(f"render draws ^A@{turn} text in its own font, filling its box",
-          left >= box.x and top >= box.y and right <= box.x + box.width
-          and bottom <= box.y + box.height and max(along) <= 10)
+          left >= box.x - 1 and top >= box.y - 1
+          and right <= box.x + box.width + 1
+          and bottom <= box.y + box.height + 1 and max(along) <= 10)
 
 # A barcode's printed line too, in the font its ^A@ names. Not DejaVu Sans,
 # which is what a line with no font of its own is drawn in, nor DejaVu Sans

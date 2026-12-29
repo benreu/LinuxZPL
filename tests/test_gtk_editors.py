@@ -1870,8 +1870,7 @@ for nm_label, nm_el in (
 # --- font 0 is drawn in its stand-in ----------------------------------------
 # The Qt half is in test_core. With the stand-in installed a font 0 field has
 # a face, so the canvas draws it with the shared raster, its H standing where
-# the preview's does, within the canvas's own two-dot margin; the toy font it
-# used to be drawn in stands just above the foot of the cell, 8 dots lower.
+# the preview's does.
 
 if STANDIN:
     from zplcore.renderer import ZPLRenderer
@@ -1909,6 +1908,59 @@ if STANDIN:
 else:
     print("SKIPPED: neither face font 0 is drawn in is installed - the GTK "
           "canvas's is not checked")
+
+# --- text stands on its baseline ---------------------------------------------
+# The Qt half is in test_core, with the rows a printer put each on: 3/4 of the
+# way down a scalable font's height, or a bitmap font's own baseline, whatever
+# letters the text has.
+
+def bl_foot(element):
+    """The last row of ink the canvas draws for an element, down from its y."""
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 600, 300)
+    ctx = cairo.Context(surface)
+    ctx.set_source_rgb(1, 1, 1); ctx.paint()
+    if element.element_type == 'text':
+        document.sync_text_width(element)
+        canvas._draw_text_element(ctx, element, False)
+    else:
+        element.sync_box()
+        canvas._draw_barcode_element(ctx, element, False)
+    data, stride = surface.get_data(), surface.get_stride()
+    return max((y for y in range(300) for x in range(600)
+                if max(data[y * stride + 4 * x:y * stride + 4 * x + 3]) < 100),
+               default=-1) + 1 - element.y
+
+from zplcore import geometry as bl_geometry
+from zplcore.model import (BarcodeElement as BlBarcode, FieldBlock as BlBlock,
+                           TextElement as BlText)
+bl_font = zpl_fonts.file_for_family('DejaVu Sans')
+for bl_code, bl_path, bl_block, bl_want in (
+        ('0', None, None, 66), ('F', bl_font, None, 66),
+        ('0', None, BlBlock(400, 1, 0, 'L', 0), 66),
+        ('F', bl_font, BlBlock(400, 1, 0, 'L', 0), 66),
+        ('F', None, None, 63), ('F', None, BlBlock(500, 1, 0, 'L', 0), 63),
+        ('P', None, None, 66), ('P', None, BlBlock(500, 1, 0, 'L', 0), 66)):
+    bl_got = []
+    for bl_text in ('H', 'vxz'):
+        bl_size = (78, 39) if bl_code == 'F' and not bl_path else (89, 89)
+        bl_el = BlText(20, 50, bl_text, *bl_size, font_code=bl_code)
+        bl_el.font_path, bl_el.block = bl_path, bl_block
+        bl_got.append(bl_foot(bl_el))
+    check(f"the GTK canvas stands capitals and lower case on one line: font "
+          f"{bl_code}{' with a file' if bl_path else ''}"
+          f"{', wrapped' if bl_block else ''}",
+          all(abs(foot - bl_want) <= 1 for foot in bl_got), (bl_got, bl_want))
+for bl_path in (bl_font, None):
+    bl_got = []
+    for bl_text in ('HHH', 'vxz'):
+        bl_el = BlBarcode(20, 50, 60, bl_text, module_width=2,
+                          font=('0', 40, 40))
+        bl_el.font_path = bl_path
+        bl_got.append((bl_foot(bl_el),
+                       bl_geometry.barcode_layout(bl_el)['text_y'] + 30))
+    check("the GTK canvas stands a bar code's line on its baseline "
+          f"({'with' if bl_path else 'without'} a font file)",
+          all(abs(foot - line) <= 1 for foot, line in bl_got), bl_got)
 
 # --- a field whose ^FT leaves a coordinate out follows as the canvas paints -
 # The Qt half is in test_core. Whatever edits the field before it, the
