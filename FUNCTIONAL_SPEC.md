@@ -734,8 +734,19 @@ run costs more than it saves.
 
 The interpretation line prints the encoded value - including a check digit
 when there is one, and EAN-13's own thirteenth digit or the extension's fitted
-length always. `text_line()` is what it says: a Code 39's has the start and
-stop asterisks round it, and a LOGMARS's, the same bars, has not.
+length always. `text_line()` is what it says, which for some symbologies is
+more or less than that:
+
+- a Code 39's has its start and stop asterisks round it - a LOGMARS's, the same
+  bars, has not - and a Codabar's its start and stop letters. A Code 93's has a
+  small box at each end and a Code 11's a triangle, its bars' start and stop
+  having no character;
+- a Plessey's check digits, when shown, are its check's bits read as the data's
+  are, least significant first;
+- a POSTNET's and a PLANET's leaves out the check digit its bars carry;
+- an Intelligent Mail barcode's is in groups: 2 digits, 3, the mailer's 6 (or 9
+  when they start with a 9), the serial number's 9 (or 6), then a ZIP code's 5,
+  4 and 2.
 
 What the line is set in is `text_font()`:
 
