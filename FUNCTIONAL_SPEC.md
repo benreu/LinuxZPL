@@ -933,6 +933,18 @@ windows to it.
   an image can't draw, and a path it gives back is checked the same way,
   for the page chosen: one that can't be drawn is refused, saying why, and
   nothing changes.
+- The handler hears about the undo history, each state of the label being an
+  entry that stays the same object for as long as the history holds it.
+  `recording(entry)` comes before a change is recorded, and what it does to
+  the document is part of that entry; `restored(entry)` after undo or redo has
+  gone to one; `history_started(entry)` when New or a load starts the history
+  afresh, just before `opened`. `history` is the window's own
+  (`zplcore/history.py`), the same 50 entries described in this spec.
+- `show_document(document, history=None)` puts another document of the same
+  label on the canvas, with the history given or a fresh one. The file, the
+  unsaved flag, Open Recent and the printer's resolution stay as they are, and
+  neither `opened` nor `history_started` is called. An edit still pending in
+  the panel, or a nudge, is recorded for the document being replaced first.
 - `load_text(text)` opens ZPL given as text, as a label with no file: Save
   asks for a name and Open Recent is not touched. It and `load_zpl_file(path)`
   return whether the label loaded, and neither asks about unsaved work.

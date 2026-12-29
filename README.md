@@ -226,10 +226,17 @@ class StoredLabel(DocumentHandler):     # override only what you need
         return None                      # True go on, False stop, None ask as usual
     def image_chosen(self, path):        # + Image or Replace Image has its file:
         return path                      # the file to use, or None to stop
+    def recording(self, entry):          # an undo entry is about to be recorded
+        ...
+    def restored(self, entry):           # undo or redo has gone to an entry
+        ...
+    def history_started(self, entry):    # a new history: New, or a load
+        ...
 
 window.set_document_handler(StoredLabel(window))
 window.load_text(zpl)                    # a label with no file
 window.update_title()                    # after the program's own state changes
+window.show_document(document, history)  # another document of the same label
 ```
 
 - `opened` comes once the label is in place, its undo history started and
@@ -251,6 +258,22 @@ window.update_title()                    # after the program's own state changes
   another path it gives back is checked the same way, for the page chosen.
   A saved label names the file of a JPEG or PNG (`^FXDESIGNER_PATH`) unless
   it is cropped, and never a PDF's.
+- `recording(entry)` comes just before a change is recorded, so whatever it
+  does to the document is undone and redone with that change; if it changes
+  what the Properties panel shows, call `properties.refresh()`.
+  `restored(entry)` comes after undo or redo, and `history_started(entry)`
+  just before `opened`. An entry is a `zplcore.history.UndoEntry`, the same
+  object each time the window comes back to that state, so a program can keep
+  state of its own beside it, in a `weakref.WeakKeyDictionary` say.
+- `show_document(document, history=None)` puts another document of the same
+  label on the canvas: the label drawn for another resolution, say. The file
+  name, `unsaved_changes` and the printer's resolution stay as they are, and
+  `opened` and `history_started` are not called. An edit still pending is
+  recorded for the document being replaced. Don't call it from `recording`.
+- `window.history` is the `zplcore.history.History` in use: the `current`
+  entry, and the `undo` and `redo` lists. Keep it to hand back to
+  `show_document`, or build one: `History(document.snapshot(), undo=entries)`,
+  each entry an `UndoEntry(snapshot)` of that same document.
 - `recent_files()` lists Open Recent, the latest first, and
   `forget_recent(path)` takes a file off it.
 - `set_document_handler(None)` goes back to the window's own ways.
