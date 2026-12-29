@@ -2248,9 +2248,27 @@ extension: ZPL states it has no effect on fixed-ratio symbologies, and all
 three are, so it changes nothing this designer draws for them. Code 39 and
 Interleaved 2 of 5 are not fixed-ratio, and it does change their own wide
 elements' width (§3.3). Either way it round-trips so that a file which gave
-one does not lose it. `^BY`'s `h` is read but never written, because the
+one does not lose it. `^BY`'s `h` is read but not written, because the
 height always goes on the barcode command itself and there is nowhere for the
-two to disagree.
+two to disagree - but for a QR code, below.
+
+**A QR code prints `^BY`'s height less one dot away from its `^FO`**, though
+nothing else about it depends on `^BY`. Upright it is that far below, 9 dots at
+the 10 a printer is switched on with. At `B` it is as far to the right, and at
+`R` and `I` it is on the point. A margin on its right fills it out to a
+multiple of 8 modules, 3 or 7 of them, and right justified it stops that far
+short of the point. `^FT` ignores `^BY`: the code stands the same margin above
+the point, less a dot, at every turn. The letter does no more than that: **the code
+itself is always upright**, as the manual says, so it is drawn so, its editor
+offers no Orientation, and the letter - its own, or `^FW`'s, which a printer
+placed one by - is kept and written back. All of it is `geometry._qr_offset`,
+read off a ZT410 (§18).
+
+So a QR code placed by `^FO` is written with the height it was read under,
+`^BY,,<h>`. Without it the code would move with whatever height the last label
+sent to the printer had set. A new one is written with 1, which puts it exactly
+on its `^FO`, and so is one dragged nearer the label's edge than its own height
+allows, which would otherwise need an `^FO` above the label.
 
 **`^CI` is the encoding the field data is in, and `^CW` and `^FL` are the
 printer's font table; all three are read wherever they appear and carried
@@ -2336,7 +2354,7 @@ starts that much before it. `^FT` is the start of the bars' last row, turned
 with them as text's baseline is: the bars stand on it upright, lie right of it
 at `R`, below and left of it at `I`, and left of and above it at `B`. The dot
 named is in that row, so upright the bars end one dot below `y`. The matrix
-codes, which have no line, are placed the same way. Both are measured from the
+codes, which have no line, are placed the same way, all but the QR code (above). Both are measured from the
 box each time (`geometry.symbol_box`), so a bar code whose height or line is
 edited is written where the canvas shows it.
 
@@ -3954,6 +3972,10 @@ rather than requirements:
   back with `^HG` - and are the printer's own bars, run for run, in
   `tests/test_core.py`'s `printed:` checks. The five linear ones landed on
   their `^FO` to the dot and as tall as the command asked.
+- **Where a QR code goes was read off a ZT410 at 203 dpi**, drawn into its
+  memory: at every turn, justified left and right, by `^FO` and `^FT`, at 1 to
+  7 dots a module, 21 to 77 modules a side and `^BY` heights of 1 to 100
+  (§8.3). Every one was the size it is drawn here.
 - **`^BQ`'s model 1 is carried but drawn as model 2.** Model 2 is what the
   manual recommends, what every reader expects, and the only one the encoder
   builds. The parameter round-trips, so a printer still does what the file
@@ -3990,17 +4012,12 @@ rather than requirements:
   - every symbology but Code 128 sets its line in a font of the printer's own,
     whatever `^A` precedes it: font A magnified by the module width, and OCR-B
     for the UPC/EAN family from a module width of 3. A Code 128 with no `^A`
-    does the same, and one in
-    UCC case mode has a size of its own;
+    does the same, and one in UCC case mode has a size of its own;
   - an EAN-13's, EAN-8's, UPC-A's and UPC-E's digits start 4 dots under the
     bars and are split between guard bars 13 dots longer than the rest, the
     first and last standing outside them;
   - a Code 39's line has the start and stop asterisks round it;
   - a right justified `^FO` at `R` put the bars one dot further right;
-  - a QR code printed below its `^FO` by a dot less than `^BY`'s height, 9
-    dots at the 10 a printer starts with and 59 at 60, and its last row 12
-    dots above its `^FT` at either. The canvas puts it at the point named, as
-    a printer does a Data Matrix.
 - **`^FB`'s indent is applied to every line**, where ZPL hangs it on the second
   and later ones. The parameter round-trips; only where it lands differs.
 - **A `^TB` is drawn as a printer printed the new_commands label, in font 0

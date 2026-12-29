@@ -136,7 +136,8 @@
         <title><gui>Orientation</gui></title>
         <p>Turns the barcode, as it turns <link xref="text">text</link>.
         Turned 90° or 270°, its box's width and height swap, and the side
-        handles then set the bar height.</p>
+        handles then set the bar height. A QR Code always prints upright, so
+        it has none.</p>
       </item>
       <item>
         <title><gui>Variable</gui></title>
