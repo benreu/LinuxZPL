@@ -481,8 +481,8 @@ check("and a plain ^BC of the same digits is not a GS1 symbol",
 
 # ^BI, ^BJ, ^B1, ^BM and ^BP have no decoder here - zxing reads none of
 # Industrial or Standard 2 of 5, Code 11, MSI or Plessey. Each was checked
-# module for module against BWIPP, the reference implementation, while it was
-# written; see FUNCTIONAL_SPEC.md section 18.
+# against BWIPP, the reference implementation, while it was written, and since
+# then bar for bar against a printer's; see FUNCTIONAL_SPEC.md section 18.
 
 if fails:
     print(f"\n{len(fails)} DECODE CHECK(S) FAILED")

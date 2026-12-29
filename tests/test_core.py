@@ -2630,11 +2630,11 @@ check("^BZ's reserved type draws nothing rather than a Postnet it never asked fo
       and geometry.barcode_layout(_reserved)['rects'] == [],
       _reserved.symbol_error)
 
-check("a postal barcode's bars are one module wide at a one-to-one pitch",
+check("a postal barcode's bars are one module wide, two and a half apart",
       all(r[2] == 3 for r in geometry.barcode_layout(_post)['rects'])
-      and [r[0] for r in geometry.barcode_layout(_post)['rects'][:3]] == [0, 6, 12])
-check("and its footprint is the bars and the gaps between them",
-      _post.width == (2 * 32 - 1) * 3, _post.width)
+      and [r[0] for r in geometry.barcode_layout(_post)['rects'][:3]] == [0, 7, 14])
+check("and its footprint is the bars and the gap after each, the last too",
+      _post.width == 32 * 7, _post.width)
 check("the postal codes print no interpretation line unless asked",
       not _post.show_text and not _planet.show_text
       and BarcodeElement(0, 0, 40, '1', symbology='postal',
@@ -12891,7 +12891,13 @@ _OWN_FONT.update({
     'a Code 93': ('^BAN,40,Y,N,N', 'AB1', '\u25a1AB1\u25a1', (17, 34, 51, 68)),
     'a Code 93 with its check characters': (
         '^BAN,40,Y,N,Y', 'AB1', '\u25a1AB16Y\u25a1', (11, 22, 33, 44)),
-    'a Codabar': ('^BKN,N,40,Y,N,A,B', '1234', 'A1234B', (19, 39, 58, 78))})
+    'a Codabar': ('^BKN,N,40,Y,N,A,B', '1234', 'A1234B', (19, 39, 58, 78)),
+    'a Code 11': ('^B1N,N,40,Y,N', '1234', '\u25b3123496\u25b3',
+                  (15, 31, 46, 62)),
+    'an MSI': ('^BMN,B,40,Y,N,N', '1234', '1234', (32, 65, 97, 130)),
+    'a Plessey': ('^BPN,N,40,Y,N', '12AB', '12AB', (54, 108, 162, 216)),
+    'a POSTNET': ('^BZN,40,Y,N,0', '12345', '12345', (17, 50, 67, 100)),
+    'a PLANET': ('^B5N,40,Y,N', '12345678901', '12345678901', (29, 89, 118))})
 
 def _line_of(element):
     """A bar code's line, each run of it as (text, font, height, width, x and
@@ -12921,7 +12927,7 @@ for _what, (_command, _data, _text, _starts) in _OWN_FONT.items():
             if _got != ([(_text, 'A', 9 * _module, 5 * _module, _x, 46)],
                         40 + 6 + 9 * _module):
                 _off.append((_module, _font, _got))
-        if '\u25a1' in _text:
+        if _text[0] in '\u25a1\u25b3':
             continue    # a screen face's box hangs below its letters' feet
         # Drawn in those cells, on the font's own baseline 7 rows down them
         for _box in _line_drawn(_el, _field, (100, 100)):
@@ -12933,7 +12939,7 @@ for _what, (_command, _data, _text, _starts) in _OWN_FONT.items():
                 _drawn_off.append((_module, _box, (_x, _end)))
     check(f"the line of {_what} is the size and in the place it printed, "
           "whatever ^A comes before it", not _off, _off)
-    if '\u25a1' not in _text:
+    if _text[0] not in '\u25a1\u25b3':
         check(f"and the preview and the Qt canvas draw {_what}'s there",
               not _drawn_off, _drawn_off)
 
@@ -13147,6 +13153,186 @@ _el.barcode_value = '9999999999'
 _got = ([run[0] for run in _line_of(_el)], bool(_el.symbol_error))
 check("a UPC-E that cannot be built has one line of text",
       len(_got[0]) == 1 and _got[1], _got)
+
+# --- how wide a bar code's bars are ------------------------------------------
+# Every number here is off the same ZT410. A wide element is the module width by
+# ^BY's ratio, rounded down to a whole dot, in all nine symbologies that have
+# one: the dots each symbol took across at (module width, ratio).
+_RATIOS = ((1, 2.0), (1, 2.5), (1, 3.0), (2, 2.0), (2, 2.3), (2, 2.5), (2, 2.7),
+           (2, 3.0), (3, 2.0), (3, 2.2), (3, 2.5), (3, 2.8), (3, 3.0), (5, 2.0),
+           (5, 2.1), (5, 2.5), (5, 2.9), (5, 3.0))
+_ACROSS = {
+    'Code 39': ('^B3N,N,30,N,N', 'A1', (
+        51, 51, 63, 102, 102, 114, 114, 126, 153, 153, 165, 177, 189, 255, 255,
+        279, 303, 315)),
+    'LOGMARS': ('^BLN,30,N', 'A', (
+        51, 51, 63, 102, 102, 114, 114, 126, 153, 153, 165, 177, 189, 255, 255,
+        279, 303, 315)),
+    'Interleaved 2 of 5': ('^B2N,30,N,N,N', '1234', (
+        36, 36, 45, 72, 72, 81, 81, 90, 108, 108, 117, 126, 135, 180, 180, 198,
+        216, 225)),
+    'Industrial 2 of 5': ('^BIN,30,N,N', '12', (
+        39, 39, 47, 78, 78, 86, 86, 94, 117, 117, 125, 133, 141, 195, 195, 211,
+        227, 235)),
+    'Standard 2 of 5': ('^BJN,30,N,N', '12', (
+        32, 32, 37, 64, 64, 69, 69, 74, 96, 96, 101, 106, 111, 160, 160, 170,
+        180, 185)),
+    'Codabar': ('^BKN,N,30,N,N,A,B', '12', (
+        41, 41, 51, 82, 82, 92, 92, 102, 123, 123, 133, 143, 153, 205, 205, 225,
+        245, 255)),
+    'Code 11': ('^B1N,Y,30,N,N', '12', (
+        39, 39, 49, 78, 78, 88, 88, 98, 117, 117, 127, 137, 147, 195, 195, 215,
+        235, 245)),
+    'MSI': ('^BMN,A,30,N,N,N', '19', (
+        31, 31, 41, 62, 62, 72, 72, 82, 93, 93, 103, 113, 123, 155, 155, 175,
+        195, 205)),
+    'Plessey': ('^BPN,N,30,N,N', '1A', (
+        75, 75, 100, 150, 150, 175, 175, 200, 225, 225, 250, 275, 300, 375, 375,
+        425, 475, 500))}
+
+def _elements(element):
+    """Every bar and space of a symbol in dots, starting with a bar."""
+    out, end = [], 0
+    for x, _y, width, _h in sorted(geometry.barcode_layout(element)['rects']):
+        if x > end:
+            out.append(x - end)
+        out.append(width)
+        end = x + width
+    return out
+
+def _bars_of(module, ratio, command, data):
+    return _barcode_of(f"^FO20,20^BY{module},{ratio}{command}^FD{data}^FS")
+
+for _what, (_command, _data, _printed) in _ACROSS.items():
+    _got = []
+    for _module, _ratio in _RATIOS:
+        _el = _bars_of(_module, _ratio, _command, _data)
+        _got.append(_el.width)
+        # and no element but a narrow, a wide, and Plessey's one of both
+        _wide = int(_module * _ratio + 1e-9)
+        _widths = set(_elements(_el))
+        if not _widths <= {_module, _wide, _wide + _module}:
+            _got[-1] = _widths
+    check(f"{_what} is as wide as it printed, at every ratio",
+          tuple(_got) == _printed, (_got, _printed))
+_got = [max(_elements(_bars_of(_module, _tenths / 10, '^B2N,30,N,N,N', '12')))
+        for _module in (4, 6, 7, 8, 9, 10) for _tenths in range(20, 31)]
+check("a wide bar is rounded down where the manual's own example rounds up",
+      _got == [_module * _tenths // 10 for _module in (4, 6, 7, 8, 9, 10)
+               for _tenths in range(20, 31)]
+      and max(_elements(_bars_of(9, 2.4, '^B2N,30,N,N,N', '12'))) == 21, _got)
+
+check("MSI's elements are the ones it printed",
+      _elements(_bars_of(1, 3.0, '^BMN,A,30,N,N,N', '19'))
+      == [3, 1, 1, 3, 1, 3, 1, 3, 3, 1, 3, 1, 1, 3, 1, 3, 3, 1, 1, 3, 1],
+      _elements(_bars_of(1, 3.0, '^BMN,A,30,N,N,N', '19')))
+_got = _elements(_bars_of(1, 3.0, '^BPN,N,30,N,N', '1A'))
+check("and Plessey's, its terminator's first bar a wide and a narrow together",
+      _got == [3, 1, 3, 1, 1, 3, 3, 1, 3, 1, 1, 3, 1, 3, 1, 3, 1, 3, 3, 1, 1, 3,
+               3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 1, 3, 4, 3, 1, 3,
+               1, 1, 3, 1, 3], _got)
+
+# A Code 11's 0, 9 and - have one wide element where the rest have two, and it
+# prints wider than theirs
+check("a Code 11's 0, 9 and - have the wider element they printed with",
+      _elements(_bars_of(1, 3.0, '^B1N,Y,30,N,N', '09-'))
+      == [1, 1, 3, 3, 1, 1, 1, 1, 1, 1, 5, 1, 5, 1, 1, 1, 1, 1, 1, 1, 5, 1, 1, 1,
+          1, 3, 3, 1, 1, 1, 1, 1, 3, 3, 1],
+      _elements(_bars_of(1, 3.0, '^B1N,Y,30,N,N', '09-')))
+_printed = {
+    (1, 2.0): 3, (1, 2.3): 3, (1, 2.5): 4, (1, 2.8): 4, (1, 3.0): 5,
+    (2, 2.0): 6, (2, 2.3): 7, (2, 2.5): 8, (2, 2.8): 9, (2, 3.0): 10,
+    (3, 2.0): 10, (3, 2.3): 11, (3, 2.5): 12, (3, 2.8): 14, (3, 3.0): 15,
+    (4, 2.0): 13, (4, 2.3): 15, (4, 2.5): 16, (4, 2.8): 18, (4, 3.0): 20,
+    (5, 2.0): 16, (5, 2.3): 19, (5, 2.5): 20}
+_got = {key: max(_elements(_bars_of(*key, '^B1N,Y,30,N,N', '0')))
+        for key in _printed}
+check("at every module width and ratio", _got == _printed, _got)
+
+# The postal codes take nothing from the ratio: their bars are two and a half
+# modules apart, in whole dots
+_got = {}
+for _module in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10):
+    _starts = [{r[0] for r in geometry.barcode_layout(
+        _bars_of(_module, _ratio, '^BZN,30,N,N,0', '12'))['rects'][1:2]}
+        for _ratio in (2.0, 2.5, 3.0)]
+    _got[_module] = _starts[0].pop() if len(set(map(tuple, _starts))) == 1 else _starts
+check("a postal code's bars are as far apart as they printed",
+      _got == {1: 2, 2: 5, 3: 7, 4: 10, 5: 12, 6: 15, 7: 17, 8: 20, 9: 22, 10: 25},
+      _got)
+# The gap after the last bar is part of the symbol, whichever way it is turned
+# and whichever corner of it is named: the bars' box from the point
+_printed = {
+    ('FO', 'N'): (0, 0, 82, 40), ('FO', 'R'): (0, 0, 40, 82),
+    ('FO', 'I'): (3, 0, 85, 40), ('FO', 'B'): (0, 3, 40, 85),
+    ('FT', 'N'): (0, -39, 82, 1), ('FT', 'R'): (0, 0, 40, 82),
+    ('FT', 'I'): (-82, 0, 0, 40), ('FT', 'B'): (-39, -82, 1, 0),
+    # The turn to R printed one dot further right, as a Code 128 does
+    ('FO,1', 'N'): (-85, 0, -3, 40), ('FO,1', 'R'): (-40, 0, 0, 82),
+    ('FO,1', 'I'): (-82, 0, 0, 40), ('FO,1', 'B'): (-40, 3, 0, 85),
+    ('FT,1', 'N'): (-85, -39, -3, 1), ('FT,1', 'R'): (0, -85, 40, -3),
+    ('FT,1', 'I'): (3, 0, 85, 40), ('FT,1', 'B'): (-39, 3, 1, 85)}
+_got = {}
+for _command, _turn in _printed:
+    _name, _comma, _right = _command.partition(',')
+    _el = _barcode_of(f"^{_name}200,200{_comma}{_right}^BY2^BZ{_turn},40,N,N,0"
+                      "^FD12^FS")
+    _got[_command, _turn] = tuple(v - 200 for v in _bars_on_label(_el))
+check("a postal code's ^FO and ^FT put its bars where they printed",
+      _got == _printed,
+      {key: (_got[key], _printed[key]) for key in _got
+       if _got[key] != _printed[key]})
+_got = {}
+for _height in (5, 9, 10, 14, 19, 33, 38, 43, 83):
+    _el = _barcode_of(f"^FO20,20^BZN,{_height},N,N,0^FD12^FS")
+    _got[_height] = min(r[3] for r in geometry.barcode_layout(_el)['rects'])
+check("and its short bars as tall",
+      _got == {5: 2, 9: 2, 10: 4, 14: 4, 19: 6, 33: 12, 38: 14, 43: 16, 83: 32},
+      _got)
+_got = {}
+for _height in (20, 33, 40, 50):
+    _el = _barcode_of(f"^FO20,20^BZN,{_height},N,N,3^FD01234567094987654321^FS")
+    _got[_height] = sorted({(r[1], r[1] + r[3])
+                            for r in geometry.barcode_layout(_el)['rects']})
+check("an Intelligent Mail barcode's bars start and stop where they printed",
+      _got == {20: [(0, 14), (0, 20), (6, 14), (6, 20)],
+               33: [(0, 22), (0, 33), (11, 22), (11, 33)],
+               40: [(0, 27), (0, 40), (13, 27), (13, 40)],
+               50: [(0, 34), (0, 50), (16, 34), (16, 50)]}, _got)
+
+# A drag asks for the module width whose symbol is the nearest long, which is
+# not quite in proportion to it. Letting go where it was changes nothing.
+_off = []
+for _command, _data in (('^B2N,30,N,N,N', '1234'), ('^B1N,Y,30,N,N', '09-'),
+                        ('^BPN,N,30,N,N', '1A'), ('^BZN,30,N,N,0', '12'),
+                        ('^BCN,30,N', 'A1')):
+    for _ratio in (2.0, 2.3, 2.5, 2.9, 3.0):
+        _runs = [_bars_of(_m, _ratio, _command, _data).symbol_size()[0]
+                 for _m in range(1, 13)]
+        for _module in range(1, 11):
+            for _nudge in (-1, 0, 1):
+                _el = _bars_of(5, _ratio, _command, _data)
+                _want = _runs[_module - 1] + _nudge
+                geometry._resize_barcode(_el, _want, 30)
+                _miss = abs(_el.symbol_size()[0] - _want)
+                if (_miss != min(abs(run - _want) for run in _runs)
+                        or (_nudge == 0 and _el.module_width != _module)):
+                    _off.append((_command, _ratio, _module, _nudge,
+                                 _el.module_width))
+check("a bar code dragged to a length takes the module width nearest it",
+      not _off, _off[:5])
+
+# MSI and Plessey draw at the ratio, so their editor offers it, and it is saved
+_got = {}
+for _name in ('msi', 'plessey', 'code11', 'postal', 'code128'):
+    _el = BarcodeElement(20, 20, 60, '12', symbology=_name, ratio=2.5)
+    _got[_name] = (BARCODE_FEATURES[_name]['ratio'], '^BY2,2.5' in _el.to_zpl())
+check("the Ratio row is there for every symbology it changes",
+      _got == {'msi': (True, True), 'plessey': (True, True),
+               'code11': (True, True), 'postal': (False, True),
+               'code128': (False, True)}
+      and {name for name, on in BARCODE_FEATURES.items() if on['ratio']} - {'tlc39'}
+      == zpl_symbology.USES_RATIO, _got)
 
 # --- printer_status: what the printer reports about itself -------------------
 # Every fixture below is either the ZPL manual's own worked example or a reply
