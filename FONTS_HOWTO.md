@@ -33,9 +33,9 @@ Three separate values are easy to confuse, and they are not interchangeable:
 
 | Value | Example | Where it lives | Rule |
 |---|---|---|---|
-| **spec** | `E:DEJAVUSA.TTF` | `^A@`'s path, `TextElement.printer_font_spec`, `query_printer_fonts()` results, `Document.font_sources()` keys | Written back **exactly as the file gave it**, case included |
-| **name** | `DEJAVUSA` | `TextElement.printer_font_name`, `~DY` headers, renderer font registry | Drive and extension stripped, **forced upper case** — this is the lookup key |
-| **local path** | `/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf` | `TextElement.font_path`, session only | Never saved to the `.zpl`, never sent except as upload payload |
+| **spec** | `E:DEJAVUSA.TTF` | `^A@`'s path, `printer_font_spec` on a `TextElement` or `BarcodeElement`, `query_printer_fonts()` results, `Document.font_sources()` keys | Written back **exactly as the file gave it**, case included |
+| **name** | `DEJAVUSA` | the same two elements' `printer_font_name`, `~DY` headers, renderer font registry | Drive and extension stripped, **forced upper case** — this is the lookup key |
+| **local path** | `/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf` | the same two elements' `font_path`, session only | Never saved to the `.zpl`, never sent except as upload payload |
 
 Compare specs, not names. The same name on two drives is two different objects,
 and a `^A@` naming `E:MYFONT.TTF` is not satisfied by the printer holding

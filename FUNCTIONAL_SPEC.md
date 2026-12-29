@@ -561,6 +561,7 @@ else, so a symbology that is not bars and spaces needs nothing from them.
 | `qr_model` | `2`, the model the manual recommends. `1` is carried but drawn as 2 |
 | `qr_mask` | `7`, the manual's own default rather than "whichever scores best" |
 | `font` | `('0', 20, 20)` for a new barcode, font 0 at 20 dots - the `^A` before the barcode command, which sets the interpretation line's font; for one read from a file, the `^A` it had, else the file's `^CF` font when its line prints (§8.3), else none |
+| `printer_font_name`, `printer_font_spec`, `font_path` | none - for an `^A@` before the barcode command: the font's name, its `d:f.x` path as the file gave it, and its file on this machine if it is installed (§10.2). A save writes the path back |
 
 **`width` and `height` are the footprint, not the bars.** The element box is
 the symbol plus the interpretation line, transposed when the barcode is
@@ -701,7 +702,8 @@ run costs more than it saves.
 
 The interpretation line prints the encoded value - including a check digit
 when there is one, and EAN-13's own thirteenth digit or the extension's fitted
-length always - in the font the `^A` selected, at that font's dot height. A
+length always - in the font the `^A` selected, at that font's dot height. After
+an `^A@` that is the downloaded font it names, when it is installed here. A
 new barcode is given one, `DEFAULT_FONT` (font 0 at 20 dots, the font the
 canvas already drew its line in), and so is any barcode its editor applies with
 the line switched on, so what prints is stated rather than inherited from
@@ -2769,7 +2771,8 @@ Before printing, collect the font objects the label uses — as full
 `<d>:<NAME>.TTF` specs, not bare names, since the same name on two drives is
 two objects and only the one a `^A@` actually names will be used. If none
 (built-in fonts only), print. Otherwise ask the printer what it has and
-compare:
+compare. A barcode's `^A@` counts when its interpretation line prints, and not
+when there is no line to print in it:
 
 | Situation | Prompt | Buttons |
 |---|---|---|
