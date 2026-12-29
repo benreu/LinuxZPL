@@ -12880,6 +12880,11 @@ _OWN_FONT = {
     'an Industrial 2 of 5': ('^BIN,40,Y,N', '1234', '1234', (25, 51, 76, 102)),
     'a Standard 2 of 5': ('^BJN,40,Y,N', '1234', '1234', (20, 41, 61, 82))}
 
+_OWN_FONT.update({
+    'a Code 39': ('^B3N,N,40,Y,N', 'AB1', '*AB1*', (24, 49, 73, 98)),
+    'a Code 39 with its check digit': ('^B3N,Y,40,Y,N', 'AB1', '*AB1M*',
+                                       (29, 59, 88, 118))})
+
 def _line_of(element):
     """A bar code's line, each run of it as (text, font, height, width, x and
     y of its first cell from the bars' top-left)."""
@@ -12920,6 +12925,21 @@ for _what, (_command, _data, _text, _starts) in _OWN_FONT.items():
           "whatever ^A comes before it", not _off, _off)
     check(f"and the preview and the Qt canvas draw {_what}'s there",
           not _drawn_off, _drawn_off)
+
+# A Code 39 took capitals for lower case, and left out what it has no pattern
+# for, a * of the data's own too: these all printed the same 79 dots of bars
+_got = {_data: (_el.symbol_size()[0], [run[0] for run in _line_of(_el)])
+        for _data, _el in ((d, _barcode_of(f"^FO20,20^BY1^B3N,N,40,Y,N^FD{d}^FS"))
+                           for d in ('AB1', 'ab1', '*AB1*', '**AB1**', '*AB1',
+                                     'A*B1', 'A!B1'))}
+check("a Code 39's own asterisks are the only ones, in its bars and its line",
+      all(got == (79, ['*AB1*']) for got in _got.values()), _got)
+_got = {_data: (_el.symbol_size()[0], [run[0] for run in _line_of(_el)])
+        for _data, _el in ((d, _barcode_of(f"^FO20,20^BY1^BLN,40,N^FD{d}^FS"))
+                           for d in ('ab1', '*AB1*', 'A*B'))}
+check("and a LOGMARS's line has none",
+      _got == {'ab1': (95, ['AB1M']), '*AB1*': (95, ['AB1M']),
+               'A*B': (79, ['ABL'])}, _got)
 
 # Above the bars: the same line, its cell's foot 8 dots over them
 _el = _barcode_of("^FO100,100^BY2^B2N,40,Y,Y,N^FD1234^FS")
