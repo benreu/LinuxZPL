@@ -61,6 +61,15 @@ def check_bits(data: str) -> list:
     return working[len(message):]
 
 
+def check_digits(data: str) -> str:
+    """The check as the two characters a printer shows it as: its bits read
+    as every other character's are, least significant first."""
+    bits = check_bits(data)
+    return ''.join(ALPHABET[sum(bit << place for place, bit in
+                                enumerate(bits[start:start + 4]))]
+                   for start in (0, 4))
+
+
 def encode(data: str) -> list:
     """Module widths for a Plessey barcode, alternating bar/space."""
     mods = []

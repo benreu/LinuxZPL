@@ -61,6 +61,32 @@ def normalize(data: str, kind: str = 'postnet') -> str:
     return digits + check_digit(digits)
 
 
+def printed(data: str, kind: str = 'postnet') -> str:
+    """The digits as a printer writes them under the bars: a POSTNET's and a
+    PLANET's without the check digit, and an Intelligent Mail barcode's in the
+    groups they are read in - barcode identifier, service, mailer and serial
+    number, then the ZIP code's. A mailer whose number starts with a 9 has nine
+    digits of it and six of serial number, and any other six and nine."""
+    digits = ''.join(char for char in data if char.isdigit())
+    if kind != 'intelligent_mail' or not digits:
+        return digits
+    tracking, routing = _fitted(digits)
+    mailer = 14 if tracking[5] == '9' else 11
+    groups = [tracking[:2], tracking[2:5], tracking[5:mailer],
+              tracking[mailer:], routing[:5], routing[5:9], routing[9:]]
+    return ' '.join(group for group in groups if group)
+
+
+def _fitted(digits: str) -> tuple:
+    """An Intelligent Mail barcode's digits as its twenty of tracking and
+    none, five, nine or eleven of routing."""
+    tracking = digits[:20].rjust(20, '0')
+    routing = digits[20:]
+    if len(routing) not in (0, 5, 9, 11):
+        routing = routing[:11] if len(routing) > 11 else ''
+    return tracking, routing
+
+
 def encode(data: str, kind: str = 'postnet') -> list:
     """Each bar's (top, bottom) as a fraction of the symbol's height."""
     if kind not in ('postnet', 'planet', 'intelligent_mail'):
@@ -90,9 +116,6 @@ def _intelligent_mail(digits: str) -> list:
     """
     from reportlab.graphics.barcode.usps4s import USPS_4State
 
-    tracking = digits[:20].rjust(20, '0')
-    routing = digits[20:]
-    if len(routing) not in (0, 5, 9, 11):
-        routing = routing[:11] if len(routing) > 11 else ''
+    tracking, routing = _fitted(digits)
     return [_STATES[state]
             for state in USPS_4State(tracking, routing).barcodes]

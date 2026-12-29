@@ -1704,9 +1704,7 @@ class BarcodeElement(DesignElement):
             kept = plessey.normalize(value)
             if not self.check_digit:
                 return kept
-            bits = plessey.check_bits(kept)
-            digits = sum(bit << (7 - index) for index, bit in enumerate(bits))
-            return kept + f"{digits:02X}"
+            return kept + plessey.check_digits(kept)
         if symbology in ('industrial2of5', 'standard2of5'):
             return twoof5.normalize(value)
         if symbology == 'interleaved2of5':
@@ -2104,11 +2102,24 @@ class BarcodeElement(DesignElement):
         return self.takes_font() and bool(self.font) and self.mode != 'D'
 
     def text_line(self) -> str:
-        """What the interpretation line says, as it prints: a Code 39's with
-        its start and stop characters, which a LOGMARS's goes without."""
+        """What the interpretation line says, as it prints.
+
+        Four symbologies have the start and stop characters of their bars round
+        it: a Code 39 but not a LOGMARS, a Codabar, and a Code 93 and a Code 11
+        whose own have no letter, and print as a box and a triangle.
+        """
         value = self.encoded_value()
         if self.symbology == 'code39':
             return f"*{value}*"
+        if self.symbology == 'code93':
+            return f"\u25a1{value}\u25a1"
+        if self.symbology == 'code11':
+            return f"\u25b3{value}\u25b3"
+        if self.symbology == 'codabar':
+            start, stop = codabar.ends(self.start_char, self.stop_char)
+            return start + value + stop
+        if self.symbology in symbologies.POSTAL:
+            return postal.printed(self._raw_value(), self._postal_kind())
         return value
 
     def _text_piece(self, text: str = '') -> BarcodeText:
