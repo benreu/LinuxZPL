@@ -933,6 +933,14 @@ windows to it.
   an image can't draw, and a path it gives back is checked the same way,
   for the page chosen: one that can't be drawn is refused, saying why, and
   nothing changes.
+- The handler's `resolution_differs(document_dpi, printer_dpi, assumed)` is
+  asked wherever the window would ask about a label drawn for another
+  resolution, and before it does: `'rescale'` and `'keep'` do what the
+  question's buttons do, `None` leaves it to the question, and `'handled'`
+  leaves the document as it is, at its own resolution. The handler may put
+  another document on the canvas (`show_document`) before giving that answer.
+  A size accepted in Label Settings then goes to the document on the canvas,
+  in inches at its own resolution, and a label home typed there to it too.
 - The handler hears about the undo history, each state of the label being an
   entry that stays the same object for as long as the history holds it.
   `recording(entry)` comes before a change is recorded, and what it does to

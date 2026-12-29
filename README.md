@@ -226,6 +226,8 @@ class StoredLabel(DocumentHandler):     # override only what you need
         return None                      # True go on, False stop, None ask as usual
     def image_chosen(self, path):        # + Image or Replace Image has its file:
         return path                      # the file to use, or None to stop
+    def resolution_differs(self, document_dpi, printer_dpi, assumed):
+        return None                      # 'rescale', 'keep', 'handled', None ask
     def recording(self, entry):          # an undo entry is about to be recorded
         ...
     def restored(self, entry):           # undo or redo has gone to an entry
@@ -258,6 +260,15 @@ window.show_document(document, history)  # another document of the same label
   another path it gives back is checked the same way, for the page chosen.
   A saved label names the file of a JPEG or PNG (`^FXDESIGNER_PATH`) unless
   it is cropped, and never a PDF's.
+- `resolution_differs(document_dpi, printer_dpi, assumed)` is asked before the
+  window's own question about a label drawn for another resolution, on a load
+  and when the printer's resolution changes. `assumed` is true when the label
+  doesn't say, and is taken to be 203 dpi. It answers `'rescale'`, `'keep'`
+  (the dots stay as they are, now the printer's), `'handled'` (the window
+  leaves the document at its own resolution) or `None` for the window's
+  question; anything else is a `ValueError`. It may call `show_document` first
+  and answer `'handled'`. An empty label takes the printer's resolution
+  without being asked about.
 - `recording(entry)` comes just before a change is recorded, so whatever it
   does to the document is undone and redone with that change; if it changes
   what the Properties panel shows, call `properties.refresh()`.
