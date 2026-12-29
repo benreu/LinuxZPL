@@ -498,10 +498,9 @@ class DesignCanvas(QWidget):
             # always look like it fits, hiding any difference from what prints.
             h_scale = element.font_width / max(1, element.font_height)
             painter.save()
-            painter.translate(textraster.MARGIN, 0)
             painter.scale(h_scale, 1.0)
             painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
-            painter.drawImage(QPointF(0, -textraster.headroom(
+            painter.drawImage(QPointF(-textraster.MARGIN, -textraster.headroom(
                 element.font_height)), raster)
             painter.restore()
         else:

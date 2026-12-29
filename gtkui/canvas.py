@@ -522,9 +522,8 @@ class DesignCanvas(Gtk.DrawingArea):
         # look like it fits, hiding any difference from what actually prints.
         h_scale = element.font_width / max(1, element.font_height)
         context.save()
-        context.translate(textraster.MARGIN, 0)
         context.scale(h_scale, 1.0)
-        Gdk.cairo_set_source_pixbuf(context, pixbuf, 0, -above)
+        Gdk.cairo_set_source_pixbuf(context, pixbuf, -textraster.MARGIN, -above)
         context.paint()
         context.restore()
         return True
