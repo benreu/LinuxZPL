@@ -201,8 +201,12 @@ def named_offset(element) -> tuple:
     edge is a dot below y. It is measured from the box each time rather than
     from `typeset`: an edit to the bars' height or to the line moves it.
 
+    A QR code is placed by a rule of its own (_qr_offset).
+
     Anything else keeps its offset down the label.
     """
+    if getattr(element, 'symbology', None) == 'qr':
+        return _qr_offset(element)
     dx, dy = field_anchor(element)
     if element.typeset is None:
         return dx, dy
@@ -230,6 +234,35 @@ def named_offset(element) -> tuple:
     else:
         along = run if right else 0
     return frame_point(element, along, element.typeset)
+
+
+def _qr_offset(element) -> tuple:
+    """named_offset for a QR code, which a printer does not put at its point.
+
+    A 203 dpi one put an ^FO's `by_height` less one dots down from it, and
+    left it a margin on its right that fills it out to a multiple of 8
+    modules, 3 or 7 of them, so a right justified point is past that. The way
+    down turns with the letter ^BQ gives - rightward at B, and
+    away from the point at R and I, where nothing shows of it but at R right
+    justified - though the code itself is always upright. An ^FT's stood on
+    the same margin at every turn, whatever ^BY said. Read at 1 to 7 dots a
+    module, 21 to 77 modules, and ^BY heights of 1 to 100.
+    """
+    module = max(1, element.module_width)
+    margin = -(element.width // module) % 8 * module
+    right = getattr(element, 'justify', None) == JUSTIFY_RIGHT
+    across = element.width + margin if right else 0
+    if element.typeset is not None:
+        return across, element.height + margin - 1
+    drop = element.by_height() - 1
+    orientation = (element.orientation or 'N').upper()
+    if orientation == 'R':
+        return (across + drop if right else 0), 0
+    if orientation == 'I':
+        return across, 0
+    if orientation == 'B':
+        return (across if right else -drop), 0
+    return across, -drop
 
 
 def pen_after(element, depth, named) -> tuple:
@@ -1138,6 +1171,8 @@ def turn(element) -> dict:
     hit-testing, dragging and clamping never have to know about rotation.
     """
     orientation = (getattr(element, 'orientation', 'N') or 'N').upper()
+    if getattr(element, 'symbology', None) == 'qr':
+        orientation = 'N'           # its letter only places it (_qr_offset)
     if orientation == 'R':          # 90 degrees, reading downward
         return {'angle': 90, 'offset': (element.width, 0)}
     if orientation == 'I':          # upside down

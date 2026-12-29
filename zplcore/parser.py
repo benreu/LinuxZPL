@@ -137,6 +137,10 @@ _ORIENTATION_LETTERS = frozenset(code for _label, code in ORIENTATIONS)
 # no ^BY has given one, which is a different thing from one having given 100.
 DEFAULT_BARCODE = {'module_width': 2, 'ratio': 3.0, 'height': None}
 
+# The height ^BY has when a printer is switched on, which a QR code's ^FO is
+# measured by (geometry.named_offset).
+POWER_UP_BY_HEIGHT = 10
+
 # What a ^BC with no height of its own draws when no ^BY supplied one either.
 # ZPL's power-up default is 10 dots, which a printer honours and which would
 # make such a barcode a hairline on the canvas, so this is deliberately not it.
@@ -1737,7 +1741,11 @@ def _build_element(field, doc, renderer):
                               barcode_value=value,
                               module_width=module_width,
                               params=bc['params'],
-                              total_height=field['bar_height'],
+                              total_height=(
+                                  POWER_UP_BY_HEIGHT
+                                  if field['bar_height'] is None
+                                  and bc['symbology'] == 'qr'
+                                  else field['bar_height']),
                               ratio=(bc['ratio'] if bc['ratio'] is not None
                                      else field['ratio']),
                               orientation=bc['orientation'],

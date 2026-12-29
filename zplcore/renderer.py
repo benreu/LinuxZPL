@@ -206,7 +206,11 @@ class ZPLRenderer:
             options=self.barcode_options,
             symbology=getattr(self, 'barcode_symbology', 'code128'),
             params=getattr(self, 'barcode_params', None),
-            total_height=self.barcode_default_height,
+            total_height=(
+                parser.POWER_UP_BY_HEIGHT
+                if self.barcode_default_height is None
+                and getattr(self, 'barcode_symbology', None) == 'qr'
+                else self.barcode_default_height),
             ratio=(self.barcode_ratio
                    if getattr(self, 'barcode_ratio', None) is not None
                    else getattr(self, 'ratio', 3.0)),

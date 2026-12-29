@@ -538,8 +538,10 @@ BARCODE_FEATURES = {
     'tlc39':            _features(ratio=True, height=(1, 9999), text=False),
     'aztec':            _features(height=None, module_width="Magnification",
                                   text=False),
+    # ^BQ takes an orientation, and a printer moves the code by it and draws it
+    # upright all the same (geometry.named_offset).
     'qr':               _features(height=None, module_width="Magnification",
-                                  text=False),
+                                  text=False, orientation=False),
     'maxicode':         _features(height=None, module_width=None, text=False,
                                   orientation=False, control_chars=True),
 }

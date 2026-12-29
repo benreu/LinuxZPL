@@ -2047,6 +2047,11 @@ class BarcodeElement(DesignElement):
         """
         return self.symbol_size()[0]
 
+    def by_height(self) -> int:
+        """The ^BY height a QR code is placed by (geometry.named_offset): the
+        one in force where it was read, or 1, which moves it nowhere."""
+        return max(1, self.total_height or 1)
+
     def text_height(self) -> int:
         """Dots the interpretation line occupies, including its gap."""
         if not self.show_text:
@@ -2249,6 +2254,10 @@ class BarcodeElement(DesignElement):
         entirely, so writing one would state a module width that is not the
         one being drawn.
         """
+        if self.symbology == 'qr' and self.typeset is None:
+            # What an ^FO's QR code is placed by, and nothing else of ^BY's:
+            # left out, it would be whatever the last label sent set it to
+            return f"^BY,,{self.by_height()}\n"
         if self.symbology not in symbologies.READS_BY:
             return ""
         width = max(1, self.module_width)
@@ -2264,7 +2273,15 @@ class BarcodeElement(DesignElement):
         # resolution and makes it the one element that cannot be rescaled.
         #
         # The height goes on the barcode command itself, which is why ^BY's
-        # own h is read but never written: there is nowhere for it to disagree.
+        # own h is read but not written: there is nowhere for it to disagree.
+        # A QR code is the exception, being placed by it.
+        if (self.symbology == 'qr' and self.typeset is None
+                and self.by_height() > 1
+                and min(geometry.typeset_point(self)) < 0):
+            # Dragged nearer the edge than the file's height leaves room for
+            nearer = copy.copy(self)
+            nearer.total_height = 1
+            return nearer.to_zpl(offset)
         placed = (self.series_zpl(offset) if self.in_series()
                   else self.origin_zpl(offset))
         preamble = placed + self._by_zpl() + self._font_zpl()
