@@ -436,7 +436,13 @@ class DesignCanvas(QWidget):
 
         if not reverse:
             draw_affordance()
+        self._draw_text_ink(painter, element, reverse)
+        if reverse:
+            draw_affordance()
 
+    def _draw_text_ink(self, painter, element, reverse):
+        """What prints of a line of text, a text field's or one of a bar
+        code's own (geometry.barcode_layout), where the element stands."""
         font_path = element.face(self.document.font_path)
         block = getattr(element, 'block', None)
         # ^FR: white glyphs drawn under a Difference composition invert
@@ -481,11 +487,7 @@ class DesignCanvas(QWidget):
                 self._draw_text_block(painter, element, font_path, block, reverse)
             else:
                 self._draw_text_directed(painter, element, font_path, reverse)
-            if reverse:
-                painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
             painter.restore()
-            if reverse:
-                draw_affordance()
             return
         if font_path:
             raster = to_qimage(
@@ -505,14 +507,7 @@ class DesignCanvas(QWidget):
             painter.restore()
         else:
             self._draw_text_fallback(painter, element, font_path, reverse)
-
-        if reverse:
-            painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
         painter.restore()
-
-        if reverse:
-            draw_affordance()
-
 
     def _draw_text_block(self, painter, element, font_path, block, reverse=False):
         """Wrap with a Qt face when the block cannot be rasterised.
@@ -854,8 +849,8 @@ class DesignCanvas(QWidget):
         scale = self._scale()
         if layout['error']:
             self._draw_barcode_placeholder(painter, layout, scale)
-        if layout['text']:
-            self._draw_barcode_text(painter, layout, reverse)
+        for piece in layout['texts']:
+            self._draw_text_ink(painter, piece, reverse)
         if reverse:
             painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
         painter.restore()
@@ -884,35 +879,6 @@ class DesignCanvas(QWidget):
         painter.drawLine(QLineF(x, y, x + w, y + h))
         painter.drawLine(QLineF(x + w, y, x, y + h))
         painter.restore()
-
-    def _draw_barcode_text(self, painter, layout, reverse=False):
-        """The interpretation line, in dots - not at a constant screen size.
-
-        It is what the printer puts under the bars, so it is measured and
-        drawn like any other text on the label.
-        """
-        text, font_height = layout['text'], max(1, int(layout['font'][1]))
-        font_path = layout['font_path'] or self.document.font_path
-        ink = (255, 255, 255, 255) if reverse else (0, 0, 0, 255)
-        raster = (to_qimage(textraster.raster(text, font_path, font_height, ink))
-                  if font_path else None)
-        if raster is not None:
-            painter.drawImage(
-                QPointF(geometry.barcode_text_x(layout, raster.width()),
-                        layout['text_y'] - textraster.headroom(font_height)),
-                raster)
-            return
-
-        font = QFont("sans-serif")
-        font.setPixelSize(font_height)
-        painter.setFont(font)
-        painter.setPen(QColor(255, 255, 255) if reverse else QColor(0, 0, 0))
-        metrics = QFontMetricsF(font)
-        painter.drawText(
-            QPointF(geometry.barcode_text_x(layout,
-                                            metrics.horizontalAdvance(text)),
-                    layout['text_y']
-                    + textraster.baseline_offset(font_height)), text)
 
     def _draw_image_element(self, painter, element, selected: bool):
         # Re-dithering a large photo costs ~100ms, so while a resize handle is

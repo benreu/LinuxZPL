@@ -725,7 +725,13 @@ class DesignCanvas(Gtk.DrawingArea):
 
         if not reverse:
             draw_affordance()
+        self._draw_text_ink(context, element, reverse)
+        if reverse:
+            draw_affordance()
 
+    def _draw_text_ink(self, context, element, reverse):
+        """What prints of a line of text, a text field's or one of a bar
+        code's own (geometry.barcode_layout), where the element stands."""
         # Draw text using PIL when there is a face to draw with - a font file,
         # or the one font 0 is drawn in - otherwise Cairo toy font
         # ^FR: white ink under an OPERATOR_DIFFERENCE invert whatever is
@@ -789,14 +795,7 @@ class DesignCanvas(Gtk.DrawingArea):
             context.move_to(0, 0)      # draw from here, not from a stale point
             context.show_text(shown)
             context.restore()
-
-        if reverse:
-            context.set_operator(cairo.OPERATOR_OVER)
         context.restore()
-
-        if reverse:
-            draw_affordance()
-
 
     def _draw_text_block(self, context, element, font_path, block):
         """Wrap with the Cairo toy font when the block cannot be rasterised.
@@ -1137,8 +1136,8 @@ class DesignCanvas(Gtk.DrawingArea):
         scale = self._scale()
         if layout['error']:
             self._draw_barcode_placeholder(context, layout, scale)
-        if layout['text']:
-            self._draw_barcode_text(context, layout, reverse)
+        for piece in layout['texts']:
+            self._draw_text_ink(context, piece, reverse)
         if reverse:
             context.set_operator(cairo.OPERATOR_OVER)
         context.restore()
@@ -1174,37 +1173,6 @@ class DesignCanvas(Gtk.DrawingArea):
         context.line_to(x, y + h)
         context.stroke()
         context.restore()
-
-    def _draw_barcode_text(self, context, layout, reverse=False):
-        """The interpretation line, in dots - not at a constant screen size.
-
-        It is what the printer puts under the bars, so it is measured and
-        drawn like any other text on the label.
-        """
-        text, font_height = layout['text'], max(1, int(layout['font'][1]))
-        font_path = layout['font_path'] or self.document.font_path
-        ink = (255, 255, 255, 255) if reverse else (0, 0, 0, 255)
-        pixbuf = (to_pixbuf(textraster.raster(text, font_path, font_height, ink))
-                  if font_path else None)
-        if pixbuf:
-            context.save()
-            context.translate(geometry.barcode_text_x(layout,
-                                                      pixbuf.get_width()),
-                              layout['text_y']
-                              - textraster.headroom(font_height))
-            Gdk.cairo_set_source_pixbuf(context, pixbuf, 0, 0)
-            context.paint()
-            context.restore()
-            return
-
-        context.set_source_rgb(*((1, 1, 1) if reverse else (0, 0, 0)))
-        context.select_font_face("sans-serif", 0, 0)
-        context.set_font_size(font_height)
-        extents = context.text_extents(text)
-        context.move_to(geometry.barcode_text_x(layout, extents.width),
-                        layout['text_y']
-                        + textraster.baseline_offset(font_height))
-        context.show_text(text)
 
     def _draw_image_element(self, context, element, selected: bool):
         """Draw an image element exactly as it will print (1-bit, dithered)."""

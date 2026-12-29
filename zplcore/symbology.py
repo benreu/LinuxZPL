@@ -486,10 +486,11 @@ class Spin:
 
 def _features(mode=False, ratio=False, check_digit=None, height=(1, 32000),
               module_width="Module Width", text=True, orientation=True,
-              control_chars=False):
+              control_chars=False, text_font=False):
     return {'mode': mode, 'ratio': ratio, 'check_digit': check_digit,
             'height': height, 'module_width': module_width, 'text': text,
-            'orientation': orientation, 'control_chars': control_chars}
+            'orientation': orientation, 'control_chars': control_chars,
+            'text_font': text_font}
 
 
 # Which of the dialog's own rows apply to a given symbology, and what to call
@@ -500,10 +501,12 @@ def _features(mode=False, ratio=False, check_digit=None, height=(1, 32000),
 # label (a matrix code calls it magnification) or None; `text` is False for a
 # symbology with no interpretation line and 'always' for one whose command
 # cannot switch it off; `orientation` is False for a command that cannot be
-# turned; and `control_chars` offers the buttons that write GS, RS and EOT
-# into the value, for a symbology whose data is built out of them.
+# turned; `control_chars` offers the buttons that write GS, RS and EOT into
+# the value, for a symbology whose data is built out of them; and `text_font`
+# is whether an ^A sets the line's font, which it does for Code 128 alone.
 BARCODE_FEATURES = {
-    'code128':          _features(mode=True, check_digit="UCC Check Digit"),
+    'code128':          _features(mode=True, check_digit="UCC Check Digit",
+                                  text_font=True),
     'code39':           _features(ratio=True, check_digit="Mod-43 Check Digit"),
     'ean13':            _features(),
     'interleaved2of5':  _features(ratio=True, check_digit="Mod-10 Check Digit"),

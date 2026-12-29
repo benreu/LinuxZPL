@@ -2111,7 +2111,8 @@ def barcode_form(element) -> EditorForm:
 
     font_spin = QSpinBox()
     font_spin.setRange(6, 200)
-    font_spin.setValue(int((element.font or element.DEFAULT_FONT)[1]))
+    font_spin.setValue(int(element.text_font()[1]))
+    font_spin.setObjectName("text_height")
     form.addRow("Text Height:", font_spin)
 
     check_combo = QComboBox()
@@ -2237,9 +2238,11 @@ def barcode_form(element) -> EditorForm:
         if features['module_width'] is not None:
             module_label.setText(features['module_width'] + ":")
         # ...and no interpretation line, so neither the line nor its font.
-        for widget in (text_combo, form.labelForField(text_combo),
-                       font_spin, form.labelForField(font_spin)):
+        for widget in (text_combo, form.labelForField(text_combo)):
             widget.setVisible(bool(features['text']))
+        # The printer sets every line but a Code 128's in a font of its own.
+        for widget in (font_spin, form.labelForField(font_spin)):
+            widget.setVisible(features['text_font'])
         # A MaxiCode has no orientation to set, and a message built out of
         # characters only the Insert buttons can write.
         for widget in (orientation_combo,
@@ -2253,6 +2256,7 @@ def barcode_form(element) -> EditorForm:
 
     symbology_combo.currentIndexChanged.connect(_update_visible_rows)
     _update_visible_rows()
+    asked = {'height': font_spin.value()}
 
     def _apply():
         element.symbology = symbology_combo.currentData()
@@ -2278,11 +2282,18 @@ def barcode_form(element) -> EditorForm:
         element.set_series_positions(_position_rows()
                                      if element.symbology in BARCODE_SERIES
                                      else [])
-        if element.show_text:
-            # With the line switched on, name the font it prints in rather than
-            # leaving it to whatever the printer happens to have selected.
+        if element.takes_font() and font_spin.value() != asked['height']:
+            # Only a height asked for names a font. One the label gave no ^A
+            # prints in the printer's own, which an edit of anything else has
+            # no business changing.
             code = element.font[0] if element.font else element.DEFAULT_FONT[0]
             element.font = (code, font_spin.value(), font_spin.value())
+        # The printer's own font goes by the module width, so the row keeps up
+        # with an edit of that. Filling it in is not an edit of it.
+        font_spin.blockSignals(True)
+        font_spin.setValue(int(element.text_font()[1]))
+        font_spin.blockSignals(False)
+        asked['height'] = font_spin.value()
         element.sync_box()
 
     return editor.finish(_apply)

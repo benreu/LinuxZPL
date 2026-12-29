@@ -1469,6 +1469,19 @@ class GraphicSymbolElement(DesignElement):
 DESIGNER_BAR_HEIGHT = 100
 
 
+class BarcodeText(TextElement):
+    """A run of a bar code's line of text, as the line of text it prints as:
+    drawn by whatever draws a text field, from (x, y) in the bar code's own
+    upright frame (BarcodeElement.text_pieces).
+
+    It is in the font the bar code gives it and no other. A font set for the
+    whole label is the text fields', which are written ^A@ with it.
+    """
+
+    def face(self, default_font_path: Optional[str] = None) -> Optional[str]:
+        return super().face(None)
+
+
 class BarcodeElement(DesignElement):
     """Barcode element for the designer, whichever symbology `symbology`
     names.
@@ -1507,8 +1520,7 @@ class BarcodeElement(DesignElement):
 
     # Dots between the bars and the interpretation line's cell, under the bars
     # and over them. Read off a 203 dpi printer, which kept to both whatever
-    # the font, its size, the module width and the symbology - but for the
-    # UPC/EAN family, whose digits it sets closer and between the guard bars.
+    # the font, its size, the module width and the symbology.
     TEXT_GAP_BELOW, TEXT_GAP_ABOVE = 6, 8
     # The font used for the interpretation line when the line is switched on
     # and the file named none
@@ -2052,28 +2064,89 @@ class BarcodeElement(DesignElement):
         one in force where it was read, or 1, which moves it nowhere."""
         return max(1, self.total_height or 1)
 
-    def text_height(self) -> int:
-        """Dots the interpretation line occupies, including its gap."""
-        if not self.show_text:
-            return 0
-        font = self.font or self.DEFAULT_FONT
-        return int(font[1]) + self.text_gap()
+    def takes_font(self) -> bool:
+        """Whether an ^A sets the font of the interpretation line. A 203 dpi
+        printer let it for Code 128 alone, and set every other symbology's in
+        a font of its own whatever ^A came before."""
+        return symbologies.BARCODE_FEATURES[self.symbology]['text_font']
 
-    def text_gap(self) -> int:
-        """Dots between the bars and the interpretation line."""
-        return self.TEXT_GAP_ABOVE if self.text_above else self.TEXT_GAP_BELOW
+    def text_font(self) -> tuple:
+        """The font the interpretation line prints in, as (code, height,
+        width): the ^A's, or the printer's own - font A magnified by the
+        module width, or font 0 at 40 dots for an Intelligent Mail barcode."""
+        module = max(1, self.module_width)
+        if self.takes_font():
+            if self.font:
+                return self.font
+            if self.mode == 'D':
+                # UCC case mode is not drawn as it prints, and nor is its line
+                return self.DEFAULT_FONT
+        if (self.symbology == 'postal'
+                and self._postal_kind() == 'intelligent_mail'):
+            return ('0', 40, max(10, 8 * module))
+        base_h, base_w = zpl_fonts.bitmap_size('A', self.dpi)
+        return ('A', base_h * module, base_w * module)
 
     def text_from_left(self) -> bool:
         """Whether the interpretation line starts at the bars' left edge,
         rather than being centred on them.
 
         A 203 dpi printer started a Code 128's there, however long it was,
-        once an ^A had named its font. It centred the line of one with no ^A,
-        and of one in UCC case mode, and every other symbology's, all of which
-        it set in a font of its own.
+        once an ^A had named its font, and an Intelligent Mail barcode's. It
+        centred the line of a Code 128 with no ^A, and of one in UCC case
+        mode, and every other symbology's.
         """
-        return (self.symbology == 'code128' and self.font is not None
-                and self.mode != 'D')
+        if self.symbology == 'postal':
+            return self._postal_kind() == 'intelligent_mail'
+        return self.takes_font() and bool(self.font) and self.mode != 'D'
+
+    def text_line(self) -> str:
+        """What the interpretation line says, as it prints."""
+        return self.encoded_value()
+
+    def _text_piece(self, text: str = '') -> BarcodeText:
+        code, height, width = self.text_font()
+        piece = BarcodeText(0, 0, text, int(height), int(width),
+                            font_code=code)
+        piece.font_family = "monospace"
+        if self.takes_font() and self.font:
+            piece.font_path = self.font_path
+        return piece
+
+    def text_space(self) -> tuple:
+        """(above, below): dots the element's box holds over and under the
+        bars, for the interpretation line and its gap."""
+        if not self.show_text:
+            return 0, 0
+        height = self._text_piece().cell(None, self.dpi).height
+        if self.text_above:
+            return height + self.TEXT_GAP_ABOVE, 0
+        return 0, height + self.TEXT_GAP_BELOW
+
+    def text_height(self) -> int:
+        """Dots of the box that are not the bars."""
+        return sum(self.text_space())
+
+    def text_pieces(self) -> list:
+        """The interpretation line as BarcodeText, each placed in the bar
+        code's own upright frame, whose top is the box's."""
+        if not self.show_text or self.in_series():
+            return []
+        above, _below = self.text_space()
+        run, stack = self.symbol_size()
+        piece = self._text_piece(self.text_line())
+        if not self.text_from_left():
+            piece.x = max(0, (run - self._text_run(piece)) // 2)
+        piece.y = 0 if self.text_above else above + stack + self.TEXT_GAP_BELOW
+        return [piece]
+
+    def _text_run(self, piece) -> int:
+        """A piece's width as the printer reckons it when centring one: each
+        character's cell with the gap after it, the last one's too."""
+        cell = piece.cell(None, self.dpi)
+        if cell.row_gap:
+            return len(piece.text) * (cell.width + cell.row_gap)
+        return piece.printed_width(dpi=self.dpi)
 
     def rotated(self) -> bool:
         """Whether the barcode is turned on its side."""
@@ -3317,10 +3390,9 @@ class Document:
     def add_barcode_element(self, at=None) -> BarcodeElement:
         offset = self._stagger(20)
         element = BarcodeElement(50 + offset, 250 + offset)
-        # Name the font its value prints in, as its editor does the first
-        # time it applies. Left unnamed, the printer prints the value in
-        # whatever font its ^CF last selected, while the canvas drew it in
-        # DEFAULT_FONT.
+        # Name the font its value prints in, so that it prints at a size the
+        # editor can set. Left unnamed, the printer sets the value in font A,
+        # at a size that goes by the module width.
         if element.show_text and element.font is None:
             element.font = element.DEFAULT_FONT
             element.sync_box()
@@ -4578,7 +4650,8 @@ class Document:
         cannot be uploaded - only reported as missing.
 
         A barcode that prints no line under it uses no font, whatever the ^A
-        before it names.
+        before it names, and nor does one whose line the printer sets in a
+        font of its own (BarcodeElement.takes_font).
         """
         def spec_for(element, name):
             return (getattr(element, 'printer_font_spec', None)
@@ -4587,7 +4660,8 @@ class Document:
         sources = {}
         for el in self.elements:
             name = getattr(el, 'printer_font_name', None)
-            if name and getattr(el, 'show_text', True):
+            if (name and getattr(el, 'show_text', True)
+                    and (el.element_type != 'barcode' or el.takes_font())):
                 sources.setdefault(spec_for(el, name),
                                    getattr(el, 'font_path', None))
         if self.printer_font_name:

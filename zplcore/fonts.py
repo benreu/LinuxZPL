@@ -115,6 +115,11 @@ def _bitmap_base(code: str, dpi: int = DEFAULT_DPI):
     return base_h, base_w, gap, baseline
 
 
+def bitmap_size(code: str, dpi: int = DEFAULT_DPI) -> Tuple[int, int]:
+    """A resident bitmap font's own (height, width), unmagnified."""
+    return _bitmap_base(code, dpi)[:2]
+
+
 def magnification(value, size) -> int:
     """The whole-number magnification a bitmap font is printed at for a size
     asked of it: the nearest, from 1 to 10. ^GS's symbols take it too

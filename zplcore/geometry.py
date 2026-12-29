@@ -119,9 +119,7 @@ def typeset_depth(element, font_path, dpi) -> int:
         return element.baseline_offset()
     if kind == 'barcode' and not element.in_series():
         # Down the bars' own frame, past a line of text above them
-        line = element.text_height()
-        return (frame_size(element)[1]
-                - (0 if element.text_above else line))
+        return frame_size(element)[1] - element.text_space()[1]
     return element.height
 
 
@@ -130,9 +128,8 @@ def symbol_box(element) -> tuple:
     from the footprint's top-left: all of it but the line of text, which a turn
     carries round to any side."""
     run, stack = frame_size(element)
-    line = element.text_height()
-    above = line if element.text_above else 0
-    return _turned_rects([(0, above, run, stack - line)], run, stack,
+    above, below = element.text_space()
+    return _turned_rects([(0, above, run, stack - above - below)], run, stack,
                          (element.orientation or 'N').upper())[0]
 
 
@@ -1343,6 +1340,9 @@ def barcode_layout(element) -> dict:
     rotated content back onto it. The footprint stays axis-aligned at every
     quarter turn, which is why nothing else here has to know about rotation.
 
+    `texts` is the line of text, as elements a canvas draws as it draws any
+    text field, in this frame.
+
     `rects` is the symbol itself, already offset to sit where the
     interpretation line leaves room for it - the one thing a canvas has to
     draw, whatever the symbology.
@@ -1356,15 +1356,13 @@ def barcode_layout(element) -> dict:
     if element.in_series():
         return _series_layout(element)
     run, stack = element.symbol_size()
-    text_h = element.text_height()
 
     facing = turn(element)
     angle, offset = facing['angle'], facing['offset']
 
     # The line goes above the symbol or below it, and the symbol moves down
     # to make room when it is above.
-    bars_y = text_h if (element.show_text and element.text_above) else 0
-    text_y = 0 if (element.show_text and element.text_above) else stack + element.text_gap()
+    bars_y, _below = element.text_space()
     # Built before the error is read, so the error is this build's
     rects = [(x, y + bars_y, w, h) for x, y, w, h in barcode_rects(element)]
 
@@ -1376,21 +1374,8 @@ def barcode_layout(element) -> dict:
         'bars': (0, bars_y, run, stack),
         'rects': rects,
         'error': element.symbol_error,
-        'text': element.encoded_value() if element.show_text else None,
-        'text_y': text_y,
-        'text_from_left': element.text_from_left(),
-        'font': element.font or element.DEFAULT_FONT,
-        'font_path': element.font_path,
+        'texts': element.text_pieces(),
     }
-
-
-def barcode_text_x(layout, width) -> float:
-    """Where a bar code's line of text `width` dots long starts, across its
-    bars: at their left edge, or centred on them - and from the left edge
-    either way when it is longer than they are, running on past the end."""
-    if layout['text_from_left']:
-        return 0
-    return max(0, (layout['run'] - width) / 2)
 
 
 def _turned_rects(rects, run: int, stack: int, orientation: str) -> list:
@@ -1426,9 +1411,5 @@ def _series_layout(element) -> dict:
         # series() has just built every piece, and said so if any failed or
         # there were more of them than origins
         'error': element.symbol_error,
-        'text': None,
-        'text_y': 0,
-        'text_from_left': False,
-        'font': element.font or element.DEFAULT_FONT,
-        'font_path': element.font_path,
+        'texts': [],
     }

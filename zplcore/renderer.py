@@ -166,7 +166,7 @@ class ZPLRenderer:
         self.current_font_orientation = self.default_orientation
         self.current_field_font_path = None
         # Whether the field has an ^A of its own. A bar code's line of text
-        # asks, since a printer pays ^CF no heed there.
+        # asks, since a printer pays ^CF no heed there
         self.current_font_named = False
 
     def _get_font(self, size: int,
@@ -216,35 +216,34 @@ class ZPLRenderer:
                    else getattr(self, 'ratio', 3.0)),
             dpi=self.dpi,
             origins=origins,
-            # None when no ^A named one, as the parser leaves it: which side
-            # the line starts from turns on it
-            font=(('0', self.current_font_size,
+            # None when no ^A named one, as the parser leaves it
+            font=((self.current_font_code, self.current_font_size,
                    self.current_font_width or self.current_font_size)
                   if self.current_font_named else None))
+        element.font_path = self.current_field_font_path
         if element.in_series():
             # Its origins were given on the label, so its box is wherever
             # they put it, whatever ^FO or ^FT came before.
             x, y = element.x, element.y
         layout = geometry.barcode_layout(element)
 
-        run = layout['run']
-        stack = layout['stack'] + element.text_height()
-        font, width = None, 0
-        if layout['text']:
-            font = self._get_font(max(1, int(layout['font'][1])))
-            try:
-                width = textraster.advance(self.draw, layout['text'], font)
-            except Exception:
-                width = len(layout['text']) * layout['font'][1] * 0.6
-        text_x = geometry.barcode_text_x(layout, width)
+        run = max(1, layout['run'])
+        stack = max(1, layout['stack'] + element.text_height())
+        texts = [(piece, drawn) for piece, drawn in
+                 ((piece, self._text_drawn(piece)) for piece in layout['texts'])
+                 if drawn is not None]
 
         # PIL cannot rotate what has not been drawn, so the symbol is drawn
         # into its own image and turned as a whole. The image is the ink alone,
-        # as the mask black is pasted through or ^FR inverts under, and as long
-        # as a line of text that runs on past the bars.
-        run = max(1, run)
-        panel_run = max(run, math.ceil(text_x + width))
-        panel = Image.new('L', (panel_run, max(1, stack)), 0)
+        # as the mask black is pasted through or ^FR inverts under, with room
+        # on every side of the box for text that runs on past it.
+        left = top = right = bottom = 0
+        for piece, (drawn, _run, _stack, _baseline, above) in texts:
+            left = max(left, -piece.x)
+            top = max(top, above - piece.y)
+            right = max(right, piece.x + drawn.width - run)
+            bottom = max(bottom, piece.y - above + drawn.height - stack)
+        panel = Image.new('L', (left + run + right, top + stack + bottom), 0)
         draw = ImageDraw.Draw(panel)
 
         # PIL's rectangle includes both corners, so a rect w dots wide is
@@ -252,12 +251,11 @@ class ZPLRenderer:
         # wider than it prints, which a one-dot module - a matrix symbology
         # at magnification 1 - would close up into a solid block.
         for rx, ry, rw, rh in layout['rects']:
-            draw.rectangle([(rx, ry), (rx + rw - 1, ry + rh - 1)], fill=255)
-
-        if font is not None:
-            draw.text((text_x, layout['text_y']
-                       + textraster.baseline_offset(layout['font'][1])),
-                      layout['text'], fill=255, font=font, anchor='ls')
+            draw.rectangle([(left + rx, top + ry),
+                            (left + rx + rw - 1, top + ry + rh - 1)], fill=255)
+        for piece, (drawn, _run, _stack, _baseline, above) in texts:
+            panel.paste(255, (left + piece.x, top + piece.y - above),
+                        drawn.getchannel('A'))
 
         if layout['angle']:
             panel = panel.rotate(-layout['angle'], expand=True)
@@ -272,11 +270,11 @@ class ZPLRenderer:
             x, y = x - dx, y - dy
         element.x, element.y = x, y
         self._advance(element, element.height)
-        # Upside down or reading upward, what runs on past the bars runs off
-        # the left of the box or the top of it
-        past = panel_run - run
-        pos = {180: (x - past, y), 270: (x, y - past)}.get(layout['angle'],
-                                                           (x, y))
+        # The box's corner in the turned image: whichever of its own sides the
+        # turn has brought round to the left and to the top
+        aside, over = {90: (bottom, left), 180: (right, bottom),
+                       270: (top, right)}.get(layout['angle'], (left, top))
+        pos = (x - aside, y - over)
         if self.current_reverse:
             # ^FR paints no background - it inverts whatever is already there
             # under the field's own bars and line of text.
@@ -377,21 +375,30 @@ class ZPLRenderer:
         70 and 560.
         """
         element = self._text_element(text)
-        if element.by_character(self.custom_font_path, self.dpi):
-            self._render_directed(element)
-            return
-        run = element.printed_width(self.custom_font_path)
-        size = max(1, self.current_font_size)
-        drawn = textraster.raster(text, self._text_face(element), size)
+        drawn = self._text_drawn(element)
         if drawn is None:
-            self._draw_faceless(element, size)
+            self._draw_faceless(element, element.cell(self.custom_font_path,
+                                                      self.dpi).height)
             return
+        self._place_text(element, *drawn[:4])
+
+    def _text_drawn(self, element: TextElement):
+        """An upright line of text as (image, run, stack, baseline, rows the
+        image has above its frame), or None with no face at all to draw in.
+        One spelling for a text field and a bar code's own line."""
+        if element.by_character(self.custom_font_path, self.dpi):
+            return self._directed_drawn(element)
+        run = element.printed_width(self.custom_font_path)
+        size = max(1, element.font_height)
+        drawn = textraster.raster(element.text, self._text_face(element), size)
+        if drawn is None:
+            return None
         drawn = drawn.crop((textraster.MARGIN, 0,
                             drawn.width - textraster.MARGIN, drawn.height))
         if run != drawn.width:
             drawn = drawn.resize((max(1, run), drawn.height), Image.LANCZOS)
-        self._place_text(element, drawn, run, size,
-                         textraster.baseline_offset(size))
+        return (drawn, run, size, textraster.baseline_offset(size),
+                textraster.headroom(size))
 
     def _draw_faceless(self, element: TextElement, size: int):
         """No face at all to draw with: the characters still print, in the
@@ -420,10 +427,10 @@ class ZPLRenderer:
         its ^A's - as parser._build_text reads it."""
         return self.current_block_turn or self.current_font_orientation
 
-    def _render_directed(self, element: TextElement):
-        """A field laid out a character at a time - by ^FP, in a bitmap
-        font's cells, or in font 0 - by the layout both canvases draw, and
-        placed by the anchor the parser reads its ^FO with.
+    def _directed_drawn(self, element: TextElement):
+        """_text_drawn for a line laid out a character at a time - by ^FP, in
+        a bitmap font's cells, or in font 0 - by the layout both canvases
+        draw.
 
         Laid out by the metrics the parser's element was sized by - a bitmap
         font's cells, a face, or the fixed-width estimate for a field with
@@ -437,10 +444,9 @@ class ZPLRenderer:
             element.direction, cell.spacing(element.direction),
             measure=measure, baseline=baseline)
         if drawn is None:
-            self._draw_faceless(element, cell.height)
-            return
+            return None
         element.ends = ends
-        self._place_text(element, drawn, run, stack, baseline)
+        return drawn, run, stack, baseline, textraster.headroom(cell.height)
 
     def _render_block(self, text: str):
         """Draw text wrapped into the ^FB or ^TB block, so the preview matches.
@@ -458,7 +464,7 @@ class ZPLRenderer:
         element.block = block
         font_path = self._text_face(element)
         # Wrapped by the metrics the parser sized the block by, as
-        # _render_directed lays a line out: a bitmap font's cells, a face,
+        # _directed_drawn lays a line out: a bitmap font's cells, a face,
         # or the fixed-width estimate for a field with none. Wrapping by
         # DejaVu Sans, which draws a field with no face, instead broke a
         # font-less block's lines somewhere the canvas did not.

@@ -1215,7 +1215,9 @@ def barcode_form(window, content, element) -> EditorForm:
     text_row, _text_label = make_row("Value Text:", text_combo,
                                      tip='value_text')
 
-    font_spin = make_spin(int((element.font or element.DEFAULT_FONT)[1]), 6, 200)
+    font_spin = make_spin(int(element.text_font()[1]), 6, 200)
+    font_spin.set_name("text_height")
+    asked = {'height': int(font_spin.get_value())}
     text_height_row, _font_label = make_row("Text Height:", font_spin)
 
     check_combo, check_codes = make_combo(model.BARCODE_CHECK_DIGIT,
@@ -1341,7 +1343,8 @@ def barcode_form(window, content, element) -> EditorForm:
         orientation_row.set_visible(features['orientation'])
         control_row.set_visible(features['control_chars'])
         positions_row.set_visible(chosen in model.BARCODE_SERIES)
-        text_height_row.set_visible(bool(features['text']))
+        # The printer sets every line but a Code 128's in a font of its own.
+        text_height_row.set_visible(features['text_font'])
         wanted = [attribute for attribute, _l, _c
                   in model.BARCODE_PARAMETERS.get(chosen, ())]
         for attribute, extra in extra_rows.items():
@@ -1378,13 +1381,18 @@ def barcode_form(window, content, element) -> EditorForm:
         element.set_series_positions(
             position_rows()
             if element.symbology in model.BARCODE_SERIES else [])
-        if element.show_text:
-            # With the line switched on, name the font it prints in
-            # rather than leaving it to whatever the printer has
-            # selected.
+        size = int(font_spin.get_value())
+        if element.takes_font() and size != asked['height']:
+            # Only a height asked for names a font. One the label gave
+            # no ^A prints in the printer's own, which an edit of
+            # anything else has no business changing.
             code = (element.font or element.DEFAULT_FONT)[0]
-            size = int(font_spin.get_value())
             element.font = (code, size, size)
+        # The printer's own font goes by the module width, so the row
+        # keeps up with an edit of that
+        with editor.muted():
+            font_spin.set_value(int(element.text_font()[1]))
+        asked['height'] = int(font_spin.get_value())
         element.sync_box()
 
     # _open_editor's own show_all() would otherwise re-show every row
