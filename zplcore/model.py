@@ -1518,6 +1518,14 @@ class BarcodeElement(DesignElement):
         # (code, height, width). It sets the interpretation line, so losing
         # it would change the label even though no text element uses it.
         self.font = tuple(font) if font else None
+        # When that font is a downloaded one (code '@'): its printer name, the
+        # path ^A@ gave it, written back as it came, and its file on this
+        # machine if there is one. Named as TextElement names them, so what
+        # asks an element for its font - the check before printing, the names
+        # a new font may not take - is answered alike.
+        self.printer_font_name: Optional[str] = None
+        self.printer_font_spec: Optional[str] = None
+        self.font_path: Optional[str] = None
         self.element_type = 'barcode'
 
         # The trailing options, by name, in the canonical (show, above,
@@ -2157,7 +2165,10 @@ class BarcodeElement(DesignElement):
         if not self.font:
             return ""
         code, height, width = self.font
-        return f"^A{code}N,{height},{width}\n"
+        # Without its path, ^A@ is whatever font the last one named
+        path = (f",{self.printer_font_spec}"
+                if code == '@' and self.printer_font_spec else "")
+        return f"^A{code}N,{height},{width}{path}\n"
 
     def _by_zpl(self) -> str:
         """^BY, with the ratio only when it is not ZPL's default.
@@ -4477,6 +4488,9 @@ class Document:
 
         A font loaded from a .zpl has no local file, so its value is None and it
         cannot be uploaded - only reported as missing.
+
+        A barcode that prints no line under it uses no font, whatever the ^A
+        before it names.
         """
         def spec_for(element, name):
             return (getattr(element, 'printer_font_spec', None)
@@ -4485,7 +4499,7 @@ class Document:
         sources = {}
         for el in self.elements:
             name = getattr(el, 'printer_font_name', None)
-            if name:
+            if name and getattr(el, 'show_text', True):
                 sources.setdefault(spec_for(el, name),
                                    getattr(el, 'font_path', None))
         if self.printer_font_name:
