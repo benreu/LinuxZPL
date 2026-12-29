@@ -2534,7 +2534,7 @@ check("the symbol carries the check digit either way; the line may not",
 check("Plessey's check is eight bits, shown as two hex digits when asked",
       len(zpl_plessey.check_bits('1234')) == 8
       and BarcodeElement(0, 0, 60, '1234', symbology='plessey',
-                         options=('Y', 'N', 'Y')).encoded_value() == '12340B',
+                         options=('Y', 'N', 'Y')).encoded_value() == '12340D',
       BarcodeElement(0, 0, 60, '1234', symbology='plessey',
                      options=('Y', 'N', 'Y')).encoded_value())
 
@@ -12883,7 +12883,12 @@ _OWN_FONT = {
 _OWN_FONT.update({
     'a Code 39': ('^B3N,N,40,Y,N', 'AB1', '*AB1*', (24, 49, 73, 98)),
     'a Code 39 with its check digit': ('^B3N,Y,40,Y,N', 'AB1', '*AB1M*',
-                                       (29, 59, 88, 118))})
+                                       (29, 59, 88, 118)),
+    # A box either side, and for a Code 11 a triangle
+    'a Code 93': ('^BAN,40,Y,N,N', 'AB1', '\u25a1AB1\u25a1', (17, 34, 51, 68)),
+    'a Code 93 with its check characters': (
+        '^BAN,40,Y,N,Y', 'AB1', '\u25a1AB16Y\u25a1', (11, 22, 33, 44)),
+    'a Codabar': ('^BKN,N,40,Y,N,A,B', '1234', 'A1234B', (19, 39, 58, 78))})
 
 def _line_of(element):
     """A bar code's line, each run of it as (text, font, height, width, x and
@@ -12913,6 +12918,8 @@ for _what, (_command, _data, _text, _starts) in _OWN_FONT.items():
             if _got != ([(_text, 'A', 9 * _module, 5 * _module, _x, 46)],
                         40 + 6 + 9 * _module):
                 _off.append((_module, _font, _got))
+        if '\u25a1' in _text:
+            continue    # a screen face's box hangs below its letters' feet
         # Drawn in those cells, on the font's own baseline 7 rows down them
         for _box in _line_drawn(_el, _field, (100, 100)):
             _end = _x + (len(_text) * 6 - 1) * _module
@@ -12923,8 +12930,9 @@ for _what, (_command, _data, _text, _starts) in _OWN_FONT.items():
                 _drawn_off.append((_module, _box, (_x, _end)))
     check(f"the line of {_what} is the size and in the place it printed, "
           "whatever ^A comes before it", not _off, _off)
-    check(f"and the preview and the Qt canvas draw {_what}'s there",
-          not _drawn_off, _drawn_off)
+    if '\u25a1' not in _text:
+        check(f"and the preview and the Qt canvas draw {_what}'s there",
+              not _drawn_off, _drawn_off)
 
 # A Code 39 took capitals for lower case, and left out what it has no pattern
 # for, a * of the data's own too: these all printed the same 79 dots of bars
@@ -12940,6 +12948,32 @@ _got = {_data: (_el.symbol_size()[0], [run[0] for run in _line_of(_el)])
 check("and a LOGMARS's line has none",
       _got == {'ab1': (95, ['AB1M']), '*AB1*': (95, ['AB1M']),
                'A*B': (79, ['ABL'])}, _got)
+
+# What the rest said, for as much of the data as they carry
+_got = {field: _line_of(_barcode_of(f"^FO20,20^BY2{field}^FS"))[0][0]
+        for field in (
+            '^B1N,N,40,Y,N^FD1234', '^B1N,Y,40,Y,N^FD1234',
+            '^B1N,N,40,Y,N^FD12-34', '^BKN,N,40,Y,N,C,D^FD12-34',
+            '^BKN,N,40,Y,N^FDA1234B', '^BKN,N,40,Y,N,X,Z^FD1234',
+            '^BAN,40,Y,N,N^FDab1', '^BPN,Y,40,Y,N^FD12AB',
+            '^BPN,Y,40,Y,N^FD1234', '^BPN,N,40,Y,N^FDxy12z',
+            '^BZN,40,Y,N,0^FD12345', '^BZN,40,Y,N,0^FD12345-6789',
+            '^B5N,40,Y,N^FD12345678901',
+            '^BZN,40,Y,N,3^FD01234567094987654321',
+            '^BZN,40,Y,N,3^FD01234987654321123456',
+            '^BZN,40,Y,N,3^FD0123498765432112345612345',
+            '^BZN,40,Y,N,3^FD01234567094987654321123456789',
+            '^BZN,40,Y,N,3^FD0123456709498765432112345678901')}
+check("a bar code's line has the characters it printed with, no more and no "
+      "fewer",
+      list(_got.values()) == [
+          '\u25b3123496\u25b3', '\u25b312349\u25b3', '\u25b312-3495\u25b3',
+          'C12-34D', 'A1234A', 'A1234A', '\u25a1AB1\u25a1', '12AB8C', '12340D',
+          '12', '12345', '123456789', '12345678901',
+          '01 234 567094 987654321', '01 234 987654321 123456',
+          '01 234 987654321 123456 12345',
+          '01 234 567094 987654321 12345 6789',
+          '01 234 567094 987654321 12345 6789 01'], _got)
 
 # Above the bars: the same line, its cell's foot 8 dots over them
 _el = _barcode_of("^FO100,100^BY2^B2N,40,Y,Y,N^FD1234^FS")
