@@ -27,6 +27,7 @@ from zplcore import connection as zpl_connection
 from zplcore import printer_io
 from zplcore.connection import Connection
 from zplcore.embedding import DocumentHandler
+from zplcore.history import History, UndoEntry
 from zplcore import view as zpl_view
 from zplcore import workflow
 from zplcore import graphic_symbols
@@ -75,7 +76,6 @@ ALIGN_ITEMS = (
     ('bottom', "Align &Bottom"),
 )
 
-UNDO_LIMIT = 50
 DEFAULT_ADDRESS = "192.168.50.21"
 DEFAULT_PORT = 9100
 DEFAULT_LABEL_INCHES = (4.0, 6.0)
@@ -217,9 +217,7 @@ class ZPLDesignerWindow(QMainWindow):
         self.statusBar().showMessage("Ready")
         self._show_rulers()
 
-        self._undo_stack = []
-        self._redo_stack = []
-        self._current_snapshot = self.document.snapshot()
+        self._history = History(self.document.snapshot())
         self._update_undo_actions()
 
     def _restore_docks(self):
@@ -916,19 +914,34 @@ class ZPLDesignerWindow(QMainWindow):
         doc = self.document
         places = [doc.elements.index(el) for el in doc.selection
                   if el in doc.elements]
-        doc.restore(self._current_snapshot)
+        doc.restore(self._history.current.snapshot)
         doc.selection = [doc.elements[i] for i in places if i < len(doc.elements)]
         self.canvas._sync_size()
         self.canvas.update()
 
+    @property
+    def history(self) -> History:
+        """The label's undo history (zplcore/history.py)."""
+        return self._history
+
+    @property
+    def _undo_stack(self):
+        return self._history.undo
+
+    @property
+    def _redo_stack(self):
+        return self._history.redo
+
     def _record_change(self):
         """Record one undo entry and mark the document unsaved."""
+        entry = UndoEntry()
+        self._document_handler.recording(entry)
         self.unsaved_changes = True
-        # the snapshot standing before this change is what undo goes back to
-        self._undo_stack.append(self._current_snapshot)
-        del self._undo_stack[:-UNDO_LIMIT]
-        self._redo_stack.clear()
-        self._current_snapshot = self.document.snapshot()
+        # the handler may have changed the document, its size included
+        self.canvas._sync_size()
+        self.canvas.update()
+        entry.snapshot = self.document.snapshot()
+        self._history.record(entry)
         self._update_undo_actions()
         self.update_title()
 
@@ -939,9 +952,7 @@ class ZPLDesignerWindow(QMainWindow):
         self.canvas.finish_nudge()
         if not self._undo_stack:
             return
-        self._redo_stack.append(self._current_snapshot)
-        self._current_snapshot = self._undo_stack.pop()
-        self._apply_snapshot(self._current_snapshot)
+        self._apply_entry(self._history.step_back())
         self.update_status("Undo")
 
     def on_redo(self):
@@ -951,10 +962,14 @@ class ZPLDesignerWindow(QMainWindow):
         self.canvas.finish_nudge()
         if not self._redo_stack:
             return
-        self._undo_stack.append(self._current_snapshot)
-        self._current_snapshot = self._redo_stack.pop()
-        self._apply_snapshot(self._current_snapshot)
+        self._apply_entry(self._history.step_forward())
         self.update_status("Redo")
+
+    def _apply_entry(self, entry):
+        """What undo and redo do with the entry they have come to."""
+        self._apply_snapshot(entry.snapshot)
+        self._document_handler.restored(entry)
+        self.update_title()
 
     def _apply_snapshot(self, snapshot):
         self.document.restore(snapshot)
@@ -967,10 +982,30 @@ class ZPLDesignerWindow(QMainWindow):
     def _reset_history(self):
         """Start a fresh history, so it never spans a file load."""
         self.properties.document_changed()
-        self._undo_stack = []
-        self._redo_stack = []
-        self._current_snapshot = self.document.snapshot()
+        self._history = History(self.document.snapshot())
         self._update_undo_actions()
+        self._document_handler.history_started(self._history.current)
+
+    def show_document(self, document, history=None):
+        """Put another document of the same label on the canvas - the label
+        drawn for another resolution, say - with `history` (a
+        zplcore.history.History) for its undo and redo, or a fresh one.
+
+        It is not a label being opened: the file name, the unsaved flag, Open
+        Recent and the printer's resolution stay as they are, and the
+        document handler is not told. An edit still pending is recorded for
+        the document being replaced first.
+        """
+        self.properties.finish_edit()
+        self.canvas.finish_nudge()
+        document.font_device = self.printer_font_device
+        self.canvas.set_document(document)
+        self._history = (history if history is not None
+                         else History(document.snapshot()))
+        self._register_label_fonts()
+        self.properties.document_changed()
+        self._update_undo_actions()
+        self.update_title()
 
     def _update_undo_actions(self):
         """Enable the undo and redo controls only when they would do something."""

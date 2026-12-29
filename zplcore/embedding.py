@@ -5,9 +5,9 @@ the answers it may give in the window's place.
 Either frontend's window takes one with set_document_handler(): a program
 that keeps labels somewhere other than files - a database, say - learns when
 one is opened, saved or edited, names it in the title bar, asks its own
-question before unsaved work is lost, and chooses which file a picture
-added to the label comes from. Subclass DocumentHandler and override
-what is needed; every default leaves the window doing what the standalone
+question before unsaved work is lost, chooses which file a picture added to
+the label comes from, and keeps state of its own beside each undo entry.
+Subclass DocumentHandler and override what is needed; every default leaves the window doing what the standalone
 designer does, so a window with no handler and one with a bare
 DocumentHandler behave alike.
 
@@ -62,3 +62,22 @@ class DocumentHandler:
         a JPEG or PNG (^FXDESIGNER_PATH) unless it is cropped, and never a
         PDF's, so a handler may leave PDFs alone (pdfpage.is_pdf)."""
         return path
+
+    # The undo history. Each `entry` is a zplcore.history.UndoEntry, the same
+    # object whenever the window comes back to that state of the label.
+
+    def recording(self, entry):
+        """A change to the label is about to be recorded as `entry`. Its
+        snapshot is taken after this returns, so whatever is done to the
+        document here is part of it, and undone and redone with it. Not the
+        place for show_document(): the entry is half made."""
+
+    def restored(self, entry):
+        """Undo or redo has just put the label back as `entry` left it. The
+        title is read again after it returns."""
+
+    def history_started(self, entry):
+        """The history has started afresh, with the label as it stands as
+        `entry`: File > New, or a label loaded, just before opened(). A
+        handler set on a window already open finds that window's entry in
+        window.history.current."""

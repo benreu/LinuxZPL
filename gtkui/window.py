@@ -34,6 +34,7 @@ from zplcore import view as zpl_view
 from zplcore import workflow
 from zplcore.connection import Connection, PortProblem
 from zplcore.embedding import DocumentHandler
+from zplcore.history import UNDO_LIMIT, History, UndoEntry
 from zplcore import graphic_symbols
 from zplcore.model import STORED_GRAPHIC_DEVICES, Document
 from zplcore.print_settings import AsWritten, PrintSettings
@@ -1771,9 +1772,7 @@ class ZPLViewerWindow(Gtk.Window):
         self.add_symbol_button.get_popup().connect("show", self.properties.finish_edit)
 
         # Edit history: snapshots older than the current state, and newer ones
-        self._undo_stack = []
-        self._redo_stack = []
-        self._current_snapshot = self.design_canvas.snapshot()
+        self._history = History(self.design_canvas.snapshot())
         self._update_undo_actions()
         
         # Create a viewport for the canvas
@@ -4661,7 +4660,7 @@ class ZPLViewerWindow(Gtk.Window):
         message = f"Label size set to {width}x{height}"
         self.update_status(f"{message} - {note}" if note else message)
     
-    UNDO_LIMIT = 50
+    UNDO_LIMIT = UNDO_LIMIT
 
     def on_canvas_changed(self):
         """A change made anywhere but the Properties panel: record it, and
@@ -4685,20 +4684,37 @@ class ZPLViewerWindow(Gtk.Window):
         doc = self.design_canvas.document
         places = [doc.elements.index(el) for el in doc.selection
                   if el in doc.elements]
-        self.design_canvas.restore(self._current_snapshot)
+        self.design_canvas.restore(self._history.current.snapshot)
         doc = self.design_canvas.document
         doc.selection = [doc.elements[i] for i in places if i < len(doc.elements)]
         self.design_canvas.sync_size()
         self.design_canvas.queue_draw()
 
+    @property
+    def history(self) -> History:
+        """The label's undo history (zplcore/history.py)."""
+        return self._history
+
+    @property
+    def _undo_stack(self):
+        return self._history.undo
+
+    @property
+    def _redo_stack(self):
+        return self._history.redo
+
     def _record_change(self):
         """Record one undo entry and mark the document unsaved."""
+        entry = UndoEntry()
+        self._document_handler.recording(entry)
         self.unsaved_changes = True
-        # the snapshot standing before this change is what undo goes back to
-        self._undo_stack.append(self._current_snapshot)
-        del self._undo_stack[:-self.UNDO_LIMIT]
-        self._redo_stack.clear()
-        self._current_snapshot = self.design_canvas.snapshot()
+        # the handler may have changed the document, its size included
+        self.label_width = self.design_canvas.label_width
+        self.label_height = self.design_canvas.label_height
+        self.design_canvas.sync_size()
+        self.design_canvas.queue_draw()
+        entry.snapshot = self.design_canvas.snapshot()
+        self._history.record(entry)
         self._update_undo_actions()
         self.update_title()
 
@@ -4710,9 +4726,7 @@ class ZPLViewerWindow(Gtk.Window):
         self.design_canvas.finish_nudge()
         if not self._undo_stack:
             return
-        self._redo_stack.append(self._current_snapshot)
-        self._current_snapshot = self._undo_stack.pop()
-        self._apply_snapshot(self._current_snapshot)
+        self._apply_entry(self._history.step_back())
         self.update_status("Undo")
 
     def on_redo(self, widget=None):
@@ -4723,10 +4737,14 @@ class ZPLViewerWindow(Gtk.Window):
         self.design_canvas.finish_nudge()
         if not self._redo_stack:
             return
-        self._undo_stack.append(self._current_snapshot)
-        self._current_snapshot = self._redo_stack.pop()
-        self._apply_snapshot(self._current_snapshot)
+        self._apply_entry(self._history.step_forward())
         self.update_status("Redo")
+
+    def _apply_entry(self, entry):
+        """What undo and redo do with the entry they have come to."""
+        self._apply_snapshot(entry.snapshot)
+        self._document_handler.restored(entry)
+        self.update_title()
 
     def _apply_snapshot(self, snapshot):
         """Put the canvas back to `snapshot` and follow it with the label size."""
@@ -4743,10 +4761,33 @@ class ZPLViewerWindow(Gtk.Window):
         """Start a fresh history, so it never spans a file load."""
         self._close_element_editors()
         self.properties.document_changed()
-        self._undo_stack = []
-        self._redo_stack = []
-        self._current_snapshot = self.design_canvas.snapshot()
+        self._history = History(self.design_canvas.snapshot())
         self._update_undo_actions()
+        self._document_handler.history_started(self._history.current)
+
+    def show_document(self, document, history=None):
+        """Put another document of the same label on the canvas - the label
+        drawn for another resolution, say - with `history` (a
+        zplcore.history.History) for its undo and redo, or a fresh one.
+
+        It is not a label being opened: the file name, the unsaved flag, Open
+        Recent and the printer's resolution stay as they are, and the
+        document handler is not told. An edit still pending is recorded for
+        the document being replaced first.
+        """
+        self.properties.finish_edit()
+        self.design_canvas.finish_nudge()
+        self._close_element_editors()
+        document.font_device = self.printer_font_device
+        self.design_canvas.set_document(document)
+        self.design_canvas.queue_draw()
+        self.label_width = document.label_width
+        self.label_height = document.label_height
+        self._history = (history if history is not None
+                         else History(document.snapshot()))
+        self.properties.document_changed()
+        self._update_undo_actions()
+        self.update_title()
 
     def _update_undo_actions(self):
         """Enable the undo and redo controls only when they would do something."""
