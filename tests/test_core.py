@@ -4147,6 +4147,75 @@ if _bf_mono:
 else:
     print("SKIPPED: DejaVu Sans Mono is not installed")
 
+# --- text in a downloaded font that is not installed --------------------------
+# Its letters' widths are not known here. A full font width each, the rule font
+# F's fixed cells were given first, made it about twice as wide as any
+# proportional font is, and a resize by its box wrote half the width needed. It
+# is measured in DejaVu Sans instead, which is also what draws it.
+def _mf_open(fields):
+    opened = zpl_parser.parse_zpl('^XA^PW812^LL400' + fields + '^XZ')[0]
+    return opened, opened.elements[0]
+
+_mf_doc, _mf = _mf_open('^FO20,20^A@N,60,60,E:NOSUCHXX.TTF^FDIllinois 111^FS')
+_mf_like = TextElement(20, 20, 'Illinois 111', 60, 60)
+_mf_like.font_path = FONT
+check("text in a font not installed is as wide as DejaVu Sans makes it",
+      _mf.width == _mf_like.printed_width() < 12 * 60 / 2 + 1, _mf.width)
+check("and is resized by that font's widths",
+      _mf.font_width_for(400) == _mf_like.font_width_for(400),
+      (_mf.font_width_for(400), _mf_like.font_width_for(400)))
+check("the stand-in is not taken for the font: it is still reported missing",
+      _mf.font_path is None and _mf_doc.font_sources() == {'E:NOSUCHXX.TTF': None}
+      and '^A@N,60,60,E:NOSUCHXX.TTF' in _mf_doc.to_zpl(),
+      (_mf.font_path, _mf_doc.font_sources()))
+_mf_right = _mf_open('^FO700,20,1^A@N,60,60,E:NOSUCHXX.TTF^FDIllinois 111^FS')[1]
+check("justified right, it ends where the ^FO says",
+      _mf_right.x + _mf_right.width == 700, (_mf_right.x, _mf_right.width))
+_mf_block, _mf_in = _mf_open('^FO20,20^A@N,60,60,E:NOSUCHXX.TTF^FB400,4,0,L,0'
+                             '^FDIllinois 111^FS')
+check("in a block, it wraps by those widths too",
+      _mf_block.block_lines(_mf_in) == ['Illinois 111'],
+      _mf_block.block_lines(_mf_in))
+_mf_real = zpl_fonts.missing_face
+zpl_fonts.missing_face = lambda: None
+try:
+    check("with no DejaVu Sans either, the estimate is a font width a character",
+          _mf.printed_width() == 12 * 60, _mf.printed_width())
+finally:
+    zpl_fonts.missing_face = _mf_real
+
+check("the Font row names the font, or says it is not installed",
+      [zpl_fonts.font_row_text(*a) for a in (
+          (None, None, None, None), (None, None, None, 'DejaVu Sans'),
+          (None, None, 'NOSUCHXX', 'DejaVu Sans'),
+          (FONT, 'DejaVu Sans', 'DEJAVUSA', None), (FONT, None, 'DEJAVUSA', None))]
+      == ['Default', 'Default (DejaVu Sans)', 'NOSUCHXX (not installed)',
+          'DejaVu Sans', Path(FONT).stem])
+
+# Clear went by the font's file, so it did nothing with no file to compare; and
+# with one it left an ^A@ naming no font, which prints in the last one named.
+def _mf_clear(document, element):
+    form = qt_dialogs.text_form(element, document)
+    shown = [label.text() for label in form.body.findChildren(_QLabel)]
+    next(b for b in form.body.findChildren(_QPushButton)
+         if b.text() == "Clear").click()
+    form.apply()
+    return shown, [w for w in document.to_zpl().split() if w.startswith('^A')]
+
+from PySide2.QtWidgets import QLabel as _QLabel
+_mf_shown, _mf_cleared = _mf_clear(_mf_doc, _mf)
+check("Qt: the Font row shows a missing font's name",
+      'NOSUCHXX (not installed)' in _mf_shown, _mf_shown)
+check("Qt: Clear puts a field in a missing font back in font F",
+      _mf_cleared == ['^AFN,60,60'], _mf_cleared)
+_mf_cleared = _mf_clear(*_mf_open('^FO20,20^A@N,60,60,E:DEJAVUSA.TTF^FDx^FS'))[1]
+check("Qt: and one in an installed font, rather than an ^A@ naming none",
+      _mf_cleared == ['^AFN,60,60'], _mf_cleared)
+_mf_same = _mf_open('^FO20,20^A@N,60,60,E:NOSUCHXX.TTF^FDx^FS')
+qt_dialogs.text_form(_mf_same[1], _mf_same[0]).apply()
+check("Qt: applying the rows without Clear keeps the missing font",
+      '^A@N,60,60,E:NOSUCHXX.TTF' in _mf_same[0].to_zpl(), _mf_same[0].to_zpl())
+
 # --- every symbology reaches the canvas as plain rectangles ------------------
 
 # The preview and both canvases draw `rects` and nothing else, so a symbology
@@ -9030,13 +9099,18 @@ check("and registers nothing by it", _da_bare.font_registry == {},
       _da_bare.font_registry)
 
 _da_missing = ZPLRenderer(900, 120).render(_da_zpl('NOSUCHXX'))
-check("a font that is not installed is still drawn, in the substitute",
-      _da_ink(_da_missing) is not None
-      and _da_missing.tobytes() != _da_want.tobytes(), _da_ink(_da_missing))
+check("a font that is not installed is drawn in DejaVu Sans, at its width",
+      _da_missing.tobytes() == _da_want.tobytes(),
+      (_da_ink(_da_missing), _da_ink(_da_want)))
 _da_other = ZPLRenderer(900, 120)
+if _bf_mono:
+    _da_registered.register_font('MONO', _bf_mono)
+    _da_other.register_font('NOSUCHXX', _bf_mono)
+    check("and in the file registered for its name, when there is one",
+          _da_other.render(_da_zpl('NOSUCHXX')).tobytes()
+          == _da_registered.render(_da_zpl('MONO')).tobytes()
+          != _da_want.tobytes())
 _da_other.register_font('NOSUCHXX', FONT)
-check("and in the file registered for its name, when there is one",
-      _da_other.render(_da_zpl('NOSUCHXX')).tobytes() == _da_want.tobytes())
 
 # The names are looked up once a label, and again for the next one, so a name
 # font_names.ini comes to give is not held to what it was before

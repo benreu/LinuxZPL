@@ -2992,6 +2992,32 @@ check("clearing the font is a change, though no input shows it",
       ff_heard == ['text'], ff_heard)
 document.elements.remove(ff_text)
 
+# A font that is not installed is named in the Font row, and Clear takes it, or
+# an installed one, back to font F rather than to an ^A@ naming none.
+def _mf_clear(name):
+    mf_text = zpl_parser.parse_zpl(
+        f"^XA^FO20,20^A@N,60,60,E:{name}.TTF^FDx^FS^XZ")[0].elements[0]
+    document.elements.append(mf_text)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    form = gtk_editors.text_form(window, box, mf_text)
+    shown = [w.get_text() for w in _find_all(box, Gtk.Label)]
+    form.apply()
+    kept = mf_text.to_zpl()
+    next(b for b in _find_all(box, Gtk.Button)
+         if b.get_label() == "Clear").clicked()
+    form.apply()
+    document.elements.remove(mf_text)
+    return shown, kept, mf_text.to_zpl()
+
+mf_shown, mf_kept, mf_cleared = _mf_clear('NOSUCHXX')
+check("GTK: the Font row shows a missing font's name",
+      'NOSUCHXX (not installed)' in mf_shown, mf_shown)
+check("GTK: which stays until Clear, and is then font F",
+      '^A@N,60,60,E:NOSUCHXX.TTF' in mf_kept and '^AFN,60,60' in mf_cleared,
+      (mf_kept, mf_cleared))
+check("GTK: as an installed one is",
+      '^AFN,60,60' in _mf_clear('DEJAVUSA')[2], _mf_clear('DEJAVUSA')[2])
+
 # Typing past the bottom of a wrapped block shrinks its font, and the rows
 # show the size it went to. Font 0, since font F's smallest cell is 26.
 from zplcore.model import FieldBlock as _ShBlock
