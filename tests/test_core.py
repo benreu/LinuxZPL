@@ -15186,6 +15186,18 @@ except ValueError:
     _hf_refused = True
 check("any other answer is an error", _hf_refused)
 
+# --- a label with nothing on it keeps its size on paper (issue #10) ---------
+def _blank(answer):
+    doc, asked = zpl_model.Document(812, 1218, dpi=203), []
+    note = workflow.reconcile_dpi(doc, 300, workflow.handler_first(
+        doc, lambda *a: answer, lambda *a: asked.append(a) or 'keep'))
+    return doc.dpi, doc.label_width, doc.label_height, note, asked
+check("an empty label is rescaled, with nothing asked and nothing to report",
+      _blank(None) == (300, 1200, 1800, None, []), _blank(None))
+check("unless the handler keeps its dots, or deals with it",
+      _blank('keep')[:3] == (300, 812, 1218)
+      and _blank('handled')[:3] == (203, 812, 1218))
+
 # --- the undo history both windows keep -------------------------------------
 from zplcore.history import History, UndoEntry
 _hist = History('a', limit=2)
