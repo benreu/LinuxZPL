@@ -2753,6 +2753,13 @@ face wins over Bold/Italic. A label saved with a bold face may therefore reopen
 in the regular face of the same family — what prints is unaffected, since the
 printer only has the one object.
 
+Everything that draws a label from its ZPL finds its fonts the same way: the
+Open window's preview, an `^IS` snapshot, and `Label.render()` and
+`Label.save_image()` in the Python API. So text is drawn in the installed font
+and at the width of its box, whether or not a window has the label open. A font
+chosen in the open window is known by its file and is used first. A font that is
+not installed is drawn in a substitute, one full font width per character.
+
 ### 10.3 The pre-print check
 
 Fonts are recorded when chosen and uploaded only at print time, so picking a

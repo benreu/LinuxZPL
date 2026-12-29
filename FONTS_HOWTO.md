@@ -105,6 +105,11 @@ Consequence worth knowing before someone reports it as a bug: **a label saved
 with a bold face reopens showing the regular face of the same family.** What
 prints is unaffected — the printer only has the one object.
 
+The parser does this lookup when it loads a label, and `ZPLRenderer` does it
+when it draws one, so a renderer needs nothing registered to draw an installed
+font. `register_font(name, path)` comes first where it was called, and is needed
+only for a name the lookup cannot resolve, such as a suffixed one (§3.2).
+
 ### 3.1 It takes a bare name, not a spec
 
 ```python
@@ -690,6 +695,8 @@ clash = [p for p in fonts._all_ttf_paths() if fonts.printer_font_name(p) == name
   `Document.font_device`, `^A@` writing
 - [zplcore/parser.py](zplcore/parser.py) — `read_font` and the load-side reverse
   lookup
+- [zplcore/renderer.py](zplcore/renderer.py) — `register_font`, and the same
+  lookup when a label is drawn (`_local_font`)
 - `FUNCTIONAL_SPEC.md` §10 — the requirements, including §10.4.1 Font memory
   and §10.5 on the object manager
 - [tests/test_core.py](tests/test_core.py) — naming, `^HW` judging,
