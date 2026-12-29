@@ -107,12 +107,13 @@
         <title><gui>Value Text</gui> and <gui>Text Height</gui></title>
         <p>Whether the value is printed in words <gui>Below the bars</gui>,
         <gui>Above the bars</gui>, or <gui>Not printed</gui>, and how
-        tall. LinuxZPL names the font the value prints in, the printer's
-        font 0 at <gui>Text Height</gui>, so it prints as the canvas shows
-        it. A barcode in a label you opened keeps the font the label names
-        for it. UPC-A is the exception: its printer picks the value's font
-        itself, from the module width, which the canvas does not
-        show.</p>
+        tall. A Code 128's value starts at the left edge of the bars, and
+        runs on past them if it is longer. The other kinds centre it.</p>
+        <p>LinuxZPL names a font for the value, the printer's font 0 at
+        <gui>Text Height</gui>. A barcode in a label you opened keeps the
+        font the label names for it. Code 128 prints in that font. For the
+        other kinds the printer uses a font of its own, sized by <gui>Module
+        Width</gui>, which the canvas does not show.</p>
       </item>
       <item>
         <title>The check digit</title>

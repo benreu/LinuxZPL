@@ -742,6 +742,14 @@ line's font is chosen by the module width - OCR-B from 3 dots up at 203 dpi,
 font A below - whatever `^A` precedes it, and the canvas does not yet draw
 that (§18).
 
+The line's cell starts 6 dots under the bars, or ends 8 dots above them
+(`TEXT_GAP_BELOW`, `TEXT_GAP_ABOVE`), and the box takes in the line and its
+gap. A Code 128's starts at the bars' left edge once an `^A` has named its
+font, and one longer than the bars runs on past them, and past the box. The
+line of a Code 128 with no `^A` or in UCC case mode, and of every other
+symbology, is centred (`text_from_left`). All of it turns with the bars. A
+printer settled each of these (§18).
+
 **EAN-13 and the UPC/EAN extension fit the value to a fixed length rather than
 validating it.** EAN-13 takes the last 12 digits (padding on the left with
 zeros if there are fewer) and appends its own check digit; the extension does
@@ -2323,6 +2331,18 @@ the baseline runs down the label at `x`, its right end at `I` and its bottom
 at `B`. Right justified, it is where the baseline ends. So at `R` the field's
 box starts at `y`, not a baseline's depth above it, and left of `x` by as
 much of the cell as lies below the baseline. A printer agrees at all four (§18).
+
+**A bar code's `^FO` and `^FT` name its bars**, never the line of text with
+them. `^FO` is the bars' top-left corner, or top-right when right justified,
+at every turn, so a line printed above upright bars, left of bars at `R` or
+above bars at `I` lies outside the point the file gave, and the element's box
+starts that much before it. `^FT` is the start of the bars' last row, turned
+with them as text's baseline is: the bars stand on it upright, lie right of it
+at `R`, below and left of it at `I`, and left of and above it at `B`. The dot
+named is in that row, so upright the bars end one dot below `y`. The matrix
+codes, which have no line, are placed the same way. Both are measured from the
+box each time (`geometry.symbol_box`), so a bar code whose height or line is
+edited is written where the canvas shows it.
 
 The gap between that point and the element's top is **kept on the element**, and
 a save writes the `^FT` back. Normalising it to an `^FO` would be simpler, but
@@ -3963,8 +3983,28 @@ rather than requirements:
 - **The exact subset-switching threshold is inferred.** Zebra does not publish
   where mode A moves into subset C; the rule above is the conservative reading,
   and a printer would settle it.
-- **The interpretation line's leading is assumed** to be the font height plus
-  two dots. ZPL does not document its own spacing.
+- **Where a bar code and its line of text go was read off a ZT410 at 203 dpi**,
+  which drew them into its memory (`^IS`) to be read back dot for dot; no
+  label was printed. ZPL documents neither. The line's cell started 6 dots
+  under the bars, or ended 8 above them, in font 0 at 20, 30 and 60 dots, in
+  fonts A, D and F and in a downloaded one, at module widths 1 to 4 and with a
+  dozen symbologies. Another resolution is not checked. `^FO` and `^FT` were
+  read at every turn, justified left and right, with the line below and above.
+  What the canvas still draws differently:
+  - every symbology but Code 128 sets its line in a font of the printer's own,
+    whatever `^A` precedes it: font A magnified by the module width, and OCR-B
+    for the UPC/EAN family from a module width of 3. A Code 128 with no `^A`
+    does the same, and takes no notice of `^CF` (§8.3 takes it to), and one in
+    UCC case mode has a size of its own;
+  - an EAN-13's, EAN-8's, UPC-A's and UPC-E's digits start 4 dots under the
+    bars and are split between guard bars 13 dots longer than the rest, the
+    first and last standing outside them;
+  - a Code 39's line has the start and stop asterisks round it;
+  - a right justified `^FO` at `R` put the bars one dot further right;
+  - a QR code printed below its `^FO` by a dot less than `^BY`'s height, 9
+    dots at the 10 a printer starts with and 59 at 60, and its last row 12
+    dots above its `^FT` at either. The canvas puts it at the point named, as
+    a printer does a Data Matrix.
 - **`^FB`'s indent is applied to every line**, where ZPL hangs it on the second
   and later ones. The parameter round-trips; only where it lands differs.
 - **A `^TB` is drawn as a printer printed the new_commands label, in font 0
