@@ -127,19 +127,29 @@ dimension changes:
   26 tall, not the 200 × 36 the two numbers suggest. Confirmed against a 203
   dpi printer, which printed it 312 dots wide, 32 dots a character. The file
   keeps the sizes it gave; only the box and the drawing snap.
-- **Without one, in the scalable font `0`**: measured as a TrueType font is,
-  in a stand-in for the printer's resident face (§18): Nimbus Sans Narrow
-  Bold, the OpenType file `fonts-urw-base35` installs, for CG Triumvirate
-  Bold Condensed. It is opened at `font_height × 0.745 / 0.718`, the size
-  that gives it the cap height font 0 printed (0.745 of `font_height`, where
-  the stand-in's own is 0.718 em), and its advances scale by
-  `font_width / font_height` as above. `^FT` names Table 33's baseline for
-  font 0, `3 × font_height / 4` rounded down, not the stand-in's ascent.
-  Where the stand-in is not installed: `len(text) × font_width`, two to four
-  times what font 0 prints, and a baseline 4/5 of the way down. The stand-in
-  is never the field's own font: the field is still written `^A0`, and the
-  stand-in is neither uploaded nor reported missing. With a label font set,
-  the field is written `^A@` in that font and measured in it instead.
+- **Without one, in the scalable font `0`**: the sum of its characters' own
+  widths, which were read off a printer (`font0.py`, §18). Each character is
+  `n / 54` of `font_width` - 15 for an `I`, 26 for a digit, 44 for a `W` -
+  rounded to a whole dot, a half upwards; `font_height` has no part in it and
+  there is no kerning. So `Illinois 111` at `^A0N,40,40` is 176 dots wide.
+  A character that was not measured is as wide as the face that draws it has
+  it, rounded the same way. The field is laid out and drawn a character at a
+  time (§3.3, `^FP`), and because of the rounding `font_width_for` looks for
+  the font width that comes nearest.
+
+  The letters are drawn in a stand-in for the printer's resident face, CG
+  Triumvirate Bold Condensed: Nimbus Sans Narrow Bold, the OpenType file
+  `fonts-urw-base35` installs, or DejaVu Sans where that is not installed.
+  Either is opened at the size that gives it the cap height font 0 printed,
+  0.745 of `font_height` (their own are 0.718 and 0.729 em), and each glyph is
+  squeezed or stretched to its character's width - to no more than 1.5 times
+  its own shape, past which it is centred. `^FT` names Table 33's baseline for
+  font 0, `3 × font_height / 4` rounded down, not the stand-in's ascent. With
+  neither face installed: `len(text) × font_width`, and a baseline 4/5 of the
+  way down. The stand-in is never the field's own font: the field is still
+  written `^A0`, and the stand-in is neither uploaded nor reported missing.
+  With a label font set, the field is written `^A@` in that font and measured
+  in it instead.
 
 Getting this wrong is the single most visible defect a port can have: assuming
 fixed width for a proportional font makes `IIII` print far narrower and `WWWW`
@@ -349,13 +359,13 @@ letter's cell.
   character wide is often narrower than the minimum a resize clamps to.
 
 `H` with no gap is the whole-string measurement above, unchanged, except in a
-bitmap font, which has a gap of its own. Anything
+bitmap font, which has a gap of its own, and in font `0`. Anything
 else is measured a character at a time, which is also how every drawing path
 places it: the canvases and the preview all draw from one layout
 (`textraster.layout`), so none of them can put a character somewhere the box
 does not. Without a font file each character is a bitmap font's magnified
-cell, or font `0`'s `font_width`. Inside a block the gap widens every line and so wraps it
-sooner; the direction is carried but a block is always laid out left to right
+cell, or as wide as font `0` prints it. Inside a block the gap widens every
+line and so wraps it sooner; the direction is carried but a block is always laid out left to right
 (§18).
 
 #### Frame
@@ -3718,17 +3728,19 @@ rather than requirements:
   their 203 dpi ones.** The manual gives their bigger cells there (42 × 20 and
   34 × 22) but one gap and baseline per font, which match the 203 dpi cells.
   Fonts `P` to `V`, listed in the manual's size tables with no gap, are not
-  modelled as bitmap fonts: with no font file they are estimated as font `0`
-  is without its stand-in, `len(text) × font_width`.
-- **Font `0` is measured and drawn in a stand-in, Nimbus Sans Narrow Bold**
-  (§3.3). The printer's face, CG Triumvirate Bold Condensed, is not one a
-  Linux system carries. Printed on a 203 dpi printer at `^A0N,40,40` and
-  scanned, rows of `I`, `W`, digits, lower case and `H` came within 4% of
-  the stand-in's widths on average and 13% at worst - the `I` row, which
-  Triumvirate draws a little wider - where DejaVu Sans Condensed Bold was
-  29% out on average. `^A0N,89,89` `HHHH` printed 203.7 × 65.0 dots, and is
-  drawn 208 × 66. The letters' shapes differ from the print. Without the
-  stand-in installed, font `0` keeps the `len(text) × font_width` estimate.
+  modelled as bitmap fonts: with no font file they are estimated at
+  `len(text) × font_width`, wider than they print.
+- **Font `0` is drawn in a stand-in, at the printer's own widths** (§3.3).
+  The printer's face, CG Triumvirate Bold Condensed, is not one a Linux system
+  carries, so the letters' shapes differ from the print. Their widths do not:
+  they were read off a 203 dpi ZT410, which drew each character into its own
+  memory (`^IS`) and handed the picture back dot for dot (`^HG`) - ASCII at 17
+  sizes from 10 to 133 dots, and 175 accented letters and symbols at four. One
+  whole number of 54ths fits each at every size, and gives the width of seven
+  words and the line breaks of eight `^FB` blocks exactly. Sixty-eight others,
+  nearly all from Latin Extended-A, printed as nothing with a space's width; those, and any not asked for, are drawn and measured
+  as the stand-in has them. Other head densities and firmware have not been
+  measured.
 - **Twenty-six symbologies** (§3.3). Code 49, Codablock
   and the GS1 DataBar family proper are still not offered, and no
   symbology's value is validated against its own character set or length - EAN-13 and the extension fit whatever they are
@@ -3944,8 +3956,8 @@ rather than requirements:
   a backslash; dropped an unknown `<...>` and kept the spaces either side of
   it; and justified, turned and treated a soft hyphen and a no-break space as
   §3.3 says. Only font 0 at 30 dots has been printed, so the pitch is that
-  size's ratio to the font's height, for every font and size; the font 0
-  stand-in's own line height at that size is 37.35.
+  size's ratio to the font's height, for every font and size; the line height
+  of Nimbus Sans Narrow Bold, which draws font 0, is 37.35 at that size.
 
   The manual also names `^FN` as a source of the justification, which has
   none; it is read from `^FO` and `^FT` only. It gives `^TB` only on firmware

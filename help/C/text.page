@@ -40,8 +40,8 @@
       <item>
         <title>Font 0</title>
         <p>The printer's scalable font, used by many other programs. LinuxZPL
-        measures it with a close stand-in: see
-        <link xref="fonts#font-zero"/>.</p>
+        measures it as the printer does, letter by letter, and draws it in a
+        near match: see <link xref="fonts#font-zero"/>.</p>
       </item>
       <item>
         <title>A TrueType font</title>

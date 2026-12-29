@@ -97,10 +97,9 @@ disagree.
 - fontconfig (`fc-list`) finds installed fonts when present; if it's missing or
   finds nothing, LinuxZPL falls back to scanning the usual font directories
   itself - Settings → Local Fonts… shows which is in effect
-- optional: `apt install fonts-urw-base35`, whose Nimbus Sans Narrow Bold stands
-  in for the printer's resident font 0, so text in it is drawn and measured
-  within a few percent of what prints; without it, font 0 is estimated at
-  `font_width` dots a character, two to four times too wide
+- optional: `apt install fonts-urw-base35`, whose Nimbus Sans Narrow Bold has
+  letters shaped like the printer's resident font 0; without it, font 0 is
+  drawn in DejaVu Sans. Its text is as wide as it prints either way
 - optional: `apt install poppler-utils`, whose `pdftoppm` and `pdfinfo` draw a
   PDF page as an image; without it + Image and Replace Image say so when given
   a PDF, and JPEG and PNG work as before. A program that uses LinuxZPL as a
@@ -416,6 +415,7 @@ zplcore/    no GUI toolkit, runs headless
   tips.py        what each hard-to-grasp row means, in the words its
                  tooltip shows in either frontend
   textraster.py  the text raster both canvases blit
+  font0.py       how wide the printer's own font 0 prints each character
   graphic_symbols.py  the ^GS symbols, drawn, since there is no file for
                  the printer's GS font
   workflow.py    the decisions that decide whether a label prints correctly
