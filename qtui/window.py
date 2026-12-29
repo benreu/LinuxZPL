@@ -1241,14 +1241,28 @@ class ZPLDesignerWindow(QMainWindow):
         self._default_printer = (self._default_printer[0], dpi,
                                  self._default_printer[2])
         self.label_inches = (w_in, h_in)
+        shown, transform_before = self.document, self.document.transform
         if transform is not None:
-            self.document.transform = transform
+            shown.transform = transform
         # Written before the prompt, as the printer dialog writes its own: the
         # prompt is modal and can be dismissed by the window manager, and the
         # choice the user already made should be on disk by then.
         self._save_settings()
 
         note = self._offer_dpi_rescale() if dpi != old_dpi else None
+
+        document = self.document
+        if document is not shown and transform is not None:
+            # The document handler answered with another document of this
+            # label: a home typed in the dialog is that one's to take
+            shown.transform = transform_before
+            if transform != transform_before:
+                document.transform = transform
+        if dpi != old_dpi and document.dpi != dpi:
+            # Left at its own resolution by the handler, so the size typed in
+            # inches is not the dialog's dots, which are the printer's
+            width = max(1, int(round(w_in * document.dpi)))
+            height = max(1, int(round(h_in * document.dpi)))
 
         # Shrinking clamps elements to the new bounds, which is itself part of
         # the change being recorded. Last, so the size typed in the dialog wins
@@ -1660,6 +1674,10 @@ class ZPLDesignerWindow(QMainWindow):
             document, loaded_dpi = zpl_parser.parse_zpl(content, self.renderer)
             document.font_device = self.printer_font_device
             self.canvas.set_document(document)
+            # What was pending in the panel was the last label's. Dropped now:
+            # the handler may show another document from the question below,
+            # which records whatever is still pending.
+            self.properties.document_changed()
             self.current_filepath = filepath
             self.update_title()
             if filepath:
@@ -1703,10 +1721,11 @@ class ZPLDesignerWindow(QMainWindow):
             return qt_dialogs.ask_dpi_rescale(self, old, printer_dpi, assumed,
                                               w_in, h_in)
 
+        ask = workflow.handler_first(
+            self.document, self._document_handler.resolution_differs, ask)
         note = workflow.reconcile_dpi(self.document, self.printer_dpi, ask,
                                       file_dpi=loaded_dpi)
-        if note:
-            self.canvas._sync_size()
+        self.canvas._sync_size()
         return note
 
     # --- printing ------------------------------------------------------------
