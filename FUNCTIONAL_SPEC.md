@@ -734,7 +734,10 @@ run costs more than it saves.
 
 The interpretation line prints the encoded value - including a check digit
 when there is one, and EAN-13's own thirteenth digit or the extension's fitted
-length always. What it is set in is `text_font()`:
+length always. `text_line()` is what it says: a Code 39's has the start and
+stop asterisks round it, and a LOGMARS's, the same bars, has not.
+
+What the line is set in is `text_font()`:
 
 - a Code 128's is the font its `^A` selected, at that font's dot height. After
   an `^A@` that is the downloaded font it names, when it is installed here. It
@@ -3808,8 +3811,8 @@ rather than requirements:
 - **Twenty-six symbologies** (§3.3). Code 49, Codablock
   and the GS1 DataBar family proper are still not offered, and no
   symbology's value is validated against its own character set or length - EAN-13 and the extension fit whatever they are
-  given rather than rejecting it (§3.3), and Code 39 draws an out-of-set
-  character as a blank rather than refusing the barcode.
+  given rather than rejecting it (§3.3), and Code 39 leaves an out-of-set
+  character out rather than refusing the barcode, as a printer does.
 - **A symbol that cannot be built draws a placeholder and keeps its
   footprint.** Data too long for any QR version, or the `qrcode` package
   missing from the machine, leaves the element where it is at the size of the
@@ -4028,7 +4031,6 @@ rather than requirements:
   - an EAN-13's, EAN-8's, UPC-A's and UPC-E's digits start 4 dots under the
     bars and are split between guard bars 13 dots longer than the rest, the
     first and last standing outside them;
-  - a Code 39's line has the start and stop asterisks round it;
   - a right justified `^FO` at `R` put the bars one dot further right;
 - **`^FB`'s indent is applied to every line**, where ZPL hangs it on the second
   and later ones. The parameter round-trips; only where it lands differs.
