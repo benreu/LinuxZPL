@@ -491,28 +491,38 @@ check("a new barcode names its value's font, so it prints in the font the "
       and _vf.height == _vf.bar_height + _vf.text_height(),
       (_vf.font, _vf_zpl))
 
-# An opened barcode with no ^A prints its line in the file's ^CF font. ^CF is
-# not written back, so the barcode takes that font as its own, as a text field
-# does, and saving the label changes nothing that prints.
+# ^CF has no say in a bar code's line of text. A 203 dpi printer drew twelve
+# kinds the same to the dot under ^CF0,60, ^CF0,30,30, ^CFF,52,26 and
+# ^CFD,36,20 as under none, at the top of the label or inside the field; only
+# an ^A of its own changed one. So a bar code with no ^A goes on naming none:
+# given the ^CF's font, a save wrote an ^A that changed what printed.
 def _vf_open(src):
     opened = zpl_parser.parse_zpl(src)[0]
     return opened.elements[0], opened.to_zpl()
 
-_vf_cf, _vf_cf_zpl = _vf_open("^XA^CF0,30^FO10,10^BY2^BC,100^FD123^FS^XZ")
-check("an opened barcode with no ^A keeps the file's ^CF font when saved",
-      _vf_cf.font == ('0', 30, 30) and '^A0N,30,30\n^BC,100' in _vf_cf_zpl,
-      (_vf_cf.font, _vf_cf_zpl))
-_vf_cases = {
-    "no ^CF": "^XA^FO10,10^BY2^BC,100^FD123^FS^XZ",
-    "no value line": "^XA^CF0,30^FO10,10^BY2^BCN,100,N^FD123^FS^XZ",
-    "a matrix code": "^XA^CF0,30^FO10,10^BQN,2,4^FDQA,hello^FS^XZ",
-}
-_vf_left = {name: _vf_open(src)[0].font for name, src in _vf_cases.items()}
+for _vf_name, _vf_field in (('Code 128', '^BC,100^FD123'),
+                            ('Code 39', '^B3N,N,100,Y^FD123'),
+                            ('EAN-13', '^BEN,100,Y^FD123456789012'),
+                            ('one with no line', '^BCN,100,N^FD123')):
+    _vf_none, _vf_none_zpl = _vf_open(f"^XA^FO10,10^BY2{_vf_field}^FS^XZ")
+    for _vf_cf in ('^CF0,30^FO10,10', '^CFF,52,26^FO10,10', '^FO10,10^CF0,60'):
+        _vf_el, _vf_zpl = _vf_open(f"^XA{_vf_cf}^BY2{_vf_field}^FS^XZ")
+        check(f"a ^CF gives a bar code no font, so a save adds no ^A: "
+              f"{_vf_name}, {_vf_cf}",
+              _vf_el.font is None and _vf_zpl == _vf_none_zpl
+              and '^A' not in _vf_zpl
+              and (_vf_el.width, _vf_el.height)
+              == (_vf_none.width, _vf_none.height), (_vf_el.font, _vf_zpl))
+        _vf_seen = [ZPLRenderer(500, 300).render(
+            f"^XA{lead}^BY2{_vf_field}^FS^XZ").tobytes()
+            for lead in ('^FO10,10', _vf_cf)]
+        check(f"and the preview draws it the same: {_vf_name}, {_vf_cf}",
+              _vf_seen[0] == _vf_seen[1])
 _vf_own, _ = _vf_open("^XA^CF0,30^FO10,10^AFN,26,13^BY2^BC,100^FD123^FS^XZ")
-check("...and is left alone with no ^CF, no value line, or no line to print, "
-      "while its own ^A wins over the ^CF",
-      all(font is None for font in _vf_left.values()) and _vf_own.font == ('F', 26, 13),
-      (_vf_left, _vf_own.font))
+_vf_bare, _ = _vf_open("^XA^CF0,30,30^FO10,10^A0N^BY2^BC,100^FD123^FS^XZ")
+check("its own ^A is kept, and one with no sizes takes them from the ^CF, as "
+      "printed", _vf_own.font == ('F', 26, 13) and _vf_bare.font == ('0', 30, 30),
+      (_vf_own.font, _vf_bare.font))
 
 # --- empty document ---------------------------------------------------------
 check("blank document refuses to save", Document().is_empty())
@@ -5506,15 +5516,6 @@ check("with no ^CF at all, ZPL's own default font applies",
       (bare.elements[0].font_code, bare.elements[0].font_height,
        bare.elements[0].font_width) == ('A', 9, 5),
       (bare.elements[0].font_code, bare.elements[0].font_height))
-# A barcode with no ^A prints its line in ^CF's font, and a save writes no
-# ^CF, so it takes that font as its own ^A: the file grows one, and prints
-# what it printed (FUNCTIONAL_SPEC 8.3).
-bc_cf = zpl_parser.parse_zpl(
-    "^XA^PW812^LL1218^CF0,40,40\n^FO50,50^BY2^BC,100^FD123^FS^XZ")[0]
-check("^CF puts its font on a barcode that had none, so a save keeps what prints",
-      '^A0N,40,40\n^BC' in bc_cf.elements[0].to_zpl(),
-      bc_cf.elements[0].to_zpl().replace('\n', ' '))
-
 # ^CI used to be reported as a command a save would drop, which it was; it
 # is carried now (see the ^CI section further down), so it must not be
 check("^CI is no longer reported, now that it is carried",
