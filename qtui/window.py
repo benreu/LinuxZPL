@@ -1721,10 +1721,17 @@ class ZPLDesignerWindow(QMainWindow):
             return qt_dialogs.ask_dpi_rescale(self, old, printer_dpi, assumed,
                                               w_in, h_in)
 
+        document = self.document
         ask = workflow.handler_first(
-            self.document, self._document_handler.resolution_differs, ask)
-        note = workflow.reconcile_dpi(self.document, self.printer_dpi, ask,
+            document, self._document_handler.resolution_differs, ask)
+        note = workflow.reconcile_dpi(document, self.printer_dpi, ask,
                                       file_dpi=loaded_dpi)
+        if loaded_dpi is workflow._FROM_DOCUMENT and not document.elements \
+                and document is self.document:
+            # A blank label rescales without an undo entry of its own, so the
+            # entry it stands at follows, or undo would bring back the old
+            # dots. On a load the history is still the last label's.
+            self._history.current.snapshot = document.snapshot()
         self.canvas._sync_size()
         return note
 
