@@ -108,6 +108,14 @@ dimension changes:
   in the field data is not a character - a file that puts `^FD` and `^FS` on
   separate lines leaves one at the end of it - and measures nothing: the
   printer discards it.
+- **With a downloaded font (`^A@`) that is not installed here**, and no label
+  font: measured the same way in DejaVu Sans, which also draws it. The font's
+  own widths are not known, so this is approximate - but downloaded fonts are
+  nearly all proportional, and six measured averaged 0.50 to 0.60 of
+  `font_width` a character, DejaVu Sans 0.58. The stand-in is never the
+  field's own font: the field is still written with the font it named, and
+  that font is still reported missing before printing (§10.3). With no DejaVu
+  Sans installed either, `len(text) × font_width`.
 - **Without one, in a resident bitmap font** (`A` to `H`, `F` being the
   default): a row of the font's magnified cells. A bitmap font is magnified
   by whole numbers only - each of `font_height` and `font_width` is rounded
@@ -2760,7 +2768,13 @@ Open window's preview, an `^IS` snapshot, and `Label.render()` and
 `Label.save_image()` in the Python API. So text is drawn in the installed font
 and at the width of its box, whether or not a window has the label open. A font
 chosen in the open window is known by its file and is used first. A font that is
-not installed is drawn in a substitute, one full font width per character.
+not installed is measured and drawn in DejaVu Sans (§3.3).
+
+The editors' **Font** row shows the font's family, `NAME (not installed)` for a
+font the label names and this machine does not have, or `Default`. **Clear**
+takes a field's own font away. A field that was read from an `^A@` goes back to
+font `F`, which new text is in: left as an `^A@`, it would name no font and
+print in whichever one the last `^A@` named.
 
 ### 10.3 The pre-print check
 

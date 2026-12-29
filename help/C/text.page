@@ -47,7 +47,9 @@
         <title>A TrueType font</title>
         <p>Measured from the font file itself, letter by letter, so
         <code>IIII</code> is narrow and <code>WWWW</code> wide, as they
-        print.</p>
+        print. When a label names a font this computer does not have,
+        LinuxZPL measures and draws the text in DejaVu Sans, so its width is
+        approximate.</p>
       </item>
     </terms>
     <p>That is why there is no <gui>Width</gui> row: the width follows from
@@ -110,7 +112,10 @@
     <p><gui>Font</gui> shows <gui>Default</gui> until you press
     <gui>Choose…</gui> and pick one of the TrueType fonts installed on this
     computer. <gui>Clear</gui> goes back to the default, which is the
-    printer's own built-in font unless the label names another.</p>
+    printer's own built-in font unless the label names another. A name
+    followed by <gui>(not installed)</gui> is a font the label uses and this
+    computer does not have. It still prints in that font if the printer
+    has it.</p>
     <p>A chosen font has to be on the printer too. LinuxZPL checks that
     before printing, and offers to send it: see
     <link xref="fonts"/>.</p>
