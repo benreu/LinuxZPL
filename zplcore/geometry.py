@@ -119,7 +119,7 @@ def typeset_depth(element, font_path, dpi) -> int:
         return element.baseline_offset()
     if kind == 'barcode' and not element.in_series():
         # Down the bars' own frame, past a line of text above them
-        return frame_size(element)[1] - element.text_space()[1]
+        return frame_size(element)[1] - element.below_line()
     return element.height
 
 

@@ -95,11 +95,12 @@ _RAP_CENTRE = (
 _RAP_WIDTH = 10
 
 # What a printer fills the room the data leaves with, before any control
-# block: these eight codewords over and over, read back from four symbols on
-# one label. Each is text compaction's switches between its submodes and
-# nothing else, so it decodes to nothing - as zint's plain text latches do,
-# which a printer does not write.
-PADDING = (900, 838, 779, 867, 865, 898, 868, 839)
+# block: these eight codewords over and over, starting again after every
+# three times through and one more of the first. Each is text compaction's
+# switches between its submodes and nothing else, so it decodes to nothing -
+# as zint's plain text latches do, which a printer does not write.
+_PAD = (900, 838, 779, 867, 865, 898, 868, 839)
+PADDING = _PAD * 3 + _PAD[:1]
 
 
 def size(mode: int) -> tuple:
@@ -129,35 +130,15 @@ def capacity(mode: int) -> int:
 LINKED = 918
 
 
-def byte_codewords(data: str) -> list:
-    """The message in byte compaction alone, whatever it holds - which is
-    what a printer sizes a TLC39's MicroPDF417 by (tlc39.py), though it
-    writes the message in whichever modes are shortest."""
-    raw = data.encode('utf-8')
-    return ([pdf417._LATCH_BYTE_SIX if len(raw) % 6 == 0
-             else pdf417._LATCH_BYTE] + pdf417._bytes(raw))
-
-
 def data_codewords(data: str) -> list:
-    """The message as codewords, in whichever modes are shortest.
+    """The message as codewords, in the modes a printer puts it in.
 
-    PDF417's own compaction, with two differences. A MicroPDF417 begins in
-    byte compaction rather than text (ISO/IEC 24728 5.4.3), so a message that
-    opens with text latches into it first; one that opens with digits or
-    bytes already starts with its own latch. And since a symbol this small
-    has codewords to spare for none of it, a run of digits goes into numeric
-    mode whenever that comes out shorter, not only once it is thirteen long:
-    Table 10 has mode 0 hold eight digits, which only numeric mode fits.
+    PDF417's own compaction, but a MicroPDF417 begins in byte compaction
+    rather than text (ISO/IEC 24728 5.4.3), so a message that opens with
+    text latches into it first; one that opens with digits or bytes already
+    starts with its own latch.
     """
-    best = None
-    # The longest run first, so a tie keeps PDF417's own choice.
-    for numeric_from in range(13, 0, -1):
-        codewords = pdf417._compact(data, numeric_from)
-        if codewords and codewords[0] < pdf417._LATCH_TEXT:
-            codewords.insert(0, pdf417._LATCH_TEXT)
-        if best is None or len(codewords) < len(best):
-            best = codewords
-    return best
+    return pdf417.compact(data, 'byte')
 
 
 def _rows(body: list, mode: int) -> tuple:
@@ -195,13 +176,18 @@ def encode(data: str, mode: int = 0, macro: tuple = (),
     which the caller applies. `macro` is the control block that makes this
     symbol one of an ^FM series (pdf417.control_block), if it is one, and
     `linked` puts the linkage flag ahead of the message, as a TLC39's
-    MicroPDF417 has it. Kept, because both canvases ask on every paint.
+    MicroPDF417 has it - unless the message is empty, or only fits in bytes
+    alone, where a printer leaves it out. Kept, because both canvases ask on
+    every paint.
     """
     if not 0 <= mode < MODES:
         raise ValueError(f"MicroPDF417 has no mode {mode}; ^BF's m is 0 to "
                          f"{MODES - 1}")
-    payload = ([LINKED] if linked else []) + data_codewords(data)
     room = capacity(mode)
+    payload = data_codewords(data)
+    if linked and data:
+        payload.insert(0, LINKED)
+    payload = pdf417.fitted(payload, data, room - len(macro))
     if len(payload) + len(macro) > room:
         columns, rows, _checks = size(mode)
         raise ValueError(

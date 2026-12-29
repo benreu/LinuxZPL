@@ -7,8 +7,8 @@ name counts, and a reader tells one row from the next by which of three
 clusters its patterns come from.
 
 The three sections below are the three things that have to happen: the text
-is compacted into codewords - in whichever of three modes is shortest for the
-run at hand - the codewords are given Reed-Solomon correction over GF(929),
+is compacted into codewords, in whichever of three modes a printer would put
+each run of it, the codewords are given Reed-Solomon correction over GF(929),
 and the result is cut into rows, each with the indicators that say where in
 the symbol it sits.
 """
@@ -40,6 +40,7 @@ _LATCH_TEXT = 900
 _LATCH_BYTE = 901
 _LATCH_BYTE_SIX = 924
 _LATCH_NUMERIC = 902
+_SHIFT_BYTE = 913                # for the one byte after it
 
 
 # --- text compaction --------------------------------------------------------
@@ -71,50 +72,56 @@ _LATCH = {
 _SHIFT = {('lower', 'upper'): 27, ('upper', 'punct'): 29,
           ('lower', 'punct'): 29, ('mixed', 'punct'): 29}
 
-def _text_values(text: str) -> list:
-    """The text as submode values, with the switches between them.
+# How many characters in a row, of those a shift reaches one at a time, a
+# printer latches for instead: five capitals from lower case, and four of
+# punctuation from anywhere.
+_LATCH_FROM = {'upper': 5, 'punct': 4}
+
+
+def _run_in(text: str, index: int, submode: str) -> int:
+    """How many characters from `index` on a submode holds, one after
+    another."""
+    end = index
+    while end < len(text) and _TABLES[submode].find(text[end]) >= 0:
+        end += 1
+    return end - index
+
+
+def _text_values(text: str, current: str = 'upper') -> tuple:
+    """(submode values, the submode they end in) for a run of text, with the
+    switches between submodes among them.
 
     Chosen a character at a time, as a printer chooses them: a character the
     current submode holds is written as it is; one a shift reaches - a
     capital from lower case, or punctuation from any submode - is shifted,
-    even where a latch would be shorter for the characters after it; and
-    anything else latches to the first submode that holds it. Read back from
-    the codewords a printer wrote: it shifted each capital of "MicroPDF417",
-    and the comma, the asterisks and the full stop of "symbol, in two." and
-    "*5551212*88899", where looking ahead would have latched.
+    unless the run it starts is long enough to latch for (_LATCH_FROM); and
+    anything else latches to the first submode that holds it. `current` is
+    the submode the run starts in: a lone byte shifted into text leaves it
+    where it was.
     """
     values = []
-    current = 'upper'
-    for char in text:
-        if char == '\0':
-            return None                      # not text; another mode must take it
-        if _TABLES[current].find(char) >= 0:
-            values.append(_TABLES[current].index(char))
-            continue
-        shifted = next((wanted for (source, wanted) in _SHIFT
-                        if source == current
-                        and _TABLES[wanted].find(char) >= 0), None)
-        if shifted is not None:
-            values += [_SHIFT[(current, shifted)],
-                       _TABLES[shifted].index(char)]
-            continue
-        wanted = next((name for name in _SUBMODES
-                       if _TABLES[name].find(char) >= 0), None)
-        if wanted is None:
-            return None
-        values.extend(_LATCH[(current, wanted)])
-        current = wanted
+    for index, char in enumerate(text):
+        if _TABLES[current].find(char) < 0:
+            shifted = next((wanted for (source, wanted) in _SHIFT
+                            if source == current
+                            and _TABLES[wanted].find(char) >= 0), None)
+            if (shifted is not None
+                    and _run_in(text, index, shifted) < _LATCH_FROM[shifted]):
+                values += [_SHIFT[(current, shifted)],
+                           _TABLES[shifted].index(char)]
+                continue
+            wanted = shifted or next(name for name in _SUBMODES
+                                     if _TABLES[name].find(char) >= 0)
+            values.extend(_LATCH[(current, wanted)])
+            current = wanted
         values.append(_TABLES[current].index(char))
-    return values
+    return values, current
 
 
-def _text(text: str) -> list:
-    """Codewords for a run of text: two submode values in each."""
-    values = _text_values(text)
-    if values is None:
-        return None
+def _pairs(values: list) -> list:
+    """Codewords for a run of submode values: two of them in each."""
     if len(values) % 2:
-        values.append(29)                    # pad with a shift, which is inert
+        values = values + [29]               # pad with a shift, which is inert
     return [values[i] * 30 + values[i + 1] for i in range(0, len(values), 2)]
 
 
@@ -154,56 +161,104 @@ def _numeric(digits: str) -> list:
     return out
 
 
-def _compact(data: str, numeric_from: int = 13) -> list:
-    """The whole message as codewords, in whichever modes are shortest.
+def byte_codewords(data: str) -> list:
+    """The message in byte compaction alone, whatever it holds."""
+    raw = data.encode('utf-8')
+    return [_LATCH_BYTE_SIX if len(raw) % 6 == 0
+            else _LATCH_BYTE] + _bytes(raw)
 
-    Runs of `numeric_from` digits or more are worth the switch into numeric
-    mode, which packs about three of them into a codeword; anything the text
-    mode cannot hold goes into byte mode. The symbol starts in text mode, so
-    the first run of text needs no latch. MicroPDF417, which starts in byte
-    mode and has a latch to pay either way, tries shorter runs as well.
+
+# Runs a printer changes mode for: this many digits, in among text; this many
+# with nothing but bytes or the ends of the message round them, from text
+# mode - from any other mode one is enough; and this much text, in among
+# bytes. A shorter run of text goes into the bytes with them.
+_NUMERIC_FROM = 14
+_NUMERIC_ALONE_FROM = 8
+_TEXT_FROM = 5
+
+_TEXT_CHARACTERS = frozenset(''.join(_TABLES.values())) - {'\0'}
+_DIGITS = frozenset('0123456789')
+
+
+def _digits_at(data: str, index: int) -> int:
+    end = index
+    while end < len(data) and data[end] in _DIGITS:
+        end += 1
+    return end - index
+
+
+def _text_at(data: str, index: int) -> int:
+    """How far text runs from `index`: to a byte text compaction cannot
+    hold, a run of digits long enough for numeric, or the end."""
+    end = index
+    while end < len(data) and data[end] in _TEXT_CHARACTERS:
+        digits = _digits_at(data, end)
+        if digits >= _NUMERIC_FROM:
+            break
+        end += max(1, digits)
+    return end - index
+
+
+def compact(data: str, mode: str = 'text') -> list:
+    """The whole message as codewords, in the modes a printer puts it in.
+
+    `mode` is the one the symbol starts in, which needs no latch: text for a
+    PDF417, bytes for a MicroPDF417. The runs that change mode and the lone
+    byte that is shifted rather than latched are as a ZT410 wrote about 1300
+    ^B7 and ^BF symbols, every one of them these codewords - which are not
+    always the fewest the message could have.
     """
-    runs = []
+    data = data.encode('utf-8').decode('latin-1')    # a character to a byte
+    out = []
+    submode = 'upper'
     index = 0
     while index < len(data):
-        digits = 0
-        while index + digits < len(data) and data[index + digits].isdigit():
-            digits += 1
-        if digits >= numeric_from:
-            runs.append(('numeric', data[index:index + digits]))
-            index += digits
-            continue
-        # Gather up to the next long run of digits, as one piece.
-        start = index
-        while index < len(data):
-            run = 0
-            while index + run < len(data) and data[index + run].isdigit():
-                run += 1
-            if run >= numeric_from:
-                break
-            index += max(1, run)
-        runs.append(('text', data[start:index]))
-
-    out = []
-    mode = 'text'
-    for kind, piece in runs:
-        if kind == 'numeric':
+        digits, text = _digits_at(data, index), _text_at(data, index)
+        if digits >= _NUMERIC_FROM or digits and digits == text and (
+                mode != 'text' or digits >= _NUMERIC_ALONE_FROM):
             out.append(_LATCH_NUMERIC)
-            out.extend(_numeric(piece))
+            out.extend(_numeric(data[index:index + digits]))
+            index += digits
             mode = 'numeric'
             continue
-        codewords = _text(piece)
-        if codewords is None:
-            raw = piece.encode('utf-8')
-            out.append(_LATCH_BYTE_SIX if len(raw) % 6 == 0 else _LATCH_BYTE)
-            out.extend(_bytes(raw))
-            mode = 'byte'
+        end = index + text
+        # Text too short to be worth it goes in with the bytes it meets, but
+        # not with a single one that ends the message
+        if text and (text >= _TEXT_FROM or end >= len(data) - 1
+                     or data[end] in _TEXT_CHARACTERS):
+            if mode != 'text':
+                out.append(_LATCH_TEXT)
+                submode = 'upper'
+                mode = 'text'
+            values, submode = _text_values(data[index:end], submode)
+            out.extend(_pairs(values))
+            index = end
             continue
-        if mode != 'text':
-            out.append(_LATCH_TEXT)
-        out.extend(codewords)
-        mode = 'text'
+        end = index
+        while end < len(data) and _digits_at(data, end) < _NUMERIC_FROM:
+            text = _text_at(data, end)
+            if text >= _TEXT_FROM:
+                break
+            end += max(1, text)
+        raw = data[index:end].encode('latin-1')
+        index = end
+        if len(raw) == 1 and mode == 'text':
+            out += [_SHIFT_BYTE, raw[0]]
+            continue
+        out.append(_LATCH_BYTE_SIX if len(raw) % 6 == 0 else _LATCH_BYTE)
+        out.extend(_bytes(raw))
+        mode = 'byte'
     return out
+
+
+def fitted(codewords: list, data: str, room: int) -> list:
+    """`codewords`, which carry `data` - or, when only that fits in `room`,
+    the message in bytes alone, as a printer falls back to."""
+    if len(codewords) > room:
+        in_bytes = byte_codewords(data)
+        if len(in_bytes) <= room:
+            return in_bytes
+    return codewords
 
 
 # --- Reed-Solomon over GF(929) ----------------------------------------------
@@ -273,7 +328,10 @@ def encode(data: str, columns: int = 0, rows: int = 0, security: int = 0,
     security = max(0, min(8, security))
     checks = 2 ** (security + 1)
 
-    payload = _compact(data)
+    payload = compact(data)
+    if columns and rows:
+        payload = fitted(payload, data,
+                         columns * rows - checks - 1 - len(macro))
     columns, rows = _shape(len(payload) + 1 + len(macro) + checks,
                            columns, rows)
     columns = max(1, min(MAX_COLUMNS, columns))
@@ -422,4 +480,4 @@ def series(data: str, columns: int = 0, rows: int = 0,
     checks = 2 ** (max(0, min(8, security)) + 1)
     room = _largest(columns, rows) - checks - 1     # the length codeword
     return split(data, lambda piece:
-                 len(_compact(piece)) + MACRO_LENGTH + 1 <= room)
+                 len(compact(piece)) + MACRO_LENGTH + 1 <= room)

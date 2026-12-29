@@ -2170,7 +2170,11 @@ class BarcodeElement(DesignElement):
     def text_space(self) -> tuple:
         """(above, below): dots the element's box holds over and under the
         bars, for the interpretation line and its gap and for guard bars that
-        reach past the rest."""
+        reach past the rest. A TLC39 has no line, but may reach up past the
+        point it is put at."""
+        if self.symbology == 'tlc39':
+            _kind, payload = self.symbol()
+            return (payload.above if payload else 0), 0
         guarded = self.symbology in symbologies.GUARD_BARS
         drop = self.GUARD_DROP if guarded else 0
         if not self.show_text:
@@ -2182,6 +2186,15 @@ class BarcodeElement(DesignElement):
         if self.symbology == 'upcean_extension':
             return cell.baseline + self.TEXT_GAP_EXTENSION, drop
         return cell.height + self.TEXT_GAP_ABOVE, drop
+
+    def below_line(self) -> int:
+        """Dots of the box under the last row of bars, the row an ^FT names:
+        what text_space holds there, or what a TLC39's T hangs past its Code
+        39."""
+        if self.symbology == 'tlc39':
+            _kind, payload = self.symbol()
+            return payload.height - payload.line if payload else 0
+        return self.text_space()[1]
 
     def text_height(self) -> int:
         """Dots of the box that are not the bars."""

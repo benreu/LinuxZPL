@@ -236,8 +236,10 @@ class ZPLRenderer:
         # PIL cannot rotate what has not been drawn, so the symbol is drawn
         # into its own image and turned as a whole. The image is the ink alone,
         # as the mask black is pasted through or ^FR inverts under, with room
-        # on every side of the box for text that runs on past it.
-        left = top = right = bottom = 0
+        # on every side of the box for text that runs on past it, and on the
+        # right for a TLC39's MicroPDF417, which may too.
+        left = top = bottom = 0
+        right = max([0] + [rx + rw - run for rx, _ry, rw, _rh in layout['rects']])
         for piece, (drawn, _run, _stack, _baseline, above) in texts:
             left = max(left, -piece.x)
             top = max(top, above - piece.y)
