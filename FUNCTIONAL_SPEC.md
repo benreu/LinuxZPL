@@ -652,18 +652,27 @@ by columns and rows, and data too long for the size draws nothing and keeps
 that size's footprint. A drag asks for a module width across and a row height
 down, independently, as a linear barcode's does. The symbol starts in byte
 compaction, so a message that opens with text spends a codeword latching into
-it, and a run of digits goes into numeric compaction whenever that is
-shorter - which is what lets mode 0 hold the eight digits Table 10 gives it.
-Text is written a character at a time, as a printer writes it: a capital
-among lower case, and punctuation anywhere, is shifted to rather than latched
-to, even where latching would be shorter. The room the data leaves is padded
-with the eight codewords a printer pads with, over and over - text
-compaction's switches between its submodes, which decode to nothing - where
-zint pads with a text latch. Every size, every correction share and both of
+it. The room the data leaves is padded with the eight codewords a printer
+pads with, over and over - text compaction's switches between its submodes,
+which decode to nothing - starting again, after a 900 more, every three times
+through, where zint pads with a text latch. Every size, every correction share and both of
 Table 10's capacities are checked against the table; every size filled to
 its last codeword is drawn module for module as zint draws it, and read back
 by zxing-cpp. Seven symbols on a printed label - four `^BF` sizes, a series
 of two and a `^B7` - match it module for module, padding and all.
+
+**PDF417 and MicroPDF417 write a message in the modes a printer does**, which
+are not always the fewest codewords, since what does not fit the size asked
+for draws nothing. Fourteen digits or more go into numeric compaction, and
+fewer only when there is no text next to them: any number in a MicroPDF417 or
+after bytes, eight or more in a PDF417 or after text. Text is written a
+character at a time: a capital among lower case, and punctuation anywhere, is
+shifted to, unless five capitals or four of punctuation come together, which
+are latched to. A byte text cannot hold is shifted to when it is alone in
+text, and otherwise takes text of fewer than five characters either side into
+byte compaction with it. A message too long that way for its size - a `^BF`,
+or a `^B7` given both its columns and rows - goes in as bytes alone if it
+fits so, as letters and digits by turns do.
 
 **An `^FM` series is one element.** `^FM` gives a PDF417 or MicroPDF417 whose
 message is too long for one symbol an origin for each symbol it needs - up to
@@ -720,16 +729,28 @@ MicroPDF417, only the Code 39; an ECI number that is not six digits draws
 nothing and keeps the Code 39's footprint, since the printer refuses it. The
 Code 39 is `^BT`'s w1, r1 and h1 - module width, ratio and height, held
 where every barcode holds them - and the MicroPDF417 its w2 and h2, a module
-width and row height in dots. As a printer drew the manual's own example
-(§18): the MicroPDF417 on top, a module in from the origin and half of one
-down; the Code 39 a MicroPDF417 module below it, at the origin's left; and a
-lone Code 39 `T`, with no start or stop, ten of the Code 39's modules past
-its end and four past each of its ends up and down - 250 × 99 dots at a 203
-dpi head's defaults. The MicroPDF417 opens with ISO/IEC 15438's linkage flag,
-which zxing-cpp will not read, and holds the data in its shortest
-compaction, padded as `^BF` pads; its size is the smallest four-column one
-that would hold the flag and the data in byte compaction, which is how a
-printer sized it. Two module widths in one symbol cannot be
+width and row height in dots. As a printer drew them (§18): the MicroPDF417 on
+top, one of the Code 39's modules in from the origin and a dot down; the Code
+39 one of its own modules below it, at the origin's left; and a lone Code 39 `T`, with
+no start or stop, ten of the Code 39's modules past its end and past each of
+its ends up and down by 0.2136 of its height - 250 × 99 dots for the manual's
+example at a 203 dpi head's defaults. Its Code 39 and `T` are what it is
+turned and justified by, and its box: a MicroPDF417 wider than they are runs
+on past it. A `T` taller than the MicroPDF417 leaves room for reaches up past
+the `^FO`, and the box with it; an `^FT` names the last row of the Code 39.
+
+The MicroPDF417 carries the letters and digits after the first comma, with
+asterisks for the commas between them, and leaves out anything else; more
+than 25 characters between commas, or 150 in all, print nothing. It opens
+with ISO/IEC 15438's linkage flag, which zxing-cpp will not read, and is
+compacted and padded as a `^BF` is. How many rows it is given room for goes by
+how many characters there are, not by what they are: for a serial number
+alone 6 up to 22 characters and 8 past that, and otherwise the smallest
+four-column size that holds them in byte compaction, but never the one of
+four rows. What does not fit that goes in bytes, with no linkage flag, if it
+fits so; failing that it is drawn a size larger, which reaches up past the
+`^FO`; and failing that a printer leaves the MicroPDF417 off, where this
+draws nothing and says why. Two module widths in one symbol cannot be
 a grid, so it is drawn in dots as a MaxiCode is, turns as one field, and
 offers no handles; Edit Barcode's Module Width, Ratio and Bar Height set the
 Code 39, and two number boxes the MicroPDF417. Every one of the five sizes
@@ -3941,34 +3962,35 @@ rather than requirements:
   drawing of its own example has modules 6 dots wide and rows 8 dots tall
   for `^BY6^BFN,8`, and the new_commands label printed `h` 8, 10, 4 and 12
   as rows that tall. Data too long for the mode `^BF` names printed nothing.
-- **PDF417 text is compacted as a printer compacts it, as far as one label
-  shows.** A character at a time: shifted to where a shift reaches it - a
-  capital from lower case, punctuation from anywhere - and latched to
-  otherwise, with no look ahead. The printer shifted each capital of a run
-  of three and a comma, asterisks and a full stop where looking ahead would
-  have latched; it has not been seen to meet a longer run of capitals, nor
-  a run of punctuation, where it may latch after all. It put a run of
-  fourteen digits into numeric compaction, as this does; where it stops
-  switching for a shorter run has not been seen.
+- **How PDF417 and MicroPDF417 compact a message was read off a ZT410** at
+  203 dpi (§3.3): 1149 `^BF` symbols and 431 `^B7` ones it drew into its
+  memory, read back codeword by codeword, padding included, and every one of
+  them the codewords this writes but for two sorts. A MicroPDF417 whose
+  message is wrapped as ISO/IEC 15434's format 05 or 06 (`[)>`, RS, `05` or
+  `06`, GS, …, RS, EOT) is written with a single codeword for the wrapper,
+  and others for each GS inside it, which makes it shorter: 15 codewords
+  where this writes 28 for one, so this can refuse a size a printer finds
+  room in. And `\&` and `\\` in the field data, which the manual gives as a
+  carriage return with a line feed and as a backslash, are drawn as the
+  characters they are, where a printer reads them, and drops a backslash
+  before anything else.
 - **An `^FM` series' control block is a printer's, and its file ID is one
   label's.** Both series on the new_commands label carried the file ID
   `0, 0, 36`. Whether a printer always writes that one, or counts, or
   derives it from the data, one label cannot say; a reader returns the same
   message whatever it is. What the printer does with a pair that is neither
   two numbers nor `e`, read here as `e`, has not been printed.
-- **A TLC39 is drawn as a printer drew the manual's own example, at its
-  default sizes only.** The manual's drawing (p.135) has the Code 39 on top
-  and the MicroPDF417 under it; a printer put the MicroPDF417 on top, and
-  beside the Code 39 the narrow piece the drawing shows and nothing in the
-  text accounts for: a lone Code 39 `T`. Its MicroPDF417 read back codeword
-  for codeword - the linkage flag, the data with asterisks for commas in
-  text, numeric and text compaction, and `^BF`'s padding - in twelve rows,
-  where the data needs ten; twelve is the size the data would need in byte
-  compaction. Only w1 2, r1 2.0, h1 40, w2 2 and h2 4 have been printed, so
-  which size each distance goes with is taken from the module it matched
-  there: the MicroPDF417 a w2 in and half a w2 down, a w2 above the Code 39,
-  and the `T` ten w1 past it and four w1 past each end. Whether a TLC39 with
-  no MicroPDF417 has its `T` has not been printed; it is drawn without.
+- **How a TLC39 is laid out was read off a ZT410 at 203 dpi** (§3.3), not
+  from the manual, whose drawing (p.135) has the Code 39 on top and the
+  MicroPDF417 under it, and whose text does not account for the narrow piece
+  beside it, a lone Code 39 `T`. 928 of them drawn into its memory - each of
+  w1, r1, h1, w2 and h2 by itself, w1 1 to 7 and w2 1 to 7, every ratio at w1 1
+  to 4, bars 5 to 5170 dots tall, a serial number of every length, up to 150 characters of
+  data, every turn, `^FO` and `^FT` - are these dots for dot, except as
+  follows. Right justified, a printer moves the MicroPDF417 along by 35 dots
+  for every dot w1 is wider than w2, which looks like a slip of its own and is
+  not drawn. With a MicroPDF417 it cannot fit, a printer prints the Code 39
+  and `T` without it. A TLC39 with no comma after its ECI number has no `T`.
 - **`tests/fixtures/new_commands.zpl` is the label that settled the entries
   above, and `^TB`'s (below).** Printed on a 203 dpi printer on 2026-09-29,
   sent through the console as it is, and scanned at 300 ppi; every symbol on
@@ -4019,9 +4041,7 @@ rather than requirements:
   same way as where they go (below): nine symbologies at 18 combinations of
   module width and ratio, Interleaved 2 of 5 at 66 more, and the postal codes
   at module widths 1 to 10 and heights of 5 to 83 dots. Another resolution is
-  not checked, and the postal codes' spacing may follow it. A TLC39's Code 39
-  is still drawn with its wide bars rounded to the nearest dot (§3.3); the
-  printer rounds them some other way when its ratio does not come out whole.
+  not checked, and the postal codes' spacing may follow it.
 - **What a decoder calls a UPC or a Codabar is the decoder's, not the
   symbol's.** zxing-cpp 2.2.1 names a UPC-A `UPCA` and gives its twelve
   digits, hands a UPC-E back in its compressed eight-digit form, and reports
