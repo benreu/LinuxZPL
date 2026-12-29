@@ -78,8 +78,8 @@ class DocumentHandler:
           show_document() here with the one drawn for this printer,
         - None for the window's own question.
 
-        Not asked about a label with nothing on it, which takes the printer's
-        resolution as it is."""
+        Asked about a label with nothing on it too; there None rescales it
+        without a question, so it stays the same size on paper."""
         return None
 
     # The undo history. Each `entry` is a zplcore.history.UndoEntry, the same

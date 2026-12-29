@@ -267,8 +267,8 @@ window.show_document(document, history)  # another document of the same label
   (the dots stay as they are, now the printer's), `'handled'` (the window
   leaves the document at its own resolution) or `None` for the window's
   question; anything else is a `ValueError`. It may call `show_document` first
-  and answer `'handled'`. An empty label takes the printer's resolution
-  without being asked about.
+  and answer `'handled'`. It is asked about an empty label too, where
+  `None` rescales it without a question.
 - `recording(entry)` comes just before a change is recorded, so whatever it
   does to the document is undone and redone with that change; if it changes
   what the Properties panel shows, call `properties.refresh()`.

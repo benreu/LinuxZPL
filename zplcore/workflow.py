@@ -133,7 +133,8 @@ def handler_first(document, decide, ask):
     """An `ask` for reconcile_dpi that puts the question to a program
     embedding the window before anyone else: `decide(document_dpi,
     printer_dpi, assumed)` is DocumentHandler.resolution_differs, and `ask`
-    the window's own question, asked when that gives None.
+    the window's own question, asked when that gives None. With nothing on
+    the label there are no dots to protect, so then it is rescaled unasked.
 
     While `decide` runs the document carries its own resolution, which a
     document just parsed does not yet, and 'handled' leaves it with that.
@@ -145,6 +146,8 @@ def handler_first(document, decide, ask):
             return answer
         document.dpi = before
         if answer is None:
+            if not document.elements:
+                return 'rescale'
             return ask(old, printer_dpi, assumed, w_in, h_in)
         if answer not in ('rescale', 'keep'):
             raise ValueError(f"resolution_differs gave {answer!r}, not "
@@ -165,7 +168,9 @@ def reconcile_dpi(document, printer_dpi, ask, file_dpi=_FROM_DOCUMENT):
     `ask(old_dpi, printer_dpi, assumed, w_in, h_in)` returns 'rescale', 'keep'
     or 'cancel' - or, from a program embedding the window (handler_first),
     'handled', which leaves the document at its own resolution. Returns a note
-    for the status bar when it rescaled, else None.
+    for the status bar when it rescaled, else None. A label with nothing on it
+    is never worth a note: it is still blank and still the same size on paper,
+    so nothing the user would save or undo has changed.
     """
     if file_dpi is _FROM_DOCUMENT:
         old, assumed = document.dpi, False
@@ -177,7 +182,7 @@ def reconcile_dpi(document, printer_dpi, ask, file_dpi=_FROM_DOCUMENT):
         assumed = not file_dpi or file_dpi <= 0
         old = fonts.DEFAULT_DPI if assumed else file_dpi
 
-    if old == printer_dpi or not document.elements:
+    if old == printer_dpi:
         document.dpi = printer_dpi
         # A resident bitmap font's cell is the resolution's, and so is a
         # MaxiCode's size in dots, so either can change size without a single
@@ -194,6 +199,8 @@ def reconcile_dpi(document, printer_dpi, ask, file_dpi=_FROM_DOCUMENT):
         document.rescale(printer_dpi / old)
         document.dpi = printer_dpi
         document.sync_to_dpi()
+        if not document.elements:
+            return None
         return f"rescaled from {old} to {printer_dpi} dpi"
 
     if answer == 'handled':

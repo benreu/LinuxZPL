@@ -145,6 +145,14 @@ class QtUI:
         dialogs.QFileDialog = Chooser
         return asked
 
+    def choose_printer_dpi(self, dpi):
+        """File > Choose Printer..., accepted with another resolution."""
+        from qtui import dialogs
+        w = self.window
+        dialogs.choose_printer_dialog = lambda *a, **k: (
+            (w.printer_connection, dpi, w.printer_font_device), False)
+        w.on_choose_printer()
+
     def stub_dpi_question(self):
         """The window's own resolution question, answered Keep Dots; what it
         was asked, in a list."""
@@ -268,6 +276,14 @@ class GtkUI:
         Gtk.FileChooserDialog.run = run
         Gtk.FileChooserDialog.get_filename = lambda dialog: ui.pick
         return asked
+
+    def choose_printer_dpi(self, dpi):
+        """File > Choose Printer..., accepted with another resolution."""
+        from gtkui import window
+        w = self.window
+        window._choose_printer_dialog = lambda *a, **k: (
+            (w.printer_connection, dpi, w.printer_font_device), False)
+        w.on_choose_printer_clicked(None)
 
     def stub_dpi_question(self):
         """The window's own resolution question, answered Keep Dots; what it
@@ -646,6 +662,43 @@ def resolution_session(ui, check):
     asked = differs()
     check("a label that does not say is assumed to be 203 dpi",
           asked == [('differs', 203, 300, True)], asked)
+    w.printer_dpi = 203
+
+    # --- a label with nothing on it ------------------------------------------
+    def size():
+        doc = ui.document()
+        return doc.dpi, doc.label_width, doc.label_height
+
+    blank = "^XA^PW1200^LL1800\n^FXDESIGNER_DPI:300\n^XZ"
+    h.answer = None
+    own.clear()
+    h.take()
+    kept = w.history
+    kept_snapshot = kept.current.snapshot
+    w.load_text(blank)
+    asked = differs()
+    check("a load asks the handler about an empty label too",
+          asked == [('differs', 300, 203, False)], asked)
+    check("and given None keeps its size on paper, with no question and "
+          "nothing unsaved", size() == (203, 812, 1218) and not own
+          and not w.unsaved_changes, (size(), own, w.unsaved_changes))
+    check("the last label's history is not touched by it",
+          kept.current.snapshot is kept_snapshot)
+    ui.choose_printer_dpi(300)
+    asked = differs()
+    check("Choose Printer does the same: the handler is asked, the size on "
+          "paper kept", asked == [('differs', 203, 300, False)]
+          and size() == (300, 1200, 1800) and not own, (asked, size(), own))
+    check("with nothing unsaved and nothing to undo",
+          not w.unsaved_changes and not w.history.undo)
+    ui.add_text()
+    ui.undo()
+    check("and undoing what is added next leaves the label that size",
+          size() == (300, 1200, 1800) and not ui.elements(), size())
+    h.answer = 'handled'
+    ui.choose_printer_dpi(203)
+    check("'handled' leaves an empty label alone", size() == (300, 1200, 1800),
+          size())
     w.printer_dpi = 203
 
     # --- the handler shows another document from the question ----------------

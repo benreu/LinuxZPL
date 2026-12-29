@@ -59,6 +59,8 @@
         <p>Also leaves the dots alone. The new resolution still applies.</p>
       </item>
     </terms>
+    <p>With nothing on the label there is nothing to ask: it keeps its size on
+    paper.</p>
     <p>A file with no resolution noted in it, such as one from another
     program, is taken to be 203 dpi, and the question says it was assumed.
     A MaxiCode is always the same size on paper, so it is re-drawn for the

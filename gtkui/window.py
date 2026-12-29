@@ -4143,6 +4143,12 @@ class ZPLViewerWindow(Gtk.Window):
             self._ask_dpi_rescale)
         note = workflow.reconcile_dpi(document, self.printer_dpi, ask,
                                       file_dpi=loaded_dpi)
+        if loaded_dpi is workflow._FROM_DOCUMENT and not document.elements \
+                and document is self.design_canvas.document:
+            # A blank label rescales without an undo entry of its own, so the
+            # entry it stands at follows, or undo would bring back the old
+            # dots. On a load the history is still the last label's.
+            self._history.current.snapshot = document.snapshot()
         self.label_width = self.design_canvas.label_width
         self.label_height = self.design_canvas.label_height
         return note

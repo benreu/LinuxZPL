@@ -935,7 +935,8 @@ windows to it.
   nothing changes.
 - The handler's `resolution_differs(document_dpi, printer_dpi, assumed)` is
   asked wherever the window would ask about a label drawn for another
-  resolution, and before it does: `'rescale'` and `'keep'` do what the
+  resolution, and before it does, and about an empty label, which the window
+  rescales without asking (§11): `'rescale'` and `'keep'` do what the
   question's buttons do, `None` leaves it to the question, and `'handled'`
   leaves the document as it is, at its own resolution. The handler may put
   another document on the canvas (`show_document`) before giving that answer.
@@ -3092,6 +3093,12 @@ choice is made, it is re-drawn at the new resolution at the one size a printer
 prints it (§3.3), and an undo across the change brings it back at the new one. It is the one rule for scaling an element
 that resizing a group (§5) applies too, there with a factor per axis and about
 the group's anchor rather than the label's origin.
+
+**A label with nothing on it is rescaled without asking.** There are no dots
+to protect, and keeping them would make it another size on paper: 4 x 6 inches
+at 203 dpi is 2.7 x 4.1 at 300. It is still a blank label of the same size, so
+this is no unsaved change and no undo entry, and undo never goes back to the
+old dots of the blank label itself.
 
 **A file with no recorded resolution is assumed to be 203 dpi**, not the
 printer's current setting. Adopting the printer's setting would stamp a guess
