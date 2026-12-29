@@ -758,16 +758,13 @@ def _text_format_rows(editor, form, element: TextElement,
     form.addRow("Reverse:", fr_check)
     set_tip(fr_check, 'reverse_print', form)
 
-    chosen = {'path': element.font_path, 'family': element.font_family}
+    # The name is the label's own, for a font that is not installed here
+    chosen = {'path': element.font_path, 'family': element.font_family,
+              'name': element.printer_font_name}
 
     def font_display():
-        if chosen['family']:
-            mapped = zpl_fonts.mapped_name_for_file(chosen['path'])
-            if mapped:
-                return f"{chosen['family']} ({mapped})"
-            return chosen['family']
-        return (f"Default ({document.font_family})" if document.font_family
-                else "Default")
+        return zpl_fonts.font_row_text(chosen['path'], chosen['family'],
+                                       chosen['name'], document.font_family)
 
     font_row = QWidget()
     font_layout = QHBoxLayout(font_row)
@@ -799,8 +796,8 @@ def _text_format_rows(editor, form, element: TextElement,
         editor.changed()
 
     def on_clear():
-        # Back to the document font, or the printer's built-in font A.
-        chosen['family'], chosen['path'] = None, None
+        # Back to the document font, or the printer's built-in font F.
+        chosen['family'], chosen['path'], chosen['name'] = None, None, None
         font_label.setText(font_display())
         editor.changed()
 
@@ -980,7 +977,9 @@ def _text_format_rows(editor, form, element: TextElement,
                                                   document.dpi)
             show_block(element.block)
 
-        if chosen['path'] != element.font_path:
+        if chosen['path'] != element.font_path or (
+                not chosen['path']
+                and chosen['name'] != element.printer_font_name):
             if chosen['path']:
                 # The font is only recorded here; it is uploaded at print
                 # time, so choosing a font never blocks on the network.

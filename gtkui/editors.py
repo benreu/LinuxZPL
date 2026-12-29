@@ -345,7 +345,9 @@ def _text_format_rows(window, editor, content, element, show_text=None):
     make_row("Reverse:", fr_check, tip='reverse_print')
 
     # Font chooser (installed families only)
-    selected_font = [element.font_path, element.font_family]
+    # The name is the label's own, for a font that is not installed here
+    selected_font = [element.font_path, element.font_family,
+                     element.printer_font_name]
 
     font_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     font_lbl = Gtk.Label(label="Font:")
@@ -354,13 +356,8 @@ def _text_format_rows(window, editor, content, element, show_text=None):
     font_row.pack_start(font_lbl, False, False, 0)
 
     def _font_display():
-        if selected_font[1]:
-            mapped = zpl_fonts.mapped_name_for_file(selected_font[0])
-            if mapped:
-                return f"{selected_font[1]} ({mapped})"
-            return selected_font[1]
-        canvas_family = window.design_canvas.font_family
-        return f"Default ({canvas_family})" if canvas_family else "Default"
+        return zpl_fonts.font_row_text(*selected_font,
+                                       window.design_canvas.font_family)
 
     font_name_lbl = Gtk.Label(label=_font_display())
     font_name_lbl.set_halign(Gtk.Align.START)
@@ -415,7 +412,7 @@ def _text_format_rows(window, editor, content, element, show_text=None):
         editor.changed()
 
     def on_font_clear(btn):
-        selected_font[0], selected_font[1] = None, None
+        selected_font[:] = None, None, None
         font_name_lbl.set_text(_font_display())
         editor.changed()
 
@@ -578,8 +575,9 @@ def _text_format_rows(window, editor, content, element, show_text=None):
 
         window.design_canvas.sync_text_width(element)
 
-        new_path, new_family = selected_font
-        if new_path != element.font_path:
+        new_path, new_family, named = selected_font
+        if new_path != element.font_path or (
+                not new_path and named != element.printer_font_name):
             if new_path:
                 # The font is only recorded here; it is uploaded at print
                 # time, so choosing a font never blocks on the network.

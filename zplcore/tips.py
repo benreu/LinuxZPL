@@ -62,7 +62,9 @@ TIPS = {
     'char_gap': "Extra space between characters, in dots (^FP).",
     'font':
         "A TrueType font from this computer, uploaded to the printer when "
-        "the label prints. Clear goes back to the label's default.",
+        "the label prints. Clear goes back to the label's default. One that "
+        "is not installed here is measured and drawn in another font, so its "
+        "width is approximate.",
     'wrap':
         "Breaks the text into lines to fit a width. Typing a line break in "
         "the text ticks this for you.",

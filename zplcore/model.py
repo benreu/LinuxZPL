@@ -633,6 +633,11 @@ def _copy_element(element):
     return clone
 
 
+# The resident font new text is in, and text goes back to when its own is taken
+# away
+NEW_TEXT_FONT = 'F'
+
+
 class TextElement(DesignElement):
     """Text element for the designer."""
 
@@ -655,7 +660,7 @@ class TextElement(DesignElement):
 
     def __init__(self, x: int = 50, y: int = 50, text: str = "Label",
                  font_height: int = 26, font_width: int = 26,
-                 font_code: str = 'F', orientation: str = 'N',
+                 font_code: str = NEW_TEXT_FONT, orientation: str = 'N',
                  field_number=None, field_prompt=None,
                  serial_start=None, serial_increment=None,
                  serial_leading_zero=False,
@@ -745,15 +750,19 @@ class TextElement(DesignElement):
     def face(self, default_font_path: Optional[str] = None) -> Optional[str]:
         """The font file this field is measured and drawn in, or None for
         none: its own, else the document's - with either it is written ^A@ -
-        else, sent as ^A0, font 0's stand-in (fonts.resident_face).
+        else, sent as ^A0, font 0's stand-in (fonts.resident_face) - or, sent
+        as an ^A@ whose font is not installed here, the stand-in for that
+        (fonts.missing_face).
 
         The one spelling of that rule, which every measure and every drawing
-        path asks rather than choosing a face for itself. The stand-in is
+        path asks rather than choosing a face for itself. A stand-in is
         never put in font_path: that is a font this app uploads and reports
         missing, and font 0 is already in the printer.
         """
         return (self.font_path or default_font_path
-                or zpl_fonts.resident_face(self.font_code))
+                or zpl_fonts.resident_face(self.font_code)
+                or (zpl_fonts.missing_face() if self.font_code == '@'
+                    else None))
 
     def cell(self, default_font_path: Optional[str] = None,
              dpi: int = zpl_fonts.DEFAULT_DPI) -> TextCell:
@@ -4216,6 +4225,10 @@ class Document:
         # be written against the new name. This font is one this app will
         # upload, so it goes to E: like any other.
         element.printer_font_spec = None
+        if not printer_font_name and element.font_code == '@':
+            # Read from an ^A@, and now naming no font: written as one, it
+            # would print in whichever font the last ^A@ named.
+            element.font_code = NEW_TEXT_FONT
         if font_path:
             zpl_fonts.register_app_font(font_path)
         self._refit_block(element, lines, widest)

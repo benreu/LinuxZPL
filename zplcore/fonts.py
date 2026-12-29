@@ -674,6 +674,34 @@ def resident_face(code: str) -> Optional[str]:
     return _resident_cache[code]
 
 
+def missing_face() -> Optional[str]:
+    """The installed face that stands in for a downloaded font (^A@) that is
+    not installed here, or None: DejaVu Sans, which also draws such a field.
+
+    How wide the font's own letters are is not known, only that downloaded
+    fonts are nearly all proportional: six measured on 2026-12-29 averaged
+    0.50 to 0.60 of the font width a character, DejaVu Sans 0.58. Taking the
+    whole font width, as a fixed-width font would be, drew them twice as wide.
+
+    Never a font_path, as for resident_face: the field's own font is still the
+    one the label names and the printer has to have.
+    """
+    return file_for_family('DejaVu Sans')
+
+
+def font_row_text(path: Optional[str], family: Optional[str],
+                  name: Optional[str], label_family: Optional[str]) -> str:
+    """What a text editor's Font row shows for a field's own font - its file,
+    family and printer name - on a label whose font is `label_family`."""
+    if family or path:
+        family = family or Path(path).stem
+        mapped = mapped_name_for_file(path)
+        return f"{family} ({mapped})" if mapped else family
+    if name:
+        return f"{name} (not installed)"
+    return f"Default ({label_family})" if label_family else "Default"
+
+
 def _is_standin(font_path: Optional[str]) -> bool:
     return bool(font_path) and font_path == resident_face('0')
 
