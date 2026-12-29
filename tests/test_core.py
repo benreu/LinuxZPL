@@ -15145,7 +15145,46 @@ check("and takes every notice without complaint",
       _bare.opened(None) is None and _bare.opened('/tmp/a.zpl') is None
       and _bare.saved('/tmp/a.zpl') is None and _bare.dirty_changed(True) is None
       and _bare.recording(None) is None and _bare.restored(None) is None
-      and _bare.history_started(None) is None)
+      and _bare.history_started(None) is None
+      and _bare.resolution_differs(300, 203, False) is None)
+
+# --- the resolution question, put to a program embedding the window first ---
+def _hf(answer, own='keep'):
+    """A 300 dpi file on a 203 dpi printer: the document, the note, what the
+    handler was told, and how often the window's own question was asked."""
+    doc, file_dpi = zpl_parser.parse_zpl(
+        "^XA^PW600^LL400\n^FXDESIGNER_DPI:300\n^FO50,50^A0N,40,40^FDx^FS\n^XZ")
+    told, own_asked = [], []
+    def decide(*a):
+        told.append(a + (doc.dpi,))
+        return answer
+    note = workflow.reconcile_dpi(
+        doc, 203, workflow.handler_first(
+            doc, decide, lambda *a: own_asked.append(a) or own),
+        file_dpi=file_dpi)
+    return doc, note, told, len(own_asked)
+
+_hf_doc, _hf_note, _hf_told, _hf_own = _hf('handled')
+check("a loaded label the handler dealt with keeps the file's resolution",
+      _hf_doc.dpi == 300 and _hf_doc.elements[0].x == 50 and _hf_note is None
+      and not _hf_own, (_hf_doc.dpi, _hf_note, _hf_own))
+check("the handler is told both resolutions, with the document at its own",
+      _hf_told == [(300, 203, False, 300)], _hf_told)
+_hf_doc, _hf_note, _, _hf_own = _hf('rescale')
+check("its 'rescale' rescales without the window's question",
+      _hf_doc.dpi == 203 and _hf_doc.elements[0].x == 34 and _hf_note
+      and not _hf_own, (_hf_doc.dpi, _hf_doc.elements[0].x))
+_hf_doc, _hf_note, _, _hf_own = _hf('keep')
+check("its 'keep' keeps the dots, for this printer",
+      _hf_doc.dpi == 203 and _hf_doc.elements[0].x == 50 and not _hf_note
+      and not _hf_own)
+check("its None leaves it to the window", _hf(None, 'rescale')[3] == 1)
+try:
+    _hf('yes')
+    _hf_refused = False
+except ValueError:
+    _hf_refused = True
+check("any other answer is an error", _hf_refused)
 
 # --- the undo history both windows keep -------------------------------------
 from zplcore.history import History, UndoEntry

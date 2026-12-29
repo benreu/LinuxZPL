@@ -145,6 +145,14 @@ class QtUI:
         dialogs.QFileDialog = Chooser
         return asked
 
+    def stub_dpi_question(self):
+        """The window's own resolution question, answered Keep Dots; what it
+        was asked, in a list."""
+        from qtui import dialogs
+        asked = []
+        dialogs.ask_dpi_rescale = lambda parent, *a: asked.append(a) or 'keep'
+        return asked
+
     def stub_warnings(self):
         """The text of each warning shown from now on, in a list."""
         from qtui import dialogs
@@ -259,6 +267,19 @@ class GtkUI:
 
         Gtk.FileChooserDialog.run = run
         Gtk.FileChooserDialog.get_filename = lambda dialog: ui.pick
+        return asked
+
+    def stub_dpi_question(self):
+        """The window's own resolution question, answered Keep Dots; what it
+        was asked, in a list."""
+        from gi.repository import Gtk
+        asked = []
+
+        def run(dialog):
+            asked.append(dialog.props.text)
+            return Gtk.ResponseType.NO
+
+        Gtk.MessageDialog.run = run
         return asked
 
     def stub_warnings(self):
@@ -570,6 +591,129 @@ def history_session(ui, check):
     w.unsaved_changes = False
 
 
+class Resolver(Historian):
+    """A handler that answers the resolution question, with an answer or by
+    calling something that gives one."""
+
+    answer = None
+
+    def resolution_differs(self, document_dpi, printer_dpi, assumed):
+        self.events.append(('differs', document_dpi, printer_dpi, assumed))
+        return self.answer() if callable(self.answer) else self.answer
+
+
+def resolution_session(ui, check):
+    """A label drawn for another resolution than the printer's."""
+    w = ui.window
+    own = ui.stub_dpi_question()
+    h = Resolver(w)
+    w.set_document_handler(h)
+    printer_before = w.printer_dpi
+    w.printer_dpi = 203
+    drawn = "^XA^PW600^LL900\n^FXDESIGNER_DPI:300\n^FO60,60^A0N,30,30^FDx^FS\n^XZ"
+
+    def state():
+        doc = ui.document()
+        return doc.dpi, doc.label_width, doc.elements[0].x
+
+    def differs():
+        return [e for e in h.take() if e[0] == 'differs']
+
+    # --- loading -----------------------------------------------------------
+    w.load_text(drawn)
+    asked = differs()
+    check("a load asks the handler about the resolution, then, given None, "
+          "asks its own question", asked == [('differs', 300, 203, False)]
+          and len(own) == 1, (asked, own))
+    own.clear()
+    h.answer = 'rescale'
+    w.load_text(drawn)
+    check("'rescale' rescales, an unsaved change",
+          state() == (203, 406, 41) and w.unsaved_changes, state())
+    h.answer = 'keep'
+    w.load_text(drawn)
+    check("'keep' keeps the dots, for this printer",
+          state() == (203, 600, 60) and not w.unsaved_changes, state())
+    h.answer = 'handled'
+    w.load_text(drawn)
+    check("'handled' leaves the label at its own resolution",
+          state() == (300, 600, 60) and not w.unsaved_changes, state())
+    check("none of them brings the window's own question", not own, own)
+    h.take()
+    w.load_text(TEXT_ZPL)
+    w.printer_dpi = 300
+    w.load_text(TEXT_ZPL)
+    asked = differs()
+    check("a label that does not say is assumed to be 203 dpi",
+          asked == [('differs', 203, 300, True)], asked)
+    w.printer_dpi = 203
+
+    # --- the handler shows another document from the question ----------------
+    def swap():
+        w.show_document(other, its_history)
+        return 'handled'
+
+    ui.show_panel()
+    w.load_text(TEXT_ZPL)
+    ui.select(ui.elements()[0])
+    ui.type_in_id_box("the last label's")
+    other = Document(406, 609, dpi=203)
+    other.add_text_element("Drawn for 203")
+    its_history = History(other.snapshot())
+    h.answer = swap
+    h.take()
+    loaded = w.load_text(drawn)
+    events = [e[0] for e in h.take()]
+    check("a document shown from the question is the label loaded",
+          loaded and ui.document() is other and w.history.current is not None
+          and not w.unsaved_changes)
+    check("and an edit pending in the last label is not recorded into it",
+          events == ['differs', 'started', 'opened'], events)
+
+    # --- the printer's resolution changes ------------------------------------
+    h.answer = 'handled'
+    w.apply_label_settings(900, 1200, 300, 3.0, 4.0)
+    check("a label left at its own resolution takes the size typed in inches",
+          (other.dpi, other.label_width, other.label_height) == (203, 609, 812),
+          (other.dpi, other.label_width, other.label_height))
+    w.printer_dpi = 203
+    big = Document(1200, 1800, dpi=300)
+    big.add_text_element("Drawn for 300")
+    big.transform.home = (15, 15)
+    big_history = History(big.snapshot())
+
+    def show_big():
+        w.show_document(big, big_history)
+        return 'handled'
+
+    h.answer = show_big
+    typed = other.transform.copy()
+    home = other.transform.home
+    w.apply_label_settings(900, 1200, 300, 3.0, 4.0, typed)
+    check("a document shown from the question takes the size, as one entry",
+          ui.document() is big and w.history is big_history
+          and (big.label_width, big.label_height) == (900, 1200)
+          and len(big_history.undo) == 1,
+          (big.label_width, big.label_height, len(big_history.undo)))
+    check("and keeps its own label home when none was typed",
+          big.transform.home == (15, 15), big.transform.home)
+    w.printer_dpi = 203
+    w.show_document(other, its_history)
+    typed = other.transform.copy()
+    typed.home = (9, 9)
+    w.apply_label_settings(900, 1200, 300, 3.0, 4.0, typed)
+    check("a label home typed there goes to the document shown, not the one "
+          "it replaced", big.transform.home == (9, 9)
+          and other.transform.home == home,
+          (big.transform.home, other.transform.home))
+    check("still without the window's own question", not own, own)
+    w.set_document_handler(None)
+    w.printer_dpi = printer_before
+    w.unsaved_changes = False
+    ui.new()
+    w.unsaved_changes = False
+
+
 def extras_session(ui, check):
     """The Properties panel's form hook, where the image choosers open, and
     the help handler."""
@@ -774,6 +918,7 @@ def main():
 
     session(ui, check)
     history_session(ui, check)
+    resolution_session(ui, check)
     extras_session(ui, check)
     json.dump({'frontend': args.frontend, 'checks': checks}, sys.stdout)
 
