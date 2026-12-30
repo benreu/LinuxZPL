@@ -2912,8 +2912,18 @@ check("the encodation is whichever scheme is shortest for this data",
       < len(zpl_dm.encode('Zebra Technologies Corporation!')),
       "upper case packs three characters into two codewords; mixed case does not")
 
-# ^BX's escapes, which the manual introduces with an underscore on current
-# firmware and a tilde before it.
+# ^BX's escapes. The manual's default is an underscore, or a tilde before
+# that, but a printer put _1ABC in the symbol as it stood unless the command
+# named the _, and a save left it out of the one that did.
+for _named, _wrote, _same in (('', '^BXN,4,200\n', '_1ABC'),
+                              (',,,,_', '^BXN,4,200,0,0,6,_\n', None),
+                              (',,,,!', '^BXN,4,200,0,0,6,!\n', '_1ABC')):
+    _el = zpl_parser.parse_zpl(
+        f"^XA^FO10,10^BXN,4,200{_named}^FD_1ABC^FS^XZ")[0].elements[0]
+    check(f"^BXN,4,200{_named} takes _1 for "
+          + ("two characters" if _same else "an FNC1") + ", and is saved so",
+          (_el._grid() == zpl_dm.encode('_1ABC', escape='')) == bool(_same)
+          and _wrote in _el.to_zpl(), _el.to_zpl())
 check("_d065 is the character with that decimal value, and __ a literal one",
       zpl_dm.encode('AB_d065CD', escape='_') == zpl_dm.encode('ABACD', escape='')
       and zpl_dm.encode('AB__CD', escape='_') == zpl_dm.encode('AB_CD', escape=''))
