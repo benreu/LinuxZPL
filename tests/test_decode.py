@@ -411,7 +411,11 @@ for name, value in (("upper case", "ZEBRA TECHNOLOGIES"),
                     ("digits, in their own four-bit mode", "1234567890"),
                     ("punctuation", "a.b, c: d"),
                     ("bytes above ASCII", "caf\u00e9 r\u00e9sum\u00e9"),
-                    ("a URL", "https://example.com/a?b=1")):
+                    ("a URL", "https://example.com/a?b=1"),
+                    ("an accent among digits", "123\u00e9456"),
+                    ("accents after punctuation", "(((:::\u00e9\u00e9 No 7"),
+                    ("more bytes than a short run counts", "\u00e9" * 40 + "7"),
+                    ("switches too close to be worth making", "9cA3b!!)#@1+/")):
     reads(f"^B0 encodes {name}",
           f"^XA^PW700^LL500^FO60,60^B0N,5^FD{value}^FS^XZ", value, 'Aztec')
 

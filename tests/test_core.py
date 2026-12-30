@@ -3925,6 +3925,67 @@ check("forcing four compact layers gives a symbol of exactly that size",
       len(BarcodeElement(0, 0, 60, 'x', symbology='aztec',
                          params={'aztec_size': '104'}).symbol()[1]) == 11 + 4 * 4)
 
+# What a printer put in the symbol for a message (tests/fixtures/
+# aztec_words.json): which modes it goes through, how big a symbol that takes
+# at each correction, and a byte for an accented letter.
+_az_words = _dm_json.loads((Path(__file__).parent / 'fixtures'
+                            / 'aztec_words.json').read_text())
+_az_off, _az_tried = {}, 0
+for _asked, _symbols in _az_words.items():
+    if _asked == 'what':
+        continue
+    _shape = BarcodeElement(symbology='aztec', params={
+        'aztec_size': _asked or '0'})._aztec_shape()
+    for _text, _printed in _symbols.items():
+        _az_tried += 1
+        _size, _hex = _printed.split()
+        try:
+            _bits = zpl_aztec._encode_text(_text)
+            _layers, _compact, _total, _width = zpl_aztec._choose(
+                _bits, *_shape)
+            _stuffed = zpl_aztec._stuffed(_bits, _width)
+            _drawn = (f"{_layers}{'c' if _compact else 'f'}", [
+                int(''.join(map(str, (_stuffed[i:i + _width]
+                                      + [1] * _width)[:_width])), 2)
+                for i in range(0, len(_stuffed), _width)])
+        except ValueError as _exc:
+            _drawn = str(_exc)
+        if _drawn != (_size, [int(_hex[i:i + 3], 16)
+                              for i in range(0, len(_hex), 3)]):
+            _az_off[_text] = (_asked, _size, _drawn[0])
+check(f"an Aztec is the symbol a printer drew for its data ({_az_tried})",
+      not _az_off, (len(_az_off), dict(list(_az_off.items())[:6])))
+
+
+def _az_refusal(text, **shape):
+    try:
+        return len(zpl_aztec.encode(text, **shape))
+    except ValueError as exc:
+        return str(exc)
+
+
+check("a character the printer leaves out of an Aztec is refused by name",
+      _az_refusal('A\u20acB') == "Aztec has no way to carry '\u20ac'",
+      _az_refusal('A\u20acB'))
+# 5% of a symbol is less than the stuffing adds to ten of these, and the
+# printer drew a symbol with its last codewords missing.
+check("correction too small for the data is refused rather than drawn whole",
+      'too little for this data' in str(_az_refusal('\u00ff' * 10, percent=5))
+      and _az_refusal('\u00ff' * 10, percent=23) == 19,
+      (_az_refusal('\u00ff' * 10, percent=5),
+       _az_refusal('\u00ff' * 10, percent=23)))
+check("a message that leaves its forced size no correction is still drawn",
+      _az_refusal('A' * 48, layers=2, compact=True) == 19,
+      _az_refusal('A' * 48, layers=2, compact=True))
+check("and one too long for it is refused, not truncated",
+      'too much data for an Aztec code of this size'
+      in str(_az_refusal('A' * 49, layers=2, compact=True)),
+      _az_refusal('A' * 49, layers=2, compact=True))
+check("nor is a run of bytes longer than an Aztec can count",
+      'in a row' in str(_az_refusal('\u00e9' * 2100, layers=32,
+                                    compact=False)),
+      _az_refusal('\u00e9' * 2100, layers=32, compact=False))
+
 _rune = BarcodeElement(0, 0, 60, '42', symbology='aztec',
                        params={'aztec_size': '300'})
 check("an Aztec Rune is carried but not drawn - it holds a number, not a message",
