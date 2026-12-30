@@ -72,8 +72,13 @@ def read_flag(params, on='Y', current=False):
     return letter == on.upper() or (letter != 'N' and current)
 
 
-def field_offset(home, shift) -> tuple:
+def field_offset(home, shift, invert=False) -> tuple:
     """What a ^LH origin and a ^LS shift add to every ^FO, as (dx, dy).
+
+    Under ^POI the shift goes the other way: the format is turned end for end
+    afterwards, and ^LS is to the left of the label as it prints. A ZT410 put
+    a field at 75 rather than 25 under ^LS25 after ^POI, and at 25 again after
+    a ^PON; ^PM, though it mirrors the label, makes no difference to it.
 
     A function as well as a method because the parser tracks a *running* home -
     ^LH affects only the fields after it - while the document keeps the first
@@ -86,7 +91,7 @@ def field_offset(home, shift) -> tuple:
     ^LT is not in it. It registers the label against the media rather than
     laying fields out on it - see the module docstring.
     """
-    return (home[0] - shift, home[1])
+    return (home[0] + (shift if invert else -shift), home[1])
 
 
 class LabelTransform:
@@ -115,7 +120,7 @@ class LabelTransform:
 
     def field_offset(self):
         """What this transform's ^LH and ^LS add to every ^FO, as (dx, dy)."""
-        return field_offset(self.home, self.shift)
+        return field_offset(self.home, self.shift, self.invert)
 
     def moves_fields(self) -> bool:
         """Whether anything here displaces a field at all."""
@@ -176,11 +181,16 @@ class LabelTransform:
         dx, dy = self.field_offset()
         fit = self.copy()
         # ^LS feeds the x offset alongside ^LH, so the home absorbs the change
-        # and the shift is left as the file gave it.
+        # and the shift is left as the file gave it - unless it moves fields
+        # right by more than there is room for, and only it can give way.
+        shifted = field_offset((0, 0), self.shift, self.invert)[0]
+        if shifted > max(0, lowest[0]):
+            shifted = max(0, lowest[0])
+            fit.shift = shifted if self.invert else -shifted
         # Never below zero: ^LH's range starts there, and an element that has
         # somehow been placed at a negative x would otherwise be described by
         # a home outside the range instead of an ^FO outside it.
-        fit.home = (max(0, min(dx, lowest[0])) + self.shift,
+        fit.home = (max(0, min(dx, lowest[0]) - shifted),
                     max(0, min(dy, lowest[1])))
         return fit
 

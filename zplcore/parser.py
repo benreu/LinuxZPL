@@ -721,7 +721,8 @@ def parse_zpl(zpl_content: str, renderer=None) -> Tuple[Document, Optional[int]]
             else:
                 doc.transform.reverse = zpl_transforms.read_flag(
                     params, current=doc.transform.reverse)
-            if cmd in ('^LH', '^LS'):
+            if cmd in ('^LH', '^LS', '^PO'):
+                # ^PO is here because a shift goes the other way under ^POI.
                 # ^LT is not in the offset: it registers the label against the
                 # media rather than laying fields out on it, so applying it
                 # would move the design on screen to describe a printer
@@ -731,7 +732,8 @@ def parse_zpl(zpl_content: str, renderer=None) -> Tuple[Document, Optional[int]]
                 # the arithmetic could have a sign wrong and the round-trip
                 # would still look right, since folding in and taking back out
                 # would make the same mistake.
-                origin = zpl_transforms.field_offset(home, doc.transform.shift)
+                origin = zpl_transforms.field_offset(
+                    home, doc.transform.shift, doc.transform.invert)
             continue
 
         if cmd == '^DF':
