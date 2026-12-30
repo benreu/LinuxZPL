@@ -206,6 +206,8 @@ def layout(text, measure, direction='H', gap=0, font_height=0, row=None):
 # The hyphen font 0 breaks a long word with, which it has as this character:
 # a third the width of its own -
 SOFT_HYPHEN = '\u00ad'
+# Where a ^FB's soft hyphen is, in the words it wraps: nothing typed can be it
+SOFT_BREAK = '\x02'
 
 
 def _glyph(piece):
@@ -508,7 +510,7 @@ def _hyphen(font_path) -> str:
 
 def _wrap_unlimited(text, measure, block, gap=0, hyphen='-'):
     """wrap_marked's lines before the block's limit drops any of them."""
-    printed = block.paragraphs(text or "")
+    printed = block.paragraphs(text or "", SOFT_BREAK)
     if block.breaks_words:
         lines = _wrap_text_block(block.words(printed[0]), measure,
                                  block.width, gap)
@@ -539,8 +541,8 @@ def _wrap_unlimited(text, measure, block, gap=0, hyphen='-'):
             left = len(lines) - 1 - row
             marked.append((line, Ending(
                 left <= alone and not (full and not left),
-                split or closed and not left,
-                row > 0 and not (alone and not left), split)))
+                bool(split) or closed and not left,
+                row > 0 and not (alone and not left), split is True)))
         if full and returned:
             # ... and the \& then ends the empty one after it
             marked.append(('', Ending(True)))
@@ -572,7 +574,8 @@ def _wrap_text_block(words, measure, width, gap):
 
 class _Paragraph(NamedTuple):
     """A paragraph of a ^FB, wrapped."""
-    lines: list         # (line, whether it broke a word) for each
+    lines: list         # (line, whether it broke a word) for each, or
+                        # SOFT_BREAK where it did at a soft hyphen
     broken: bool        # whether it ends in what is left of a broken word
     pushed: bool        # whether its last line is a word the last had no room
                         # for, though it had for the space before it
@@ -591,6 +594,16 @@ def _wrap_field_block(words, measure, block, gap, hyphen) -> _Paragraph:
     fits the block but not beside its indent is only broken after another
     was, or on a line the space before it started: otherwise the rest of the
     paragraph runs on after it, past the edge.
+
+    A soft hyphen, a SOFT_BREAK in the word, divides it into parts. As many
+    as fit go on the line with a hyphen after them, but for one that has its
+    own, and the next starts another line. One with no room for the hyphen
+    prints without, and where it is the first, on a line after the one it
+    would have started, however empty that is. A part too long for a line is
+    broken as a word is, from where the parts before it end, and the soft
+    hyphen straight after what is left of it is a character like any other:
+    a hyphen in font 0 and a blank in a bitmap font, though none is printed
+    where the line ends there.
     """
     lines = []
     current = None
@@ -615,27 +628,44 @@ def _wrap_field_block(words, measure, block, gap, hyphen) -> _Paragraph:
         return (not overruns and need(
             current + ' ' * (spaces + (spaces != 1))) >= room())
 
-    for number, word in enumerate(words):
-        spaces += number > 0
-        if not word:
-            continue                # a space more
-        if current is None:
-            spaces = 0              # which a paragraph does not start with
-        start = '' if current is None else current + ' ' * spaces
+    def with_hyphen(line):
+        return line if line.endswith('-') else line + hyphen
+
+    def place(word, start, parts):
+        """Put a word on the line after `start`, or as much of it as fits and
+        the rest on lines of its own. `parts` are what soft hyphens leave to
+        come after it."""
+        nonlocal current, spaces, broken, split, pushed, overruns
+        rest = joined and broken
         broken = pushed = False
-        if overruns or need(start + word) <= room():
+        if rest:
+            start += hyphen if hyphen == SOFT_HYPHEN else ' '
+        if overruns or need(start + word + ''.join(parts)) <= room():
+            current, spaces = start + word + ''.join(parts), 0
+            return True
+        if parts and need(with_hyphen(start + word)) <= room():
             current, spaces = start + word, 0
-            continue
-        if start and full():
-            lines.append((ended(), False))
-            start = ''
-        elif start and (need(word) <= block.width - indent
-                        or need(word) <= block.width and not split):
+            return False
+        short = (need(word) <= block.width - indent
+                 or need(word) <= block.width and not split)
+        if start and joined and short:
+            # The soft hyphen before it is where the line ends
             overruns = need(word) > block.width - indent
-            pushed = True
-            lines.append((ended(), False))
+            line = with_hyphen(start)
+            lines.append((line if not rest and need(line) <= room()
+                          else current, SOFT_BREAK))
             current, spaces = word, 0
-            continue
+            return False
+        if start and not joined and full():
+            lines.append((ended(), False))
+            return place(word, '', parts)
+        if start and not joined and short or parts and not start and (
+                need(word) <= room()):
+            overruns = need(word) > block.width - indent
+            pushed = bool(start)
+            lines.append((ended() if start else '', False))
+            current, spaces = word, 0
+            return False
         while (need(start + word + hyphen) >= room() if broken
                else need(start + word) > room()):
             pieces = clusters(word)
@@ -659,6 +689,22 @@ def _wrap_field_block(words, measure, block, gap, hyphen) -> _Paragraph:
                 broken = split = True
             start = ''
         current, spaces = start + word, 0
+        return False
+
+    for number, word in enumerate(words):
+        spaces += number > 0
+        parts = [part for part in word.split(SOFT_BREAK) if part]
+        if not parts:
+            continue                # a space more
+        if current is None:
+            spaces = 0              # which a paragraph does not start with
+        joined = False              # to the part of the word before it
+        while parts:
+            part = parts.pop(0)
+            if place(part, '' if current is None else current + ' ' * spaces,
+                     parts):
+                break               # and all the rest of the word with it
+            joined = True
     if current is None:
         return _Paragraph([("", False)], False, False, False)
     filled = full()

@@ -537,10 +537,13 @@ class FieldBlock:
     _ESCAPE = re.compile(r'\\(#.?|\(..\)|.?)', re.DOTALL)
 
     @classmethod
-    def paragraphs(cls, text: str) -> list:
+    def paragraphs(cls, text: str, soft: str = '') -> list:
         """The field data as it prints, in the pieces its \\& break it into:
         \\\\ as one backslash, and none for one before anything else. What
-        is after that one stays, but for the codes above and a lone (."""
+        is after that one stays, but for the codes above and a lone (.
+
+        `soft` goes where such a backslash was, which is a soft hyphen: a
+        place a word may break (textraster._wrap_field_block)."""
         # Every other piece is what one of the escapes had after its backslash
         pieces = cls._ESCAPE.split(text)
         found = [pieces[0]]
@@ -549,7 +552,8 @@ class FieldBlock:
                 found.append(plain)
             else:
                 lost = after[:1] in ('#', '(', '\r', '\n')
-                found[-1] += ('' if lost else after) + plain
+                hyphen = '' if lost or after in ('', '\\', ' ') else soft
+                found[-1] += ('' if lost else hyphen + after) + plain
         return found
 
     def to_zpl(self, orientation: Optional[str] = None) -> str:
@@ -698,8 +702,9 @@ class TextBlock:
                       text).replace(cls.SOFT_HYPHEN, '')
 
     @classmethod
-    def paragraphs(cls, text: str) -> list:
-        """The one piece a ^TB's data is, as nothing in it breaks a line."""
+    def paragraphs(cls, text: str, soft: str = '') -> list:
+        """The one piece a ^TB's data is, as nothing in it breaks a line or a
+        word, whatever `soft` a ^FB would have in it."""
         return [cls.printed(text)]
 
     def to_zpl(self, orientation: Optional[str] = None) -> str:
