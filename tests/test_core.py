@@ -5084,6 +5084,45 @@ check("and drawn so: \\\\ in one as \\ out of one, and a lone one not at all",
 check("a ^TB prints each as it is",
       TextBlock(300, 60).paragraphs(r'a\\b\&c') == [r'a\\b\&c'])
 
+# A backslash before anything else in a ^FB is a soft hyphen, a place its word may
+# break, with a hyphen if it does (tests/fixtures/soft_hyphens.json)
+import json as _shy_json
+from zplcore import textraster as _shy_raster
+_soft = _shy_json.loads((Path(__file__).parent / 'fixtures'
+                         / 'soft_hyphens.json').read_text())
+_off, _tried = {}, 0
+for _font, _data in _soft.items():
+    if _font == 'what':
+        continue
+    for _d, _indents in _data.items():
+        for _indent, _widths in _indents.items():
+            for _w, _want in _widths.items():
+                _tried += 1
+                _doc = zpl_parser.parse_zpl(
+                    f"^XA^PW832^LL1243^FO9,9^A{_font}^FB{_w},8,0,L,{_indent}"
+                    f"^FD{_d}^FS^XZ")[0]
+                _el = _doc.elements[0]
+                _cell = _el.cell(_doc.font_path, _doc.dpi)
+                _got = [line.replace('\u00ad', '-') for line, _hangs in
+                        _shy_raster.breaks(
+                            _doc.display_text(_el), _el.face(_doc.font_path),
+                            _cell.height, _cell.width, _el.block, _cell.row_gap)]
+                if _got != _want:
+                    _off[_font, _d, _indent, _w] = (_got, _want)
+check(f"a word with soft hyphens breaks where a printer broke it ({_tried} "
+      "blocks)", not _off, dict(list(_off.items())[:5]))
+_shy = zpl_parser.parse_zpl(
+    "^XA^FO9,9^A0N,30,30^FB90,3^FDabcd\\efgh^FS^XZ")[0]
+check("and one is neither typed text nor lost from the file",
+      _shy_raster.to_editor(_shy.elements[0].text, _shy.elements[0].block)
+      == 'abcdefgh' and "^FDabcd\\efgh^FS" in _shy.to_zpl(),
+      _shy.to_zpl())
+check("a block that breaks a word only at a soft hyphen holds it whole",
+      _shy_raster.fits_block('abcd\\efgh', _shy.elements[0].face(None), 30, 30,
+                             _shy.elements[0].block, 90)
+      and not _shy_raster.fits_block('abcdefgh', _shy.elements[0].face(None),
+                                     30, 30, _shy.elements[0].block, 90))
+
 # A ZT410 sent a ^FB whose data ended in a backslash with nothing after it, or in
 # \# without the character that is part of it, stopped until it was restarted, so
 # neither is ever written. They print nothing
