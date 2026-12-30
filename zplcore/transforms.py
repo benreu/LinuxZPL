@@ -90,9 +90,9 @@ class LabelTransform:
 
     Defaults are ZPL's own, and to_zpl writes nothing for a value still at its
     default, so a label this designer created serialises exactly as it always
-    did. Printing is different: real printers keep ^PO, ^PM and ^LR after the
-    job that set them, so the print path asks to_zpl for explicit ^PON/^PMN/
-    ^LRN too - see to_zpl's explicit_flips.
+    did. Printing is different: real printers keep all but ^LT after the job
+    that set them, so the print path asks to_zpl for explicit ^LH0,0, ^LS0,
+    ^PON, ^PMN and ^LRN too - see to_zpl's explicit_flips.
     """
 
     def __init__(self):
@@ -123,17 +123,20 @@ class LabelTransform:
         ^LH goes first: it is the reference point for everything after it, and
         the manual recommends it as one of the first commands in a format.
 
-        explicit_flips is for the print path only. ^PO, ^PM and ^LR are sticky
-        on the printer itself and survive past ^XA...^XZ, so a label that does
-        not use them still has to say so, or a flag a previous job left in
-        effect (from this app or elsewhere) keeps being applied silently. A
-        save has no such printer state to correct, so it goes on omitting them
-        at default.
+        explicit_flips is for the print path only. ^LH, ^LS, ^PO, ^PM and ^LR
+        are sticky on the printer itself and survive past ^XA...^XZ, so a
+        label that does not use them still has to say so, or one a previous
+        job left in effect (from this app or elsewhere) keeps being applied
+        silently: after another job's ^LH30,20 a ZT410 put every field of a
+        label that gave no home 30 dots right and 20 down. A save has no such
+        printer state to correct, so it goes on omitting them at default.
+        ^LT is never stated for a label without one: it is the printer's own
+        adjustment, set at the printer.
         """
         out = ''
-        if self.home != (0, 0):
+        if self.home != (0, 0) or explicit_flips:
             out += f"^LH{self.home[0]},{self.home[1]}\n"
-        if self.shift:
+        if self.shift or explicit_flips:
             out += f"^LS{self.shift}\n"
         if self.top:
             out += f"^LT{self.top}\n"

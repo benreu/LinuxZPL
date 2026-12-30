@@ -5255,9 +5255,9 @@ class Document:
         """Generate ZPL code from the elements, with the label size settings.
 
         explicit_flips is passed through to the label transform (see
-        LabelTransform.to_zpl) and exists for the print path, not for saving
-        a file. ^CV and ^CI ride on it too, being sticky at the printer the
-        same way.
+        LabelTransform.to_zpl), which states ^LH and ^LS by it as well, and
+        exists for the print path, not for saving a file. ^CV and ^CI ride on
+        it too, being sticky at the printer the same way.
         """
         # A field dragged along with the one it follows, and not painted since,
         # is still following it - which only the chain can say.
