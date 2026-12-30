@@ -497,13 +497,16 @@ class DesignCanvas(Gtk.DrawingArea):
             cell = element.cell(self.document.font_path, self.document.dpi)
             if block is not None:
                 drawn = textraster.raster_block(
-                    shown, font_path, element.font_height, element.font_width,
-                    block, ink, cell.row_gap)
+                    shown, font_path, cell.height, cell.width,
+                    block, ink, cell.row_gap, baseline=cell.baseline,
+                    letters=cell.letters)
             else:
                 drawn = textraster.raster_directed(
-                    shown, font_path, element.font_height, element.font_width,
+                    shown, font_path, cell.height, cell.width,
                     element.direction,
-                    cell.spacing(element.direction), ink)
+                    cell.spacing(element.direction), ink,
+                    baseline=cell.baseline, letters=cell.row)
+            above = textraster.headroom(cell.height)
             pixbuf = to_pixbuf(drawn)
             if not pixbuf:
                 return False

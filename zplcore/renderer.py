@@ -430,6 +430,9 @@ class ZPLRenderer:
                               char_gap=self.current_char_gap)
         element.font_path = self.current_field_font_path
         element.justify = self.current_justify
+        # Down to its line once it is laid out (_place_text); that an ^FT
+        # places it at all is part of how a ^TB in fonts P to V is
+        element.typeset = 0 if self.typeset else None
         return element
 
     def _orientation(self) -> str:
@@ -452,7 +455,7 @@ class ZPLRenderer:
         drawn = textraster.raster_directed(
             element.text, self._text_face(element), cell.height, cell.width,
             element.direction, cell.spacing(element.direction),
-            measure=measure, baseline=baseline)
+            measure=measure, baseline=baseline, letters=cell.row)
         if drawn is None:
             return None
         element.ends = ends
@@ -486,7 +489,8 @@ class ZPLRenderer:
         baseline = textraster.cell_baseline(cell)
         drawn = textraster.raster_block(text, font_path, cell.height,
                                         cell.width, block, gap=cell.row_gap,
-                                        measure=measure, baseline=baseline)
+                                        measure=measure, baseline=baseline,
+                                        letters=cell.letters)
         if drawn is not None:
             # Its frame is the block's own, which for a ^TB is taller than the
             # lines it holds - and is what a turn turns about

@@ -150,7 +150,7 @@ def gaps(pieces, gap) -> int:
     return sum(after(piece, gap) for piece in pieces[:-1])
 
 
-def layout(text, measure, direction='H', gap=0, font_height=0):
+def layout(text, measure, direction='H', gap=0, font_height=0, row=None):
     """Where ^FP puts each character of a one-line field.
 
     Returns (places, size, ends): `places` is (character, x, y) in dots in the
@@ -161,7 +161,8 @@ def layout(text, measure, direction='H', gap=0, font_height=0):
     H runs the characters left to right with `gap` extra dots after each;
     R runs right to left from the first character at the right end, each with
     its gap to the right of it still; V stacks them top to bottom, one to a
-    row of font_height + gap, each centred on a column as wide as the widest -
+    row of font_height + gap - or of `row` + gap in a font whose rows are
+    closer than it is high - each centred on a column as wide as the widest -
     except that a space, unless it comes first, goes down only by its own
     width and gap, as a printer had it. Arithmetic over `measure`
     alone, so the fixed-width estimate lays out the same way a real face does
@@ -172,6 +173,7 @@ def layout(text, measure, direction='H', gap=0, font_height=0):
     advances = [measure(piece) for piece in pieces]
     gap = 0 if gap is None else gap
     height = max(1, int(font_height))
+    row = height if row is None else row
     ends = ((int(round(advances[0])), int(round(advances[-1])))
             if pieces else (0, 0))
 
@@ -182,8 +184,8 @@ def layout(text, measure, direction='H', gap=0, font_height=0):
         for piece, advance in zip(pieces, advances):
             places.append((piece, (column - advance) / 2, y))
             y += (advance + after(piece, gap) if piece == ' ' and y
-                  else height + int(gap))
-        stack = y - int(gap) if pieces else height
+                  else row + int(gap))
+        stack = y - int(gap) + height - row if pieces else height
         return places, (max(1, int(round(column))),
                         max(1, int(round(stack)))), ends
 
@@ -212,15 +214,19 @@ def _glyph(piece):
 
 
 def raster_directed(text, font_path, font_height, font_width, direction,
-                    gap, ink=(0, 0, 0, 255), measure=None, baseline=None):
+                    gap, ink=(0, 0, 0, 255), measure=None, baseline=None,
+                    letters=None):
     """A ^FP field as a PIL RGBA image, already at its printed size, or None.
 
     Like raster_block(), nothing further is scaled by the caller: the image is
     the field's frame with headroom() rows above it. Each character is drawn at
     em size, squeezed, and centred in the cell layout() gave it - so the glyphs
     cannot drift from the box the field was sized by.
-    Every row stands on its own baseline, `baseline` dots down it: a bitmap
+    Every row stands on its own baseline, `baseline` dots down it: the
     font's own, or a scalable font's where none is given (baseline_offset).
+    `letters` is the font height the characters are drawn at, and the rows of
+    a column are apart, where that is not the frame's, `font_height`
+    (model.TextCell).
 
     `measure` is the metrics to lay out by when they are not this face's
     own: the preview draws a field with no face at all in DejaVu Sans, but
@@ -231,21 +237,23 @@ def raster_directed(text, font_path, font_height, font_width, direction,
     font 0 are the printer's: every font 0 field is drawn here.
     """
     height = max(1, int(font_height))
+    letters = height if letters is None else letters
     key = None
     if measure is None:
-        key = (text, font_path, zpl_fonts.em_size(font_path, height), ink,
-               int(font_width), direction, gap, after(' ', gap), baseline)
+        key = (text, font_path, zpl_fonts.em_size(font_path, letters), ink,
+               int(font_width), direction, gap, after(' ', gap), baseline,
+               height)
         hit = _cache.get(key)
         if hit is not None:
             return hit
     try:
-        font = open_face(font_path, height)
+        font = open_face(font_path, letters)
     except Exception:
         return None
     if measure is None:
         measure, _font = measurer(font_path, font_height, font_width, gap)
     places, (width, tall), _ends = layout(text, measure, direction, gap,
-                                          font_height)
+                                          font_height, letters)
     probe = PILImageDraw.Draw(PILImage.new('RGBA', (1, 1)))
     top = headroom(height)
     stands = top + (baseline_offset(height) if baseline is None else baseline)
@@ -263,9 +271,9 @@ def raster_directed(text, font_path, font_height, font_width, direction,
     naturals = [advance(probe, _glyph(piece), font) for piece, _x, _y in places]
     cells = [measure(piece) for piece, _x, _y in places]
     overall = (sum(cells) / sum(naturals) if sum(naturals) > 0
-               else max(1, int(font_width)) / height)
+               else max(1, int(font_width)) / letters)
     fitted = isinstance(font_path, zpl_fonts.ResidentFace)
-    most = MOST_STRETCH * max(1, int(font_width)) / height
+    most = MOST_STRETCH * max(1, int(font_width)) / letters
     for (piece, x, y), natural, cell in zip(places, naturals, cells):
         squeeze = (min(cell / natural, most)
                    if fitted and natural > 0 and cell > 0 else overall)
@@ -401,8 +409,8 @@ def baseline_offset(font_height) -> int:
 
 
 def cell_baseline(cell) -> int:
-    """The same for a field's own cell (model.TextCell): a resident bitmap
-    font's magnified baseline, or a scalable font's."""
+    """The same for a field's own cell (model.TextCell): a baseline of the
+    font's own, or a scalable font's."""
     return (cell.baseline if cell.baseline is not None
             else baseline_offset(cell.height))
 
@@ -720,7 +728,8 @@ def pitch(font_height, block) -> int:
 
 
 def raster_block(text, font_path, font_height, font_width, block,
-                 ink=(0, 0, 0, 255), gap=0, measure=None, baseline=None):
+                 ink=(0, 0, 0, 255), gap=0, measure=None, baseline=None,
+                 letters=None):
     """A wrapped block as a PIL RGBA image, already at its printed size, with
     headroom() rows above it.
 
@@ -731,7 +740,9 @@ def raster_block(text, font_path, font_height, font_width, block,
     widen the glyphs rather than the spaces between them - and so is font 0,
     each of whose letters has a width of its own to fit. `measure`, as for
     raster_directed(), lays the block out by other metrics than the face's,
-    and `baseline` is how far down its line each one stands.
+    and `baseline` is how far down its line each one stands. `letters` holds
+    the (height, width) each line's characters are drawn at where it is not
+    the one they are laid out at (model.TextCell).
     """
     own, font = measurer(font_path, font_height, font_width, gap)
     if font is None:
@@ -751,12 +762,14 @@ def raster_block(text, font_path, font_height, font_width, block,
         if not line:
             continue
         top = block.row_top(font_height, row)
+        tall, wide = (letters[min(row, len(letters) - 1)] if letters
+                      else (None, font_width))
         for piece, x in placements(line, measure, block, last, gap):
             if gap or resident:
                 spaced = raster_directed(piece, font_path, font_height,
-                                         font_width, 'H', gap, ink,
+                                         wide, 'H', gap, ink,
                                          None if resident else measure,
-                                         baseline)
+                                         baseline, tall)
                 if spaced is not None:
                     image.alpha_composite(spaced, (x, top))
                 continue

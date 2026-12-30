@@ -14,7 +14,7 @@ from typing import Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
 from PIL import ImageFont
 
-from . import connection
+from . import connection, font0
 from .connection import Printer, PortProblem
 from .graphic_store import DEVICES
 
@@ -82,8 +82,8 @@ RESIDENT_FONTS = [
 # Table 33 gives one gap and baseline per font, measured against the 203 dpi
 # cell. Only E and H have a bigger cell at 300 and 600 dpi, and theirs are
 # scaled from it here - inferred, not from the manual; see FUNCTIONAL_SPEC.md
-# section 18. Fonts P-V have no gap in Table 33, and GS is ^GS's own, so none
-# of them is here.
+# section 18. Fonts P to V are font 0 at sizes of their own (font0.fixed), and
+# GS is ^GS's own, so none of them is here.
 _BITMAP_203 = {'A': (9, 5, 1, 7), 'B': (11, 7, 2, 11), 'C': (18, 10, 2, 14),
                'D': (18, 10, 2, 14), 'E': (28, 15, 5, 23), 'F': (26, 13, 3, 21),
                'G': (60, 40, 8, 48), 'H': (21, 13, 6, 21)}
@@ -113,6 +113,32 @@ def _bitmap_base(code: str, dpi: int = DEFAULT_DPI):
         baseline = int(round(baseline * larger_h / base_h))
         base_h, base_w = larger_h, larger_w
     return base_h, base_w, gap, baseline
+
+
+def matrix(code: str, dpi: int = DEFAULT_DPI) -> Optional[Tuple[int, int]]:
+    """The (height, width) a font's size is a whole-number magnification of -
+    a resident bitmap font's, or one of fonts P to V's - or None for a font
+    that prints at any size."""
+    base = _bitmap_base(code, dpi)
+    return base[:2] if base else font0.fixed_matrix((code or '').upper())
+
+
+def magnified(code: str, height: int, width: int,
+              dpi: int = DEFAULT_DPI) -> Optional[Tuple[int, int]]:
+    """The whole magnification of its matrix ^A<code>,<height>,<width> prints
+    at, as the (height, width) to write for it, or None for a font that
+    prints at any size."""
+    base = matrix(code, dpi)
+    return base and (base[0] * magnification(height, base[0]),
+                     base[1] * magnification(width, base[1]))
+
+
+def fixed_size(code: str, height: int, width: int) -> Optional[font0.Fixed]:
+    """What ^A<code>,<height>,<width> prints in one of fonts P to V, or None
+    for any other. Their matrices are the same at every resolution."""
+    base = font0.fixed_matrix((code or '').upper())
+    return base and font0.fixed(code.upper(), magnification(height, base[0]),
+                                magnification(width, base[1]))
 
 
 def bitmap_size(code: str, dpi: int = DEFAULT_DPI) -> Tuple[int, int]:
@@ -167,7 +193,7 @@ def other_size(code: str, height: Optional[int] = None,
     this wrote ^A0N,89,5. The width a file leaves out is written back
     resolved, and prints the same: font D's 20 is double its cell, as 36 is.
     """
-    base = _bitmap_base(code, dpi)
+    base = matrix(code, dpi)
     if width is None:
         if base is None:
             return height, height
@@ -674,16 +700,17 @@ def _scan_standin(filename: str) -> Optional[str]:
 
 def resident_face(code: str) -> Optional[ResidentFace]:
     """The installed face that draws a resident scalable font, or None: for
-    font 0, Nimbus Sans Narrow Bold's OpenType file, or DejaVu Sans where that
-    is not installed, and None for every other font.
+    font 0, and fonts P to V, which are font 0 at sizes of their own, Nimbus
+    Sans Narrow Bold's OpenType file, or DejaVu Sans where that is not
+    installed, and None for every other font.
 
     Never a font_path of its own: a field's font_path is a font this app
     uploads and reports missing, and font 0 is already in the printer.
-    Fonts P-V are estimated at a font width a character - see
-    FUNCTIONAL_SPEC.md section 18 - and get none. Cached, since every text
-    field asks it on every measure.
+    Cached, since every text field asks it on every measure.
     """
     code = (code or '').upper()
+    if font0.fixed_matrix(code):
+        code = '0'
     if code not in _resident_cache:
         _resident_cache[code] = _find_resident_face(code)
     return _resident_cache[code]

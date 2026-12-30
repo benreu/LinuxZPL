@@ -346,14 +346,30 @@ class TextCell(NamedTuple):
     The ^A sizes and ^FP's gap for a field with a font file or in the scalable
     font 0; for a resident bitmap font, the whole-number magnification the
     printer rounds them to, whose own fixed gap runs along a row with ^FP's
-    and never down a column (fonts.bitmap_cell). `baseline` is the bitmap
-    font's own depth to it in the cell, or None where it has to be measured.
+    and never down a column (fonts.bitmap_cell). `baseline` is the font's own
+    depth to it in the cell, or None for 3/4 of the height.
+
+    Fonts P to V are font 0 in sizes of their own, and `letters` holds the
+    (height, width) each line is drawn at, the last one's for any after it:
+    those of a ^FB get smaller (TextElement._as_font0). None in other fonts,
+    whose letters are the cell's size.
     """
     height: int
     width: int
     row_gap: Gap
     column_gap: Gap
     baseline: Optional[int]
+    letters: Optional[tuple] = None
+
+    @property
+    def is_bitmap(self) -> bool:
+        """Whether this is a bitmap font's cell, whose frame is all of it."""
+        return self.baseline is not None and self.letters is None
+
+    @property
+    def row(self) -> int:
+        """Dots from one character down a column to the next, less the gap."""
+        return self.letters[0][0] if self.letters else self.height
 
     def spacing(self, direction: str) -> Gap:
         """The gap between characters running in ^FP's `direction`."""
@@ -593,7 +609,7 @@ class TextBlock:
     def fit_cell(self, cell) -> None:
         """Take the character cell the text is printed in, which says how far
         apart its lines are."""
-        self.bitmap = cell.baseline is not None
+        self.bitmap = cell.is_bitmap
 
     def line_limit(self, pitch: int) -> int:
         """Every line that starts inside it, `pitch` dots apart - the last
@@ -838,9 +854,12 @@ class TextElement(DesignElement):
         down a column, where the space is only as deep as it is wide
         (textraster.layout), and in a scalable font's ^TB.
         """
-        bitmap = (None if self.face(default_font_path)
-                  else zpl_fonts.bitmap_cell(self.font_code, self.font_height,
-                                             self.font_width, dpi))
+        code = self._matrix_code(default_font_path)
+        fixed = zpl_fonts.fixed_size(code, self.font_height, self.font_width)
+        if fixed is not None:
+            return self._fixed_cell(fixed)
+        bitmap = zpl_fonts.bitmap_cell(code, self.font_height,
+                                       self.font_width, dpi)
         if bitmap is None:
             every = self.block is not None and self.block.cuts_off
             return TextCell(self.font_height, self.font_width,
@@ -850,18 +869,57 @@ class TextElement(DesignElement):
         return TextCell(bitmap.height, bitmap.width, Gap(gap, bitmap.gap),
                         Gap(self.char_gap, gap), bitmap.baseline)
 
+    def _fixed_cell(self, fixed) -> TextCell:
+        """cell() for one of fonts P to V, printing as `fixed`.
+
+        In a ^FB it is font 0 at that size, line for line (_as_font0). A
+        ^TB's lines are the font's own magnified height apart, and start down
+        at its own baseline only where an ^FO places the block upright or at
+        B, at font 0's everywhere else.
+        """
+        gap = self.char_gap
+        if self.block is None:
+            return TextCell(fixed.frame, fixed.width, Gap(gap), Gap(gap),
+                            fixed.baseline, (fixed[:2],))
+        if not self.block.cuts_off:
+            return self._as_font0(fixed)
+        from . import textraster
+        down, _across = zpl_fonts.magnified(self.font_code, self.font_height,
+                                            self.font_width)
+        own = self.typeset is None and (self.orientation or 'N') in ('N', 'B')
+        return TextCell(down, fixed.width, Gap(gap, gap), Gap(gap),
+                        fixed.baseline if own
+                        else textraster.baseline_offset(fixed.height),
+                        (fixed[:2],))
+
+    def _as_font0(self, fixed) -> TextCell:
+        """The cell of font 0 at the size one of fonts P to V is there.
+
+        Its letters have been through the rounding again: ^AP,60, three times
+        P's 20, is 49 dots, and those are rounded to twice it, so the lines
+        are 49 apart and wrap as 49 wide with letters 34 high. And every line
+        is rounded once more than the one before, until it makes no
+        difference: ten times P is 129, 97, 81, 64, 49 and then 34 high.
+        """
+        sizes = [fixed[:2]]
+        while len(sizes) < 2 or sizes[-1] != sizes[-2]:
+            sizes.append(zpl_fonts.fixed_size(self.font_code, *sizes[-1])[:2])
+        return TextCell(fixed.height, fixed.width, Gap(self.char_gap, 0),
+                        Gap(self.char_gap), None, tuple(sizes[1:]))
+
     def _matrix_code(self, default_font_path: Optional[str]) -> Optional[str]:
-        """The font whose standard matrix decides one size from the other:
-        this field's resident font, or None for a scalable one - any field
-        drawn in a face - by the same test cell() makes."""
-        return None if self.face(default_font_path) else self.font_code
+        """The font whose standard matrix this field's sizes go by, or None
+        for a field with a font file, since that is written ^A@."""
+        return (None if self.font_path or default_font_path
+                else self.font_code)
 
     def natural_width(self, height: Optional[int] = None,
                       default_font_path: Optional[str] = None,
                       dpi: int = zpl_fonts.DEFAULT_DPI) -> int:
         """The width an ^A that gives only `height` (this field's own when
         None) prints at: the font's cell at the same magnification as the
-        height for a bitmap font, the height itself for a scalable one."""
+        height for a font with a matrix, the height itself for a scalable
+        one."""
         if height is None:
             height = self.font_height
         return zpl_fonts.other_size(self._matrix_code(default_font_path),
@@ -870,8 +928,8 @@ class TextElement(DesignElement):
     def natural_height(self, width: int,
                        default_font_path: Optional[str] = None,
                        dpi: int = zpl_fonts.DEFAULT_DPI) -> int:
-        """The height whose natural_width is `width`, or for a bitmap font
-        the magnification nearest it."""
+        """The height whose natural_width is `width`, or for a font with a
+        matrix the magnification nearest it."""
         return zpl_fonts.other_size(self._matrix_code(default_font_path),
                                     width=width, dpi=dpi)[0]
 
@@ -882,8 +940,8 @@ class TextElement(DesignElement):
 
         Unlocked, both are taken as they are. Locked, the one `by` names -
         'height' or 'width', whichever the user changed - decides the other,
-        and the width is then the height's natural one: a bitmap font only
-        prints whole magnifications, so a width typed between two is the
+        and the width is then the height's natural one: a font with a matrix only
+        prints whole magnifications of it, so a width typed between two is the
         nearest of them.
         """
         if not self.ratio_locked:
@@ -895,8 +953,9 @@ class TextElement(DesignElement):
         self.font_width = self.natural_width(height, default_font_path, dpi)
 
     def in_font0(self, default_font_path: Optional[str] = None) -> bool:
-        """Whether this field prints in the printer's own font 0, whose widths
-        are known a character at a time (font0), whatever face draws it."""
+        """Whether this field prints in the printer's own font 0 - or fonts P
+        to V, which are its letters - whose widths are known a character at a
+        time (font0), whatever face draws it."""
         return isinstance(self.face(default_font_path), zpl_fonts.ResidentFace)
 
     def by_character(self, default_font_path: Optional[str] = None,
@@ -923,13 +982,13 @@ class TextElement(DesignElement):
         measure, _font = textraster.measurer(
             self.face(default_font_path), cell.height, cell.width, gap)
         places, size, ends = textraster.layout(shown, measure, self.direction,
-                                               gap, cell.height)
+                                               gap, cell.height, cell.row)
         return places, size, ends, measure, cell
 
     def baseline(self, default_font_path: Optional[str] = None,
                  dpi: int = zpl_fonts.DEFAULT_DPI) -> int:
-        """Dots from the field's top down to its first baseline: a bitmap
-        font's own, or 3/4 of a scalable font's height."""
+        """Dots from the field's top down to its first baseline: its font's
+        own, or 3/4 of a scalable font's height."""
         from . import textraster
         return textraster.cell_baseline(self.cell(default_font_path, dpi))
 
@@ -956,7 +1015,7 @@ class TextElement(DesignElement):
         its bottom edge.
         """
         from . import textraster
-        bitmap = cell.baseline is not None
+        bitmap = cell.is_bitmap
         short = 0 if bitmap else -1
         line = textraster.cell_baseline(cell)
         block = self.block
@@ -1052,14 +1111,16 @@ class TextElement(DesignElement):
 
         Top to bottom (^FPV) the width is the column's, which is its widest
         character; with a gap it is the characters' and the gaps between
-        them, and only the characters scale with the font. A bitmap font can
-        only be a whole number of its base width, and font 0 rounds every
-        character to a dot, so for those the nearest is chosen.
+        them, and only the characters scale with the font. A bitmap font, or
+        one of fonts P to V, can only be a whole number of its base width, and
+        font 0 rounds every character to a dot, so for those the nearest is
+        chosen.
         """
         shown = self.text if text is None else text
         font_path = self.face(default_font_path)
-        if self.cell(default_font_path, dpi).baseline is not None:
-            return self._bitmap_width_for(target_width, shown, dpi)
+        matrix = zpl_fonts.matrix(self._matrix_code(default_font_path), dpi)
+        if matrix is not None:
+            return self._matrix_width_for(target_width, shown, matrix[1], dpi)
         if self.in_font0(default_font_path):
             return self._font0_width_for(
                 target_width, shown, font_path,
@@ -1103,6 +1164,17 @@ class TextElement(DesignElement):
         rows = len(pieces) - spaces
         left = (target_height - (rows - 1) * cell.column_gap
                 - spaces * (measure(' ') + cell.column_gap.after_space))
+        code = self._matrix_code(default_font_path)
+        if zpl_fonts.fixed_size(code, 1, 1) is not None:
+            # Its rows are closer together than the height it is asked for in
+            base = zpl_fonts.matrix(code, dpi)[0]
+
+            def stack(times):
+                size = zpl_fonts.fixed_size(code, base * times, 1)
+                return (rows - 1) * size.height + size.frame
+
+            return base * min(range(1, zpl_fonts.MAX_MAGNIFICATION + 1),
+                              key=lambda times: abs(stack(times) - left))
         return max(1, int(round(left / rows)))
 
     def _font0_width_for(self, target_width: int, shown: str,
@@ -1134,22 +1206,24 @@ class TextElement(DesignElement):
         return min(near, key=lambda width: (abs(run(width) - target_width),
                                             abs(width - guess)))
 
-    def _bitmap_width_for(self, target_width: int, shown: str, dpi: int) -> int:
-        """The base width times whichever magnification lays `shown` out
-        nearest `target_width` - a column's width top to bottom, a row's
-        otherwise. The smaller wins a tie."""
+    def _matrix_width_for(self, target_width: int, shown: str, base: int,
+                          dpi: int) -> int:
+        """The `base` width of this font's matrix times whichever
+        magnification lays `shown` out nearest `target_width` - a column's
+        width top to bottom, a row's otherwise. The smaller wins a tie."""
         from . import textraster
         pieces = textraster.clusters(shown) or [" "]
-        base = zpl_fonts.bitmap_cell(self.font_code, 1, 1, dpi).width
+        sized = copy.copy(self)
         best = None
         for times in range(1, zpl_fonts.MAX_MAGNIFICATION + 1):
-            bitmap = zpl_fonts.bitmap_cell(self.font_code, self.font_height,
-                                           base * times, dpi)
+            sized.font_width = base * times
+            cell = sized.cell(None, dpi)
+            measure, _font = textraster.measurer(
+                sized.face(None), cell.height, cell.width)
             if self.direction == 'V':
-                run = bitmap.width * max(len(piece) for piece in pieces)
+                run = max(measure(piece) for piece in pieces)
             else:
-                run = (len(shown) * bitmap.width + textraster.gaps(
-                    pieces, Gap(bitmap.gap + self.char_gap, bitmap.gap)))
+                run = measure(shown) + textraster.gaps(pieces, cell.row_gap)
             miss = abs(run - target_width)
             if best is None or miss < best[0]:
                 best = (miss, base * times)
@@ -1662,6 +1736,13 @@ class BarcodeText(TextElement):
 
     def face(self, default_font_path: Optional[str] = None) -> Optional[str]:
         return super().face(None)
+
+    def _matrix_code(self, default_font_path: Optional[str]) -> Optional[str]:
+        return super()._matrix_code(None)
+
+    def _fixed_cell(self, fixed) -> TextCell:
+        """In fonts P to V a line is font 0's, as a ^FB's are."""
+        return self._as_font0(fixed)
 
 
 class BarcodeElement(DesignElement):
@@ -4681,14 +4762,18 @@ class Document:
         fits(low)
         cell = element.cell(self.font_path, self.dpi)
         if cell[:2] == before[:2]:
-            # A bitmap font already at its smallest cell: nothing smaller
+            # A font with a matrix already at its smallest: nothing smaller
             # prints, so only the numbers would change
             element.font_height, element.font_width = height, width
             return False
-        if cell.baseline is not None:
-            # A bitmap font, written as the cell it prints rather than as
-            # whichever height in that magnification the search ended on
-            element.font_height, element.font_width = cell.height, cell.width
+        prints = zpl_fonts.magnified(element._matrix_code(self.font_path),
+                                     element.font_height, element.font_width,
+                                     self.dpi)
+        if prints is not None:
+            # A font with a matrix, written as the magnification of it that
+            # prints rather than as whichever height in that the search
+            # ended on
+            element.font_height, element.font_width = prints
         if isinstance(block, FieldBlock):
             # Assigned rather than mutated: an undo snapshot may hold it
             element.block = block.copy()

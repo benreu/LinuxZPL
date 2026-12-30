@@ -475,16 +475,18 @@ class DesignCanvas(QWidget):
                 laid = None
             elif block is not None:
                 laid = to_qimage(textraster.raster_block(
-                    shown, font_path, element.font_height, element.font_width,
-                    block, ink, cell.row_gap))
+                    shown, font_path, cell.height, cell.width,
+                    block, ink, cell.row_gap, baseline=cell.baseline,
+                    letters=cell.letters))
             else:
                 laid = to_qimage(textraster.raster_directed(
-                    shown, font_path, element.font_height, element.font_width,
+                    shown, font_path, cell.height, cell.width,
                     element.direction,
-                    cell.spacing(element.direction), ink))
+                    cell.spacing(element.direction), ink,
+                    baseline=cell.baseline, letters=cell.row))
             if laid is not None:
                 painter.drawImage(QPointF(0, -textraster.headroom(
-                    element.font_height)), laid)
+                    cell.height)), laid)
             elif block is not None:
                 self._draw_text_block(painter, element, font_path, block, reverse)
             else:
