@@ -137,6 +137,21 @@ install -Dm644 help/linuxzpl.1 ~/.local/share/man/man1/linuxzpl.1
 `man` looks there when `~/.local/bin` is on your `PATH`, as most distributions
 arrange.
 
+### Desktop icon
+
+Both frontends set the window icon when launched directly. To add LinuxZPL
+to your applications menu and let the desktop match running windows to a
+pinned launcher, run this from the unpacked folder with the Python you use
+to start LinuxZPL:
+
+```bash
+python3 install_desktop.py
+```
+
+This installs a launcher and icons under `$XDG_DATA_HOME` (normally
+`~/.local/share`) for your account. Run it again if you move the folder
+or change Python environments.
+
 ### Help
 
 **Help → Contents** (F1) opens the help in Yelp. The pages are Mallard, in
