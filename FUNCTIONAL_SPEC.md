@@ -4271,9 +4271,21 @@ rather than requirements:
 - **An Aztec Rune (`^B0`'s `d` of 300) is carried but not drawn.** It holds a
   number from 0 to 255 rather than a message, which is a different thing from
   every other symbology here, and nothing on a label has a use for it.
-- **Aztec's encodation is greedy rather than optimal**: a shift where one
-  exists and only one character needs it, a latch otherwise. Within a few
-  bits of the best for label data, and any reader accepts it.
+- **An Aztec takes the fewest bits that carry its data**
+  (`aztec._encode_text`), through the five character modes and runs of bytes,
+  with a byte, its Latin-1 one, for an accented letter. Which of two equally
+  short ways it takes and which size that comes to are a ZT410's, read off
+  3,500 symbols drawn into its memory at 203 dpi under `^CI28`; those drawn here
+  have the same codewords (`tests/fixtures/aztec_words.json`). The size is not
+  the standard's to say: compact symbols first and then full-range ones from
+  four layers, each up to the capacity less the percentage asked for, counted
+  before the stuffing. With no percentage it is 23% and 17.3 bits, the same at
+  every size up to 32 layers. Three kinds are a placeholder:
+  - a character outside Latin-1, such as `€`. The printer left each one out;
+  - a correction smaller than what the stuffing adds, which takes a very low
+    percentage (one message in 3,000 at 5%, none at 10%). The printer drew a
+    symbol with codewords missing;
+  - data too long for a size asked for outright, where it did the same.
 - **MaxiCode's dots are drawn from the standard's geometry, in whole dots.**
   ISO/IEC 16023's nominal 28.14 mm width (Zebra gives 1.11 in) holds thirty
   modules and a blank one either side, so a pitch is a thirty-second of it: 7
