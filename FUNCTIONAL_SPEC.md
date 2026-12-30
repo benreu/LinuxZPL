@@ -133,8 +133,9 @@ dimension changes:
 - **Without one, in the scalable font `0`**: the sum of its characters' own
   widths, which were read off a printer (`font0.py`, §18). Each character is
   `n / 54` of `font_width` - 15 for an `I`, 26 for a digit, 44 for a `W` -
-  rounded to a whole dot, a half upwards; `font_height` has no part in it and
-  there is no kerning. So `Illinois 111` at `^A0N,40,40` is 176 dots wide.
+  rounded to a whole dot; a half goes down for a character 13, 15, 21, 23, 25,
+  29, 33, 41, 47 or 49 parts wide, so an `H` is 27 dots at 45, and up for the
+  rest. `font_height` has no part in it and there is no kerning. So `Illinois 111` at `^A0N,40,40` is 176 dots wide.
   A character that was not measured is as wide as the face that draws it has
   it, rounded the same way. The field is laid out and drawn a character at a
   time (§3.3, `^FP`), and because of the rounding `font_width_for` looks for
