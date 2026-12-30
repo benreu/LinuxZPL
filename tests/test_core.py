@@ -8929,8 +8929,8 @@ check("a field turned to R stretched across the label keeps its baseline "
       (_wide.font_height, _wide.typeset) == (80, 60),
       (_wide.font_height, _wide.typeset))
 
-# Where a printer put text in its bitmap fonts and font 0, ^GS symbols and
-# blocks, at every turn, by ^FO and by ^FT (tests/fixtures/placed_text.json).
+# Where a printer put text in its bitmap fonts, font 0 and P to V, ^GS symbols
+# and blocks, at every turn, by ^FO and by ^FT (tests/fixtures/placed_text.json).
 # The upright ^FO gives where the ink is in the field's box, so everything else
 # is where the box went, to the dot whatever letters this machine draws.
 import json as _json
@@ -8963,8 +8963,13 @@ for _field, _commands in _placed_text['ink'].items():
             if _moved_ink:
                 continue
             _run, _stack = geometry.frame_size(_el)
-            _x, _y, _w, _h = geometry._turned_rects([_ink], _run, _stack,
-                                                    _turn)[0]
+            # A ^TB in fonts P to V stands on another baseline by ^FT, or
+            # turned, than by an upright ^FO
+            _lower = (_el.baseline() - _upright.baseline()
+                      if '^TB' in _field else 0)
+            _x, _y, _w, _h = geometry._turned_rects(
+                [(_ink[0], _ink[1] + _lower, *_ink[2:])], _run, _stack,
+                _turn)[0]
             _x += _el.x - 400
             _y += _el.y - 400
             _got = [_x, _y, _x + _w, _y + _h]
@@ -8989,6 +8994,116 @@ for _field, _commands in _placed_text['pen'].items():
                 _off[_field, _command, _turn] = (_got, _want)
 check("and the field after one starts where a printer started it",
       not _off, _off)
+
+# Fonts P to V are font 0 at sizes of their own, at each magnification of each
+# (tests/fixtures/font0_sizes.json)
+_sizes = _json.loads(
+    (Path(__file__).parent / 'fixtures' / 'font0_sizes.json').read_text())
+_off = [(_code, _times, _char, _want)
+        for _code, _by_char in _sizes['advance'].items()
+        for _char, _wants in _by_char.items()
+        for _times, _want in enumerate(_wants, 1)
+        if _want is not None and TextElement(
+            0, 0, _char, 1, zpl_fonts.matrix(_code)[1] * _times,
+            font_code=_code).printed_width() != _want]
+check("a character in fonts P to V is as wide as a printer has it, at every "
+      "magnification: all but three of 547, and those by a dot",
+      len(_off) == 3 and all(_times >= 4 for _c, _times, _h, _w in _off), _off)
+_off = []
+for _code in 'PQRSTUV':
+    for _times in range(1, 11):
+        _h, _w = zpl_fonts.matrix(_code)
+        _one, _two = (TextElement(0, 0, _text, _h * _times, _w,
+                                  font_code=_code, direction=_way)
+                      for _text, _way in (('H', 'H'), ('HH', 'V')))
+        _depth = _one.character_layout()[1][1]
+        _got = (_one.baseline(), _depth - 1,
+                _two.character_layout()[1][1] - _depth)
+        _want = tuple(_sizes[_what][_code][_times - 1]
+                      for _what in ('foot', 'depth', 'row'))
+        if _got != _want:
+            _off.append((_code, _times, _got, _want))
+check("and stands on its own baseline, in a frame of its own depth, its "
+      "columns' rows font 0's height apart", not _off, _off)
+
+def _fixed(code, height, width, block=None, text='HH', **more):
+    el = TextElement(50, 50, text, height, width, font_code=code, **more)
+    el.block = block
+    return el
+
+check("its size is the nearest whole magnification of its matrix each way",
+      [_fixed('T', *_hw).cell()[:2] for _hw in
+       ((48, 42), (71, 62), (72, 63), (1, 1), (9999, 9999), (48, 84))]
+      == [(46, 39), (46, 39), (95, 79), (46, 39), (471, 400), (46, 79)],
+      [_fixed('T', *_hw).cell()[:2] for _hw in ((71, 62), (72, 63), (1, 1))])
+# ^AP,60 by itself has letters 49 dots high; in a ^FB a printer drew them 34,
+# and ten times P each line smaller than the one before
+_plain, _wrapped = (_fixed('P', 60, 54, _b).cell()
+                    for _b in (None, FieldBlock(400, 2, 0, 'L', 0)))
+check("a ^FB in one is font 0's, its lines that size apart, with the letters "
+      "rounded to the font's own sizes once more",
+      _plain.letters == ((49, 49),) and _wrapped[:2] == (49, 49)
+      and _wrapped.baseline is None
+      and set(_wrapped.letters) == {(34, 49)}, (_plain, _wrapped))
+_shrinks = _fixed('P', 200, 180, FieldBlock(800, 6, 0, 'L', 0)).cell().letters
+check("and once more again for every line, until that changes nothing",
+      [_h for _h, _w in _shrinks][:6] == [129, 97, 81, 64, 49, 34]
+      and [_w for _h, _w in _shrinks][:5] == [146, 130, 114, 98, 81],
+      _shrinks)
+
+def _ink_of(zpl, width=832, height=600):
+    """The preview's ink, where a printer has solid dots."""
+    drawn = ImageOps.invert(ZPLRenderer(width, height, 203).render(
+        f"^XA^PW{width}^LL{height}{zpl}^XZ").convert('L'))
+    return drawn.point(lambda v: 255 if v > 140 else 0).getbbox()
+
+def _near(got, want):
+    return got and all(abs(a - b) <= 2 for a, b in zip(got, want))
+
+# As captured: the extent of each field's ink
+_off = [(_zpl, _ink_of(_zpl), _want) for _zpl, _want in (
+    ('^FO20,20^APN,60,54^FB780,3,3,L^FDHg HM\\&two^FS', (21, 31, 153, 109)),
+    ('^FO20,20^AQN,84,72^FB780,3,3,L^FDHg HM\\&two^FS', (21, 37, 199, 143)),
+    ('^FO20,20^AUN,236,106^FB780,3,3,L^FDHg HM\\&two^FS', (22, 57, 291, 371)),
+    ('^FO10,10^APN,120,18^FB800,6,0,L^FDHH\\&HH\\&HH\\&HH\\&HH\\&HH^FS',
+     (11, 21, 28, 567)),
+    ('^FO100,100^AVN,80,71^TBN,71,130^FDH H H^FS', (104, 112, 135, 230)),
+    ('^FT100,230^AVN,80,71^TBN,71,130^FDH H H^FS', (104, 100, 135, 230)),
+    ) if not _near(_ink_of(_zpl), _want)]
+check("the preview draws a block in one as a printer does", not _off, _off)
+_off = [(_font, _ink_of(f"^FO150,300{_font}^BY2^BCN,60,Y,N^FDHEH12^FS"), _want)
+        for _font, _want in (('^APN,40,36', (150, 300, 330, 391)),
+                             ('^APN,60,54', (150, 300, 330, 402)),
+                             ('^ATN,48,42', (150, 300, 330, 396)),
+                             ('^AVN,80,71', (150, 300, 330, 416)))
+        if not _near(_ink_of(
+            f"^FO150,300{_font}^BY2^BCN,60,Y,N^FDHEH12^FS"), _want)]
+check("and a Code 128's line in one, which is font 0's as a block's are",
+      not _off, _off)
+
+# Sizing one: only a whole magnification prints, so that is what is written
+check("a width dragged to is the magnification nearest it",
+      [_fixed('T', 48, 42).font_width_for(_w) for _w in (10, 48, 70, 75, 142)]
+      == [42, 42, 42, 84, 126],
+      [_fixed('T', 48, 42).font_width_for(_w) for _w in (10, 48, 70, 75, 142)])
+check("and a column's height, by its rows",
+      [_fixed('T', 48, 42, direction='V').font_height_for(_h)
+       for _h in (40, 86, 135, 176, 263)] == [48, 48, 96, 96, 144],
+      [_fixed('T', 48, 42, direction='V').font_height_for(_h)
+       for _h in (40, 86, 135, 176, 263)])
+check("a height alone gives the width of the same magnification",
+      [zpl_fonts.other_size('T', height=_h) for _h in (48, 100, 20)]
+      == [(48, 42), (100, 84), (20, 42)]
+      and zpl_fonts.other_size('T', width=84) == (96, 84))
+_doc = Document()
+_doc.set_label_size(812, 400)
+_shrunk = _fixed('T', 144, 126, FieldBlock(300, 2, 0, 'L', 0), 'HHHH HHHH HHH')
+_doc.elements.append(_shrunk)
+_doc.sync_text_width(_shrunk)
+check("text shrunk to its block is written at a size that prints",
+      _doc.shrink_to_block(_shrunk)
+      and (_shrunk.font_height, _shrunk.font_width) == (48, 42),
+      (_shrunk.font_height, _shrunk.font_width))
 
 # How a printer broke the text of a block into lines and where each one went
 # (tests/fixtures/block_lines.json): long words, runs of spaces, \& and every
@@ -13218,9 +13333,11 @@ check("font 0 is drawn in Nimbus Sans Narrow Bold's OpenType file, or in "
 check("and a machine without it draws font 0 in DejaVu Sans",
       _without_nimbus() == zpl_fonts.file_for_family('DejaVu Sans'),
       _without_nimbus())
-check("a face stands in for font 0 alone: not a bitmap font, not P-V, not a "
-      "font ^A@ names",
-      [zpl_fonts.resident_face(c) for c in 'FAP@'] == [None] * 4)
+check("a face stands in for font 0 and fonts P to V, which are its letters: "
+      "not for a bitmap font, nor a font ^A@ names",
+      [zpl_fonts.resident_face(c) for c in 'FA@'] == [None] * 3
+      and {zpl_fonts.resident_face(c) for c in 'PQRSTUV'}
+      == {zpl_fonts.resident_face('0')} != {None})
 if not NIMBUS:
     print("SKIPPED: Nimbus Sans Narrow Bold is not installed "
           "(apt install fonts-urw-base35) - font 0 is checked in DejaVu Sans "
@@ -13582,7 +13699,8 @@ for _code, _path, _block, _foot in (
         ('0', None, FieldBlock(400, 1, 0, 'L', 0), 66),
         ('F', FONT, FieldBlock(400, 1, 0, 'L', 0), 66),
         ('F', None, None, 63), ('F', None, FieldBlock(500, 1, 0, 'L', 0), 63),
-        ('P', None, None, 66), ('P', None, FieldBlock(500, 1, 0, 'L', 0), 66)):
+        # Four times font P: 60 down in its own cell, 48 as a ^FB's font 0
+        ('P', None, None, 60), ('P', None, FieldBlock(500, 1, 0, 'L', 0), 48)):
     _got = []
     for _text in ('H', 'vxz'):
         _el = TextElement(50, 50, _text, 89 if _code != 'F' or _path else 78,

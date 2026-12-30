@@ -243,7 +243,8 @@ zpl_fonts._resident_cache.clear()
 subprocess.run = _fake_fc_list_standin
 try:
     found = zpl_fonts.resident_face('0')
-    other = [zpl_fonts.resident_face(code) for code in 'AFP@']
+    fixed = [zpl_fonts.resident_face(code) for code in 'PV']
+    other = [zpl_fonts.resident_face(code) for code in 'AF@']
 finally:
     subprocess.run = _real_run
 check("fc-list: font 0's stand-in is the OpenType file, not the Type 1",
@@ -251,8 +252,10 @@ check("fc-list: font 0's stand-in is the OpenType file, not the Type 1",
 check("fc-list: and it is asked for the OpenType face by name and style",
       len(asked) == 1 and 'Nimbus Sans Narrow:style=Bold:fontformat=CFF'
       in asked[0], asked)
+check("fonts P to V, which are font 0's letters, have the same one",
+      fixed == [found] * 2, fixed)
 check("no other font has a stand-in, and none is looked for",
-      other == [None] * 4 and len(asked) == 1, (other, asked))
+      other == [None] * 3 and len(asked) == 1, (other, asked))
 
 def _fake_fc_list_type1_only(args, **kw):
     class Result:

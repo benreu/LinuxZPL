@@ -1994,7 +1994,7 @@ for bl_code, bl_path, bl_block, bl_want in (
         ('0', None, BlBlock(400, 1, 0, 'L', 0), 66),
         ('F', bl_font, BlBlock(400, 1, 0, 'L', 0), 66),
         ('F', None, None, 63), ('F', None, BlBlock(500, 1, 0, 'L', 0), 63),
-        ('P', None, None, 66), ('P', None, BlBlock(500, 1, 0, 'L', 0), 66)):
+        ('P', None, None, 60), ('P', None, BlBlock(500, 1, 0, 'L', 0), 48)):
     bl_got = []
     for bl_text in ('H', 'vxz'):
         bl_size = (78, 39) if bl_code == 'F' and not bl_path else (89, 89)
