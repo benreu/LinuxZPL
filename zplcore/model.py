@@ -78,9 +78,10 @@ class DesignElement:
     # Dots down this element to the ^FT baseline it was placed by - down a
     # text field's own frame, which turns with it (geometry.named_offset) -
     # or None when it was placed by ^FO. Kept rather than normalised away so
-    # a file written with ^FT is written back with ^FT, at the same point. A
-    # bar code's only marks that an ^FT placed it: where its bars end is
-    # measured whenever it is asked for.
+    # a file written with ^FT is written back with ^FT, at the same point.
+    # Text's is kept up to date by Document.sync_text_width. Anything else's
+    # only marks that an ^FT placed it: where its bars or its box end is
+    # measured whenever it is asked for, since an edit moves it.
     typeset = None
 
     # ^FO/^FT's third parameter, or None when the field named none. An element
@@ -4265,8 +4266,7 @@ class Document:
         field placed by ^FO has its baseline measured from its face."""
         if element is None:
             return self.transform.field_offset()
-        depth = (element.typeset if element.typeset is not None
-                 else geometry.typeset_depth(element, self.font_path, self.dpi))
+        depth = geometry.typeset_depth(element, self.font_path, self.dpi)
         return geometry.pen_after(element, depth,
                                   geometry.typeset_point(element))
 
@@ -4357,6 +4357,8 @@ class Document:
         # before this runs, and a turn changes where the point is, so the box
         # as it was cannot say where its ^FT was. The point is written from
         # wherever the corner puts it, which prints what the canvas shows.
+        if element.typeset is not None:
+            element.typeset = element.baseline(self.font_path, self.dpi)
         anchor = geometry.field_anchor(element)
         if anchor != pinned:
             element.x = max(0, element.x + pinned[0] - anchor[0])

@@ -174,7 +174,7 @@ def named_offset(element) -> tuple:
     """Where the point a field's ^FO or ^FT names sits in its footprint, as
     (dx, dy) from the footprint's top-left.
 
-    ^FO names field_anchor's corner. ^FT names a line `typeset` dots down
+    ^FO names field_anchor's corner. ^FT names a line typeset_depth() down
     the field - the first baseline of text, the bottom of a box, bar code or
     image - and for text that line is in the field's own frame, turning with
     it, as the manual's Field Interactions charts (Tables 45-48) draw it: ^FT
@@ -221,8 +221,14 @@ def named_offset(element) -> tuple:
         elif angle == 0:
             dy -= 1
         return dx, dy
+    # Measured from the element as it is now, as a bar code's is above: an
+    # edit to a box's height or a symbol's font height moves the line. Text's
+    # needs its cell, so Document.sync_text_width keeps `typeset` up to date
+    # with that.
+    depth = (element.typeset if kind == 'text'
+             else typeset_depth(element, None, None))
     if kind not in ('text', 'graphic_symbol'):
-        return dx, dy + element.typeset
+        return dx, dy + depth
     run, _stack = frame_size(element)
     right = getattr(element, 'justify', None) == JUSTIFY_RIGHT
     if kind == 'text' and element.direction == 'R' and element.block is None:
@@ -230,7 +236,7 @@ def named_offset(element) -> tuple:
         along = last if right else max(0, run - first)
     else:
         along = run if right else 0
-    return frame_point(element, along, element.typeset)
+    return frame_point(element, along, depth)
 
 
 def _qr_offset(element) -> tuple:
@@ -719,12 +725,6 @@ def scale_element(document, element, ax: int, ay: int, sx: float, sy: float) -> 
     kind = element.element_type
     if kind in ('text', 'barcode', 'graphic_symbol'):
         run, stack = (sy, sx) if element.rotated() else (sx, sy)
-    if element.typeset is not None:
-        # The gap to the ^FT baseline is in dots down a text field's own
-        # frame, which a quarter turn lays across the label, and down the
-        # label for anything else (named_offset)
-        element.typeset = int(round(
-            element.typeset * (stack if kind == 'text' else sy)))
     if kind == 'text':
         element.font_height = _scaled(element.font_height, stack)
         element.font_width = _scaled(element.font_width, run)
@@ -742,7 +742,8 @@ def scale_element(document, element, ax: int, ay: int, sx: float, sy: float) -> 
             # left unscaled would re-wrap at the old physical width -
             # narrower text in a box the same size on paper.
             element.block.scale(run, stack)
-        # text width is derived from font metrics, not scaled directly
+        # text width is derived from font metrics, not scaled directly, and
+        # so is the gap down to its ^FT baseline
         document.sync_text_width(element)
     elif kind == 'graphic_symbol':
         # ^GS's h and w, which are independent as ^A's are
