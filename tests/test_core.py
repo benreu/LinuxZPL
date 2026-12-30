@@ -11081,6 +11081,52 @@ check("a bare ^SN's own escapes are decoded where it is shown",
       _sn_hex.display_text(_sn_hex.elements[0]) == 'A1«+1»',
       _sn_hex.display_text(_sn_hex.elements[0]))
 
+# What a serial number prints on the first label, as a ZT410 printed each: its
+# ^SN's start whatever ^FD is ahead of it, 1 with none given, and without
+# leading zeros asked for, spaces for them in the last run of up to 12 digits
+def _sn_doc(field, font='^A0N,30,30'):
+    return zpl_parser.parse_zpl(
+        f"^XA^PW812^LL400^FO20,20{font}{field}^FS^XZ")[0]
+_sn_prints = {
+    '^SN001,1,Y': '001', '^SN001,1,N': '  1', '^SN001': '  1', '^SN': '1',
+    '^SN,2,Y': '1', '^FDab^SN5,1,N': '5', '^FV7^SN5,1,N': '5',
+    '^FD001^SN001,1,N': '  1', '^FD^SN001,1,Y': '001', '^SN000,1,N': '  0',
+    '^SN007AB,1,N': '  7AB', '^SNab 0012 x,1,N': 'ab   12 x',
+    '^SN0.50,1,N': '0.50', '^SN12-007,1,N': '12-  7', '^SN0a00,1,N': '0a 0',
+    '^SNabc,1,N': 'abc', '^SN 001,1,Y': ' 001', '^FH^SN_4101,1,Y': 'A01',
+    '^SN000000000012,1,N': '          12',
+    '^SN0000000000012,1,N': '0000000000012'}
+check("a serial number is read as the printer prints it",
+      {f: _sn_doc(f).elements[0].printed_data() for f in _sn_prints}
+      == _sn_prints,
+      {f: _sn_doc(f).elements[0].printed_data() for f in _sn_prints})
+def _sn_preview(zpl):
+    return ZPLRenderer(812, 400, 203).render(zpl).tobytes()
+_sn_wrong = [f for f, p in _sn_prints.items()
+             if _sn_preview(f"^XA^PW812^LL400^FO20,20^A0N,30,30{f}^FS^XZ")
+             != _sn_preview(f"^XA^PW812^LL400^FO20,20^A0N,30,30^FD{p}^FS^XZ")
+             or _sn_preview(_sn_doc(f).to_zpl())
+             != _sn_preview(f"^XA^PW812^LL400^FO20,20^A0N,30,30^FD{p}^FS^XZ")]
+check("and the preview draws it so, of the file and of a save of it",
+      _sn_wrong == [], _sn_wrong)
+check("the canvas shows the same, with its step after it",
+      [_sn_doc(f).display_text(_sn_doc(f).elements[0]) for f in
+       ('^SN001,1,N', '^SN,2,Y', '^FDab^SN5,1,N')]
+      == ['  1«+1»', '1«+2»', '5«+1»'])
+check("a save keeps the number where the file has it, and one with no start",
+      [_sn_doc(f).to_zpl().split('\n')[-2] for f in
+       ('^SN001,1,Y', '^FDab^SN5,1,N', '^SN,2,Y')]
+      == ['^FD^SN001,1,Y^FS', '^FDab^SN5,1,N^FS', '^FD^SN1,2,Y^FS'],
+      [_sn_doc(f).to_zpl().split('\n')[-2] for f in
+       ('^SN001,1,Y', '^FDab^SN5,1,N', '^SN,2,Y')])
+_sn_bars = '^BY2^BCN,60,Y,N,N'
+check("a bar code's serial number is in its bars, in the design and the preview",
+      _sn_doc('^SN001,1,Y', _sn_bars).elements[0].encoded_value() == '001'
+      and _sn_doc('^FD12^SN034,1,N', _sn_bars).elements[0].encoded_value()
+      == ' 34'
+      and _sn_preview(_sn_doc('^SN001,1,Y', _sn_bars).to_zpl())
+      == _sn_preview(_sn_doc('^FD001', _sn_bars).to_zpl()))
+
 # The same "don't invent data" rule ^FN already enforces for a barcode.
 _sn_bc = zpl_parser.parse_zpl(
     "^XA^PW812^LL1218^FO50,50^BY3^BCN,100^SN1,1,Y^FS^XZ")[0].elements[0]
@@ -11390,6 +11436,48 @@ _sr_zpl = _serial_el.to_zpl()
 check("OK writes the gap as ^FP and keeps the ^SN",
       _serial_el.char_gap == 7 and '^FPH,7' in _sr_zpl
       and '^SN1,1,N' in _sr_zpl, _sr_zpl)
+
+# A file may have the number in its ^SN alone, or other data in the ^FD. The
+# row shows what prints, and an edit elsewhere leaves both as they are.
+def _sr_edit(field, start=None, off=False):
+    doc = zpl_parser.parse_zpl(f"^XA^FO9,9^A0N,30,30{field}^FS^XZ")[0]
+    dialog = qt_dialogs.edit_serial_dialog(None, doc.elements[0], doc)
+    row = dialog.findChild(QLineEdit, 'serial_start')
+    shown = row.text()
+    if start is None:
+        dialog.findChild(QSpinBox, 'char_gap').setValue(7)
+    else:
+        row.setText(start)
+    if off:
+        dialog.findChild(QCheckBox, 'serial_format').setChecked(False)
+    dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.Ok).click()
+    return shown, doc.to_zpl().split('\n')[-2]
+check("Start Value shows the number an ^SN has alone, and an edit keeps it",
+      _sr_edit('^SN001,1,Y') == ('001', '^FD^SN001,1,Y^FS')
+      and _sr_edit('^FDab^SN5,1,N') == ('5', '^FDab^SN5,1,N^FS'),
+      (_sr_edit('^SN001,1,Y'), _sr_edit('^FDab^SN5,1,N')))
+check("typing another changes what prints, wherever the file has it",
+      [_sr_edit(f, '020')[1] for f in ('^SN001,1,Y', '^FD001^SN001,1,Y')]
+      == ['^FD^SN020,1,Y^FS', '^FD020^SN020,1,Y^FS'],
+      [_sr_edit(f, '020')[1] for f in ('^SN001,1,Y', '^FD001^SN001,1,Y')])
+check("and clearing Serial leaves the number as plain text",
+      _sr_edit('^SN001,1,Y', off=True)[1] == '^FD001^FS',
+      _sr_edit('^SN001,1,Y', off=True))
+def _sr_bars(field, value=None):
+    doc = zpl_parser.parse_zpl(f"^XA^FO9,9^BCN,60{field}^FS^XZ")[0]
+    dialog = qt_dialogs.edit_barcode_dialog(None, doc.elements[0])
+    row = dialog.findChild(QLineEdit, 'value')
+    shown = row.text()
+    if value is not None:
+        row.setText(value)
+    dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.Ok).click()
+    return shown, doc.to_zpl().split('\n')[-2]
+check("a bar code's value row shows its serial number, and changes what prints",
+      (_sr_bars('^SN001,1,Y'), _sr_bars('^SN001,1,Y', '020')[1],
+       _sr_bars('^FD12^SN12,1,N', '34')[1])
+      == (('001', '^FD^SN001,1,Y^FS'), '^FD^SN020,1,Y^FS', '^FD34^SN34,1,N^FS'),
+      (_sr_bars('^SN001,1,Y'), _sr_bars('^SN001,1,Y', '020')[1],
+       _sr_bars('^FD12^SN12,1,N', '34')[1]))
 
 # And add_numbered_element is its own creation path too now - the
 # "+ Numbered" button - rather than a mode of add_text_element. No literal

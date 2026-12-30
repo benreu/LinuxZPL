@@ -198,6 +198,19 @@ counted = Label.from_zpl("^XA^FO50,50^A0N,30,30^FD0001^SN0001,1,Y^FS^XZ")
 counted.serial(start='A^1', increment=2, leading_zeros=True)
 check("a serial start holding ^ keeps its ^SN whole",
       ('^SN', 'A_5E1,2,Y') in parser.tokenise(counted.to_zpl()))
+# Named by ID, by its data or as the serial field, a serial number is changed
+# where the printer reads it: its ^SN, and a ^FD the file has the number in too
+for field, wanted in (("^SN0001,1,Y", "^FD^SN0500,1,Y^FS"),
+                      ("^FD0001^SN0001,1,Y", "^FD0500^SN0500,1,Y^FS")):
+    zpl = f"^XA^FXid:no\n^FO50,50^A0N,30,30{field}^FS^XZ"
+    by_id, by_data, by_serial = (Label.from_zpl(zpl) for _ in range(3))
+    by_id['no'] = '0500'
+    by_data.set_data('0001', '0500')
+    by_serial.serial('0500', leading_zeros=True)
+    check(f"a serial number of {field} is filled in every way there is",
+          all(wanted in made.to_zpl() for made in (by_id, by_data, by_serial)))
+    check("and drawn", by_id.render().tobytes() == Label.from_zpl(
+        "^XA^FO50,50^A0N,30,30^FD0500^FS^XZ").render().tobytes())
 recall = Label.from_zpl("^XA^XFE:FMT.ZPL^FS^FN1^FDold^FS^FN2^FH^FDa_41^FS^XZ")
 recall.fill({1: "x^y", 2: "b~c"})
 recall_zpl = recall.to_zpl()

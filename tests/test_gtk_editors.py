@@ -1896,6 +1896,40 @@ check("OK writes the gap as ^FP and keeps the ^SN",
       sf_zpl)
 document.elements.remove(sf_el)
 
+# A file may have the number in its ^SN alone, or other data in the ^FD. The
+# row shows what prints, and an edit elsewhere leaves both as they are.
+def sf_edit(field, start=None):
+    element = zpl_parser.parse_zpl(
+        f"^XA^FO9,9{field}^FS^XZ")[0].elements[0]
+    document.elements.append(element)
+    window.open_editor_window(element)
+    dialog = window._editors[id(element)]
+    body = _editor_body(dialog)
+    if element.element_type == 'barcode':
+        row = next(e for e in _find_all(body, Gtk.Entry)
+                   if e.get_text() == element.own_data() != '')
+    else:
+        row = next(e for e in _find_all(body, Gtk.Entry)
+                   if e.get_name() == 'serial_start')
+        next(w for w in _find_all(body, Gtk.SpinButton)
+             if w.get_name() == 'char_gap').set_value(7)
+    shown = row.get_text()
+    if start is not None:
+        row.set_text(start)
+    dialog.response(Gtk.ResponseType.OK)
+    document.elements.remove(element)
+    return shown, element.to_zpl().strip().split('\n')[-1]
+sf_seen = [sf_edit(*a) for a in (
+    ('^A0N,30,30^SN001,1,Y',), ('^A0N,30,30^FDab^SN5,1,N',),
+    ('^A0N,30,30^SN001,1,Y', '020'), ('^A0N,30,30^FD001^SN001,1,Y', '020'),
+    ('^BCN,60^SN001,1,Y',), ('^BCN,60^SN001,1,Y', '020'),
+    ('^BCN,60^FD12^SN12,1,N', '34'))]
+check("the number an ^SN has alone is shown, kept, and changed where it prints",
+      sf_seen == [('001', '^FD^SN001,1,Y^FS'), ('5', '^FDab^SN5,1,N^FS'),
+                  ('001', '^FD^SN020,1,Y^FS'), ('001', '^FD020^SN020,1,Y^FS'),
+                  ('001', '^FD^SN001,1,Y^FS'), ('001', '^FD^SN020,1,Y^FS'),
+                  ('12', '^FD34^SN34,1,N^FS')], sf_seen)
+
 # --- Edit Numbered Field: the same font, direction and wrap rows ------------
 
 nf_el = document.add_numbered_element(7, 'Batch')
