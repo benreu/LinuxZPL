@@ -43,6 +43,7 @@ from . import maxicode
 from . import databar
 from . import upcext
 from . import fields as zpl_fields
+from . import font0
 from . import fonts as zpl_fonts
 from . import graphic_store
 from . import graphic_symbols
@@ -1027,8 +1028,8 @@ class TextElement(DesignElement):
         shown = self.text if text is None else text
         font_path = self.face(default_font_path)
         cell = self.cell(default_font_path, dpi)
-        font0 = self.in_font0(default_font_path)
-        if cell.row_gap or font0:
+        in_font0 = self.in_font0(default_font_path)
+        if cell.row_gap or in_font0:
             # A gap goes between characters, so they are measured one at a
             # time, as the printer places them - the same arithmetic the
             # layout they are drawn from does. Font 0's widths are only known
@@ -1036,7 +1037,7 @@ class TextElement(DesignElement):
             from . import textraster
             measure, _font = textraster.measurer(
                 font_path, cell.height, cell.width, cell.row_gap)
-            return max(1, round(measure(shown or (" " if font0 else ""))))
+            return max(1, round(measure(shown or (" " if in_font0 else ""))))
         natural = self._measure(font_path, shown) if font_path else 0.0
         if natural <= 0:
             return max(1, len(shown) * self.font_width)
@@ -1859,6 +1860,8 @@ class BarcodeElement(DesignElement):
         value = self._raw_value()
         symbology = self.symbology
 
+        if symbology == 'code128':
+            return code128.symbol(value, self.mode, self.check_digit)[1]
         if symbology == 'ean13':
             return ean13.normalize(value)
         if symbology == 'upcean_extension':
@@ -1911,9 +1914,8 @@ class BarcodeElement(DesignElement):
             return value + code39.mod43_check_digit(value)
         if symbology == 'code39':
             value = code39.normalize(value)
-        if self.check_digit:
-            value += (code39.mod43_check_digit(value) if symbology == 'code39'
-                      else code128.ucc_check_digit(value))
+            if self.check_digit:
+                value += code39.mod43_check_digit(value)
         return value
 
     def _code11_count(self) -> int:
@@ -2162,9 +2164,9 @@ class BarcodeElement(DesignElement):
             return databar.encode(raw, databar.TYPES.get(self.databar_type,
                                                          'omnidirectional'))
 
-        value = self.encoded_value()
         if symbology == 'code128':
-            return code128.encode(value, self.mode)
+            return code128.encode(raw, self.mode, self.check_digit)
+        value = self.encoded_value()
         if symbology in ('code39', 'logmars'):
             return self._ratio_scaled(code39.encode(value))
         return self._ratio_scaled(i2of5.encode(value))  # interleaved2of5
@@ -2277,15 +2279,16 @@ class BarcodeElement(DesignElement):
         """The font the interpretation line prints in, as (code, height,
         width): the ^A's, or the printer's own - font A magnified by the
         module width, font E for the UPC/EAN family's digits when their
-        modules are wide enough, or font 0 at 40 dots for an Intelligent Mail
-        barcode."""
+        modules are wide enough, font 0 at 40 dots for an Intelligent Mail
+        barcode, or font 0 at a size that fills the bars for a Code 128 in
+        UCC/EAN mode."""
         module = max(1, self.module_width)
         if self.takes_font():
+            if self.mode == 'D':
+                size = self._fitted_size()
+                return ('0', size, size)
             if self.font:
                 return self.font
-            if self.mode == 'D':
-                # UCC case mode is not drawn as it prints, and nor is its line
-                return self.DEFAULT_FONT
         if (self.symbology == 'postal'
                 and self._postal_kind() == 'intelligent_mail'):
             return ('0', 40, max(10, 8 * module))
@@ -2294,6 +2297,32 @@ class BarcodeElement(DesignElement):
             code, times = 'E', self._ocr_times()
         base_h, base_w = zpl_fonts.bitmap_size(code, self.dpi)
         return (code, base_h * times, base_w * times)
+
+    def _fitted_size(self) -> int:
+        """The size of font 0 a Code 128's line is in, in UCC/EAN mode,
+        whatever ^A it has: one that fills the bars.
+
+        A printer starts at the size that would fill them were every character
+        half as wide as it is high. It goes down from one too wide until the
+        line fits, exactly or not; from any other it goes up for as long as
+        the next leaves something over.
+        """
+        text = self.encoded_value()
+        bars = self.printed_width()
+
+        def width(size):
+            return sum(font0.char_width(char, size) or 0 for char in text)
+
+        if not width(font0.EM):
+            return 1
+        size = max(1, 2 * bars // len(text))
+        if width(size) > bars:
+            while size > 1 and width(size) > bars:
+                size -= 1
+        else:
+            while width(size + 1) < bars:
+                size += 1
+        return size
 
     def _ocr_times(self) -> int:
         """How many times over font E is magnified for a UPC/EAN symbol's
@@ -2313,8 +2342,8 @@ class BarcodeElement(DesignElement):
 
         A 203 dpi printer started a Code 128's there, however long it was,
         once an ^A had named its font, and an Intelligent Mail barcode's. It
-        centred the line of a Code 128 with no ^A, and of one in UCC case
-        mode, and every other symbology's.
+        centred the line of a Code 128 with no ^A, and of one in UCC/EAN mode,
+        and every other symbology's.
         """
         if self.symbology == 'postal':
             return self._postal_kind() == 'intelligent_mail'

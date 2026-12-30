@@ -83,7 +83,7 @@ def encode(data: str, kind: str = 'omnidirectional') -> list:
     if kind in GS1_128:
         # Types 11 and 12 are GS1-128: Code 128 with an FNC1 in front, so a
         # reader takes the digits as application identifiers.
-        return code128.encode(linear, mode='A', gs1=True)
+        return code128.encode_gs1(linear)
     raise ValueError(
         f"{DATABAR.get(kind, kind)} is not drawn yet - its own data "
         "characters are not implemented; the field round-trips unchanged")

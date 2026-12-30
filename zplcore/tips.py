@@ -185,9 +185,10 @@ TIPS = {
     'mode':
         "How the data becomes Code 128. None uses the subset switches you "
         "write (>: >; >5). Automatic chooses them, packing four or more "
-        "digits in pairs. UCC case takes 19 digits for a shipping case code. "
-        "UCC/EAN reads GS1 application identifiers in parentheses, which "
-        "print but aren't encoded.",
+        "digits in pairs. UCC case takes 19 digits for a shipping case code "
+        "and adds the check digit. UCC/EAN reads GS1 application identifiers "
+        "in parentheses, which print but aren't encoded, and sizes the "
+        "readable line to fill the bars.",
     'insert':
         "Control characters a UPS MaxiCode message is built from, which a "
         "keyboard can't type. Each goes in at the cursor as a ^FH escape.",
@@ -443,8 +444,9 @@ PARAMETERS = {
 # Code 39's and a UPC's are three different things under one row.
 CHECK_DIGIT = {
     "UCC Check Digit":
-        "Adds a mod 10 check digit to the data, as UCC/EAN shipping labels "
-        "need. The symbol's own mod 103 check character is always there.",
+        "Adds a mod 10 check digit where Mode is None and the data leaves an "
+        "odd digit in subset C (>;). It does nothing anywhere else: UCC case "
+        "and UCC/EAN work out their own.",
     "Mod-43 Check Digit":
         "Adds a mod 43 check digit to the data. Use it only if the scanner "
         "or the standard you're labelling for expects one.",
