@@ -1,5 +1,7 @@
 """Code 128 barcode encoder - returns module widths for drawing."""
 
+from .pdf417 import unescape
+
 # Each entry: [bar1, space1, bar2, space2, bar3, space3] widths in modules.
 # Indices 0-102 are data characters (Code 128B value = ASCII - 32).
 # Indices 103-105 are Start A, Start B, Start C.
@@ -50,13 +52,16 @@ _CODE = {'A': _CODE_A, 'B': _CODE_B, 'C': _CODE_C}
 # the manual, by the subset in force. One the subset has no meaning for is
 # passed over, and so is a start code past the start.
 _ESCAPES = {
-    'A': {'0': 30, '=': 94, '1': 95, '2': _FNC3, '3': _FNC2, '4': _SHIFT,
-          '5': _CODE_C, '6': _CODE_B, '7': _FNC4['A'], '8': FNC1},
-    'B': {'0': 30, '=': 94, '1': 95, '2': _FNC3, '3': _FNC2, '4': _SHIFT,
-          '5': _CODE_C, '6': _FNC4['B'], '7': _CODE_A, '8': FNC1},
+    'A': {'0': 30, '<': 62, '=': 94, '1': 95, '2': _FNC3, '3': _FNC2,
+          '4': _SHIFT, '5': _CODE_C, '6': _CODE_B, '7': _FNC4['A'], '8': FNC1},
+    'B': {'0': 30, '<': 62, '=': 94, '1': 95, '2': _FNC3, '3': _FNC2,
+          '4': _SHIFT, '5': _CODE_C, '6': _FNC4['B'], '7': _CODE_A, '8': FNC1},
     'C': {'6': _CODE_B, '7': _CODE_A, '8': FNC1},
 }
 _START_CODES = {'9': 'A', ':': 'B', ';': 'C'}
+# What those modes leave out when it is written as it is, being the start of
+# a ZPL command, and have the codes >= and >< for
+_COMMANDS = '~^'
 
 # How many digits ^BC's mode U takes, and pads fewer to
 _UCC_DIGITS = 19
@@ -91,7 +96,8 @@ def _by_hand(data: str, check_digit: bool = False) -> tuple:
     with it where one would end. A last odd digit is dropped - unless
     `check_digit` is asked for, which completes it, in C, with the check digit
     of the digits it is the last of. A check digit does nothing else in this
-    mode: one that would leave an odd digit is dropped as one.
+    mode: one that would leave an odd digit is dropped as one. A ~ or a ^ is
+    passed over in B too, and is written >= or ><.
     """
     subset = 'B'
     i = 0
@@ -108,7 +114,8 @@ def _by_hand(data: str, check_digit: bool = False) -> tuple:
 
     while i < len(data):
         char = data[i]
-        # SHIFT has the one symbol after it read in the other of A and B
+        # SHIFT has the one character after it read in the other of A and B,
+        # or, where it is an escape, all that follows
         reading = {'A': 'B', 'B': 'A'}[subset] if shifted else subset
         if char == '>':
             value = _ESCAPES[reading].get(data[i + 1:i + 2])
@@ -117,17 +124,15 @@ def _by_hand(data: str, check_digit: bool = False) -> tuple:
             if value is None:
                 shifted = False
                 continue
-            put(value, {'0': '>', '=': '~'}.get(data[i - 1], ''))
-            if value == _SHIFT:
-                shifted = True
-            elif value != _FNC4.get(reading):
-                changed = {code: name for name, code in _CODE.items()}.get(value)
-                if changed:
-                    subset, shifted = changed, False
+            put(value, {'0': '>', '<': '^', '=': '~'}.get(data[i - 1], ''))
+            # FNC4 is the code of the subset it is in, and so changes nothing
+            subset = {code: name for name, code in _CODE.items()}.get(
+                value, reading)
+            shifted = value == _SHIFT
             continue
         if reading == 'B':
             i += 1
-            if ' ' <= char <= '~':
+            if ' ' <= char <= '~' and char not in _COMMANDS:
                 put(_value(char, 'B'), char)
                 shifted = False
             continue
@@ -148,6 +153,7 @@ def _by_hand(data: str, check_digit: bool = False) -> tuple:
             # In C an escape is still read after an odd digit; in A it is only
             # the character that spoils the pair.
             i += 1 if reading == 'C' and second == '>' else 2
+            shifted = False
             continue
         put(int(pair), pair if reading == 'C' else _char(int(pair), 'A'))
         shifted = False
@@ -331,7 +337,9 @@ def symbol(data: str, mode: str = 'N', check_digit: bool = False) -> tuple:
     if mode == 'D':
         return _gs1(data)
     if mode == 'A':
-        data = ''.join(c for c in data if '\0' < c < '\x80')
+        # A backslash is an escape here, as it is in a PDF417, and in no other
+        # mode
+        data = ''.join(c for c in unescape(data) if '\0' < c < '\x80')
         return _automatic(list(data)), ''.join(c for c in data if ' ' <= c <= '~')
     return _by_hand(data, check_digit)
 

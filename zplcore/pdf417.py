@@ -201,10 +201,11 @@ def _text_at(data: str, index: int) -> int:
 
 
 def unescape(data: str) -> str:
-    """The message in a ^B7's or a ^BF's field data, in which a backslash
-    starts an escape: `\\&` is a carriage return with a line feed and `\\\\` a
-    backslash, as the manual has them. A ZT410 drops the backslash before
-    any other character, and one at the end, whatever the ^CI."""
+    """The message in the field data of a ^B7, a ^BF or a ^BC in its mode A,
+    in which a backslash starts an escape: `\\&` is a carriage return with a
+    line feed and `\\\\` a backslash, as the manual has them for the first
+    two. A ZT410 drops the backslash before any other character, and one at
+    the end, whatever the ^CI."""
     return re.sub(r'\\(.?)', lambda found: '\r\n' if found[1] == '&'
                   else found[1], data, flags=re.DOTALL)
 
