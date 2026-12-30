@@ -846,6 +846,19 @@ _p_wrap.set_active(False)
 _p_shown = _p_buffer.get_text(_p_buffer.get_start_iter(), _p_buffer.get_end_iter(), False)
 check("clearing Wrap joins the lines, and the text box shows them joined",
       p_text.block is None and '\n' not in _p_shown, _p_shown)
+_p_steps = []
+for _p_do in (lambda: _p_buffer.set_text('C:\\dir'),
+              lambda: _p_wrap.set_active(True),
+              lambda: _p_buffer.set_text('C:\\dirs'),
+              lambda: _p_wrap.set_active(False)):
+    _p_do()
+    _p_steps.append((p_text.text, _p_buffer.get_text(
+        _p_buffer.get_start_iter(), _p_buffer.get_end_iter(), False)))
+check("a backslash prints wrapped and unwrapped, and the text box always "
+      "shows the one that was typed",
+      _p_steps == [('C:\\dir', 'C:\\dir'), ('C:\\\\dir', 'C:\\dir'),
+                   ('C:\\\\dirs', 'C:\\dirs'), ('C:\\dirs', 'C:\\dirs')],
+      _p_steps)
 pp.finish_edit()
 
 # X and Y, on one element and on a group

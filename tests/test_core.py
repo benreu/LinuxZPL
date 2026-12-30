@@ -5053,6 +5053,66 @@ check(r"\& comes back into the box as a line break",
 check("switching wrapping off joins the lines rather than leaving a break",
       textraster.join_lines(r"top\&bottom") == "top bottom")
 
+from zplcore.model import TextBlock
+
+# A printer reads more than \& in a ^FB: \\ is one backslash, and it drops one
+# before anything else. As a ZT410 printed each
+_fb_printed = {r'a\b': ['ab'], r'a\\b': [r'a\b'], r'a\&b': ['a', 'b'],
+               r'a\\\\b': [r'a\\b'], r'a\(b': ['ab'], 'ab\\': ['ab'],
+               r'one\\two\&C:\\x': [r'one\two', r'C:\x'],
+               r'one\&t\wo': ['one', 'two']}
+check("a ^FB's backslashes are read as a printer reads them",
+      {d: FieldBlock.paragraphs(d) for d in _fb_printed} == _fb_printed,
+      {d: FieldBlock.paragraphs(d) for d in _fb_printed})
+
+def _fb_page(field):
+    return ZPLRenderer(400, 120, 203).render(
+        f"^XA^PW400^LL120^FO9,9^A0N,30,30{field}^FS^XZ").tobytes()
+check("and drawn so: \\\\ in one as \\ out of one, and a lone one not at all",
+      _fb_page(r'^FB300,2^FDC:\\dir') == _fb_page(r'^FDC:\dir')
+      and _fb_page(r'^FB300,2^FDC:\dir') == _fb_page('^FDC:dir')
+      != _fb_page(r'^FDC:\dir'))
+check("a ^TB prints each as it is",
+      TextBlock(300, 60).paragraphs(r'a\\b\&c') == [r'a\\b\&c'])
+
+# The text box shows what prints, and what is typed into it is written so that
+# it does: by the block it is in, None for text in none
+def _boxed(data, block, kind, typed=None):
+    """The text box for a field's data, and the data after an edit."""
+    _e = TextElement(0, 0, data)
+    _e.block = block
+    _box = textraster.to_editor(data, block)
+    return _box, textraster.typed_data(_box if typed is None else typed, _e,
+                                       kind)
+
+check("a backslash typed into a ^FB is written as two, and shows as one",
+      _boxed('x', FieldBlock(300, 2), 'FB', 'C:\\dir\nb')[1] == r'C:\\dir\&b'
+      and _boxed(r'C:\\dir\&b', FieldBlock(300, 2), 'FB')
+      == ('C:\\dir\nb', r'C:\\dir\&b'))
+check("one a file has a printer drop does not show, and stays in the file "
+      "until the text is edited",
+      _boxed(r'C:\dir', FieldBlock(300, 2), 'FB') == ('C:dir', r'C:\dir')
+      and _boxed(r'C:\dir', FieldBlock(300, 2), 'FB', 'C:dirs')[1] == 'C:dirs')
+check("text in no block, and a ^TB's, is written as it is typed",
+      _boxed(r'C:\dir', None, None, r'C:\dirs')[1] == r'C:\dirs'
+      and _boxed(r'C:\dir', TextBlock(300, 60), 'TB', r'C:\dirs')
+      == (r'C:\dir', r'C:\dirs'))
+check("going into a ^FB and out of it, or to a ^TB, prints the same text",
+      [_boxed(r'C:\dir', None, 'FB')[1],
+       _boxed(r'C:\dir', TextBlock(300, 60), 'FB')[1],
+       _boxed(r'C:\\dir', FieldBlock(300, 2), 'TB')[1],
+       textraster.join_lines(_boxed(r'C:\\dir', FieldBlock(300, 2), None)[1],
+                             FieldBlock(300, 2))]
+      == [r'C:\\dir', r'C:\\dir', r'C:\dir', r'C:\dir'])
+_fb_typed = TextElement(0, 0, r'C:\\dir\&b', 30, 30, font_code='0')
+_fb_plain = TextElement(0, 0, r'C:\dir', 30, 30, font_code='0')
+check("a line break typed gets the text a block as wide as it prints",
+      _fb_typed.default_block(None, 203, FieldBlock(1)).width
+      == _fb_plain.default_block(None, 203).width
+      == _fb_plain.printed_width() + 1,
+      (_fb_typed.default_block(None, 203, FieldBlock(1)).width,
+       _fb_plain.default_block(None, 203).width, _fb_plain.printed_width()))
+
 # switching wrapping on must not move the element
 wdoc = Document(812, 1218, dpi=203)
 wt = wdoc.add_text_element('Stainless Steel Hex Head Bolt 10mm')
@@ -5479,6 +5539,18 @@ _prow(_PCheck, 'wrap').setChecked(False)
 check("clearing Wrap joins the lines, and the text box shows them joined",
       p_text.block is None and '\n' not in _prow(_PText, 'text').toPlainText(),
       _prow(_PText, 'text').toPlainText())
+_p_steps = []
+for _p_do in (lambda: _prow(_PText, 'text').setPlainText('C:\\dir'),
+              lambda: _prow(_PCheck, 'wrap').setChecked(True),
+              lambda: _prow(_PText, 'text').setPlainText('C:\\dirs'),
+              lambda: _prow(_PCheck, 'wrap').setChecked(False)):
+    _p_do()
+    _p_steps.append((p_text.text, _prow(_PText, 'text').toPlainText()))
+check("a backslash prints wrapped and unwrapped, and the text box always "
+      "shows the one that was typed",
+      _p_steps == [('C:\\dir', 'C:\\dir'), ('C:\\\\dir', 'C:\\dir'),
+                   ('C:\\\\dirs', 'C:\\dirs'), ('C:\\dirs', 'C:\\dirs')],
+      _p_steps)
 pp.finish_edit()
 
 # A change made elsewhere is read back in
