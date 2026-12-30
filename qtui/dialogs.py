@@ -1331,7 +1331,7 @@ def serial_form(element: TextElement, document: Document) -> EditorForm:
     editor = EditorForm("Edit Serial Field")
     form = editor.rows
 
-    text_edit = QLineEdit(element.text)
+    text_edit = QLineEdit(element.own_data())
     text_edit.setObjectName("serial_start")
     form.addRow("Start Value:", text_edit)
     set_tip(text_edit, 'serial_start', form)
@@ -1379,8 +1379,9 @@ def serial_form(element: TextElement, document: Document) -> EditorForm:
         # Where the block was, which narrowing it keeps the text at
         before = document.block_place(element)
         apply_name(element)
-        old_text = element.text
-        element.text = text_edit.text()
+        literal, old_text = element.text, element.own_data()
+        element.set_own_data(text_edit.text())
+        element.text = element.own_data()
         sizes.apply()
         element.orientation = orientation_combo.currentData()
         element.height = element.font_height
@@ -1399,6 +1400,11 @@ def serial_form(element: TextElement, document: Document) -> EditorForm:
         # and that is the wrapped marker for as long as this stays a serial
         # field.
         fmt.shrink_typed(old_text, height_spin, width_spin)
+        if element.serial_increment is not None and (
+                not literal or element.text == old_text):
+            # A file may have the number in its ^SN alone, or other data in
+            # the ^FD, which prints nothing: that stays as it is spelled
+            element.text = literal
         document.sync_text_width(element)
         # Narrowed to the text, or widened back up to the Wrap Width
         document.hug_block(element, before)
@@ -1964,7 +1970,7 @@ def barcode_form(element) -> EditorForm:
         [c for _l, c in BARCODE_SYMBOLOGIES].index(element.symbology))
     form.addRow("Symbology:", symbology_combo)
 
-    value_edit = QLineEdit(element.barcode_value)
+    value_edit = QLineEdit(element.own_data())
     value_edit.setObjectName("value")
     form.addRow("Barcode Value:", value_edit)
 
@@ -2275,7 +2281,7 @@ def barcode_form(element) -> EditorForm:
 
     def _apply():
         element.symbology = symbology_combo.currentData()
-        element.barcode_value = value_edit.text()
+        element.set_own_data(value_edit.text())
         element.hex_indicator = pending['indicator']
         element.bar_height = height_spin.value()
         element.module_width = module_spin.value()

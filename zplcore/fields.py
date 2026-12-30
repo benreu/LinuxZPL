@@ -88,16 +88,14 @@ _CLOCK_DEFAULTS = ('%', None, None)
 
 def read_serial(params: str):
     """^SN<start>,<increment>,<leading zeros> as (start, increment, leading
-    zero), or None when there is no start value to serialize.
+    zero).
 
-    `increment` defaults to 1 and the leading-zero flag to False when the
-    file leaves them out, matching how a printer treats an omitted ^SN
-    parameter.
+    The start value and `increment` default to 1 and the leading-zero flag to
+    False when the file leaves them out, matching how a printer treats an
+    omitted ^SN parameter. Spaces in the start value print, as in a ^FD.
     """
     parts = (params or '').split(',')
-    start = parts[0].strip()
-    if not start:
-        return None
+    start = parts[0].strip('\r\n') or '1'
     try:
         increment = int(parts[1]) if len(parts) > 1 and parts[1].strip() else 1
     except ValueError:
@@ -272,6 +270,19 @@ def clock_chars_zpl(chars) -> str:
         if value is not None:
             keep = index + 1
     return ','.join('' if v is None else v for v in given[:keep])
+
+
+def serial_printed(start: str, leading_zero: bool) -> str:
+    """What a ^SN with this starting value, its escapes decoded, prints on the
+    first label: without leading zeros asked for, those of the number that
+    counts - the last run of digits in it - are spaces. A run of more than
+    the 12 digits a printer counts keeps them."""
+    start = start or '1'
+    counts = re.search(r'([0-9]+)[^0-9]*\Z', start)
+    if leading_zero or not counts or len(counts[1]) > 12:
+        return start
+    number = (counts[1].lstrip('0') or '0').rjust(len(counts[1]))
+    return start[:counts.start()] + number + start[counts.end(1):]
 
 
 def serial_display(base: str, increment) -> str:

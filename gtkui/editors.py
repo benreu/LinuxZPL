@@ -843,7 +843,7 @@ def serial_form(window, content, element) -> EditorForm:
         _make_row(content, label_text, widget, tip=tip)
 
     text_entry = Gtk.Entry()
-    text_entry.set_text(element.text)
+    text_entry.set_text(element.own_data())
     text_entry.set_name("serial_start")
     make_row("Start Value:", text_entry, tip='serial_start')
 
@@ -884,8 +884,9 @@ def serial_form(window, content, element) -> EditorForm:
         # Where the block was, which narrowing it keeps the text at
         before = window.design_canvas.document.block_place(element)
         apply_name(element)
-        old_text = element.text
-        element.text = text_entry.get_text()
+        literal, old_text = element.text, element.own_data()
+        element.set_own_data(text_entry.get_text())
+        element.text = element.own_data()
         sizes.apply()
         element.orientation = orientation_codes[
             orientation_combo.get_active()]
@@ -905,6 +906,11 @@ def serial_form(window, content, element) -> EditorForm:
         # will draw, and that is the wrapped marker for as long
         # as this stays a serial field.
         fmt.shrink_typed(old_text, height_spin, width_spin)
+        if element.serial_increment is not None and (
+                not literal or element.text == old_text):
+            # A file may have the number in its ^SN alone, or other data in
+            # the ^FD, which prints nothing: that stays as it is spelled
+            element.text = literal
         window.design_canvas.document.sync_text_width(element)
         # Narrowed to the text, or widened back up to the Wrap Width
         window.design_canvas.document.hug_block(element, before)
@@ -1096,7 +1102,7 @@ def barcode_form(window, content, element) -> EditorForm:
     make_row("Symbology:", symbology_combo)
 
     value_entry = Gtk.Entry()
-    value_entry.set_text(element.barcode_value)
+    value_entry.set_text(element.own_data())
     make_row("Barcode Value:", value_entry)
 
     # The control characters a MaxiCode's message is built out of,
@@ -1381,7 +1387,7 @@ def barcode_form(window, content, element) -> EditorForm:
 
     def apply():
         element.symbology = symbology_codes[symbology_combo.get_active()]
-        element.barcode_value = value_entry.get_text()
+        element.set_own_data(value_entry.get_text())
         element.hex_indicator = pending['indicator']
         element.bar_height = int(height_spin.get_value())
         element.module_width = int(module_spin.get_value())

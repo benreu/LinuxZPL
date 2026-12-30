@@ -213,7 +213,7 @@ class DesignElement:
     # ^SN: the printer increments this field's value each time it prints.
     # `serial_start` is kept apart from the field's own literal because ^SN
     # can appear with no ^FD at all, in which case it is the only value the
-    # file gives this field.
+    # file gives this field. Where there are both, it is what prints.
     serial_start = None
     serial_increment = None
     serial_leading_zero = False
@@ -250,6 +250,34 @@ class DesignElement:
             return ''
         return getattr(self, self.data_attribute, '') or ''
 
+    def own_data(self) -> str:
+        """The field data this field prints, as the file gave it: a serial
+        field's starting value, which a printer prints over any ^FD the field
+        has as well, and any other's literal."""
+        if self.serial_increment is not None and self.serial_start is not None:
+            return self.serial_start
+        return self.data_literal()
+
+    def set_own_data(self, data: str) -> None:
+        """Give the field other data to print. A serial field whose file has
+        its number in a ^FD too has it changed in both."""
+        if data == self.own_data():
+            return
+        serial = self.serial_increment is not None
+        if self.data_attribute and (self.data_literal() or not serial):
+            setattr(self, self.data_attribute, data)
+        if serial:
+            self.serial_start = data
+
+    def printed_data(self) -> str:
+        """own_data() as it prints on the first label: its escapes decoded,
+        and a serial number's leading zeros as spaces unless they are asked
+        for."""
+        data = zpl_fields.decode_hex(self.own_data(), self.hex_indicator)
+        if self.serial_increment is None:
+            return data
+        return zpl_fields.serial_printed(data, self.serial_leading_zero)
+
     def display_text(self, table=None) -> str:
         """What a canvas draws for this field.
 
@@ -263,11 +291,9 @@ class DesignElement:
         starting serial value, a clock-format string), not a stand-in, so it
         is shown with a marker rather than replaced by one.
         """
-        literal = zpl_fields.decode_hex(self.data_literal(), self.hex_indicator)
+        literal = self.printed_data()
         if self.serial_increment is not None:
-            base = literal or zpl_fields.decode_hex(self.serial_start or '',
-                                                     self.hex_indicator)
-            return zpl_fields.serial_display(base, self.serial_increment)
+            return zpl_fields.serial_display(literal, self.serial_increment)
         if self.clock_format:
             return zpl_fields.clock_display(literal)
         if literal or self.field_number is None:
@@ -298,7 +324,7 @@ class DesignElement:
         """
         serial = self.serial_increment is not None
         texts = [self._sendable(text) for text in (
-            [self.data_literal()] + ([f"{self.serial_start}"] if serial else []))]
+            [self.data_literal()] + ([self.own_data()] if serial else []))]
         escaped, indicator = zpl_fields.escape_texts(
             texts, zpl_fields.COMMAND_CHARACTERS, self.hex_indicator)
         literal = escaped[0]
@@ -1275,7 +1301,7 @@ class TextElement(DesignElement):
         measure, _font = textraster.measurer(
             self.face(default_font_path), cell.height, cell.width,
             cell.row_gap)
-        lines = textraster.to_editor(self.text,
+        lines = textraster.to_editor(self.own_data(),
                                      block or self.block).split("\n")
         widest = max((textraster.line_need(line, measure, cell.row_gap)
                       for line in lines), default=0)
@@ -1320,7 +1346,8 @@ class TextElement(DesignElement):
         wrapped.block = unbounded
         cell = wrapped.cell(default_font_path, dpi)
         unbounded.fit_cell(cell)
-        lines = textraster.wrap(textraster.join_lines(self.text, self.block),
+        lines = textraster.wrap(textraster.join_lines(self.own_data(),
+                                                      self.block),
                                 self.face(default_font_path), cell.height,
                                 cell.width, unbounded, cell.row_gap)
         return TextBlock(wrap.width,
@@ -1975,7 +2002,7 @@ class BarcodeElement(DesignElement):
 
     def _raw_value(self) -> str:
         """The field data, hex-decoded, before any symbology processing."""
-        return zpl_fields.decode_hex(self.barcode_value, self.hex_indicator)
+        return self.printed_data()
 
     def loses_characters(self) -> bool:
         """Whether a printer would leave characters out of this one under

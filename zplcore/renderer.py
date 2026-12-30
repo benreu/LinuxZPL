@@ -999,6 +999,12 @@ class ZPLRenderer:
             # Field data: ^FD<data>, or ^FV<data> for a field the printer
             # clears after printing - the one label previewed still shows it.
             self.field_data = fields.decode_hex(params, self.hex_indicator)
+        elif command == 'SN':
+            # A serial number's starting value, which is what the first label
+            # prints, over any ^FD ahead of it.
+            start, _increment, leading_zero = fields.read_serial(params)
+            self.field_data = fields.serial_printed(
+                fields.decode_hex(start, self.hex_indicator), leading_zero)
         elif command == 'FN':
             # A numbered field prints whatever its ^FN#^FD pair gave it, and
             # nothing at all when no pair did - the printer substitutes at print

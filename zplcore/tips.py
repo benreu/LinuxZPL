@@ -113,7 +113,8 @@ TIPS = {
     'serial_increment': "Added on each label. Negative counts down.",
     'serial_leading_zero':
         "Pads the counter with zeros to keep its width: counting down from "
-        "100 gives 099, not 99.",
+        "100 gives 099, not 99. Unticked, zeros at the front of the start "
+        "value print as spaces.",
     'serial_format':
         "Ticked, the printer counts this on by itself for each label (^SN). "
         "Untick to print the start value every time.",
