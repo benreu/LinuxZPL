@@ -3745,11 +3745,22 @@ fields before it behind the new origin. Reducing the home costs nothing: printed
 position is `home + ^FO`, so re-splitting the same absolute coordinate a
 different way lands in exactly the same place.
 
-**A parameter that is not a position is not an origin.** `^FX` comments run only
-to the next caret, so prose naming a command becomes that command — a comment
-mentioning `^LH` arrives as `^LH` carrying words. Reading that as `(0, 0)` let it
-take the place of the format's real home, so the transform readers reject
-anything that is not wholly a number.
+**A value left out keeps the last one.** Each of these commands' values is the
+number it starts with, whatever follows it, and one left out, or that starts
+with no number, changes nothing. A ZT410 drew `^FO50,50` so:
+
+| Written | Home or shift in force |
+|---|---|
+| `^LH30,20` … `^LH` | 30, 20 |
+| `^LH30,20` … `^LH,50` | 30, 50 |
+| `^LH30,20` … `^LH50` | 50, 20 |
+| `^LH30,20` … `^LH-10,5` | 30, 5: a home has no negative |
+| `^LS25` … `^LS` | 25 |
+
+`^PO`, `^PM` and `^LR` with no letter, or one they do not know, leave the switch
+as it is too. So a comment that names one is harmless: `^FX` runs only to the
+next caret, and prose mentioning `^LH` arrives as a `^LH` carrying words, which
+once took the place of the format's real home as `(0, 0)`.
 
 **`^PO`, `^PM` and `^LR` describe how the finished label is laid down** and
 round-trip unchanged. They are editable from the Print window (§7.3), because
