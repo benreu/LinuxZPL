@@ -277,6 +277,10 @@ class DesignElement:
                                  self.hex_indicator)
         return zpl_fields.placeholder(self.field_number, self.field_prompt)
 
+    def _sendable(self, text: str) -> str:
+        """`text`, field data of this element, as a printer can be sent it."""
+        return text
+
     def data_zpl(self) -> str:
         """^FC/^FD/^SN/^SF/^FN as this field carries them, then the closing ^FS.
 
@@ -293,7 +297,8 @@ class DesignElement:
         manual names ^SN among the commands ^FH serves - under the same ^FH.
         """
         serial = self.serial_increment is not None
-        texts = [self.data_literal()] + ([f"{self.serial_start}"] if serial else [])
+        texts = [self._sendable(text) for text in (
+            [self.data_literal()] + ([f"{self.serial_start}"] if serial else []))]
         escaped, indicator = zpl_fields.escape_texts(
             texts, zpl_fields.COMMAND_CHARACTERS, self.hex_indicator)
         literal = escaped[0]
@@ -501,14 +506,15 @@ class FieldBlock:
         spaces kept as written inside a line, as a ^TB's is."""
         return re.sub(r'[^\S ]+', ' ', paragraph).split(' ')
 
-    # A backslash and what is after it in the field data: a line break, a
-    # backslash, or a soft hyphen, which prints nothing
-    _ESCAPE = re.compile(r'\\(.?)', re.DOTALL)
+    # A backslash and what it takes with it from the field data. \# takes the
+    # character after it and \( two and a ), which the manual does not have
+    _ESCAPE = re.compile(r'\\(#.?|\(..\)|.?)', re.DOTALL)
 
     @classmethod
     def paragraphs(cls, text: str) -> list:
         """The field data as it prints, in the pieces its \\& break it into:
-        \\\\ as one backslash, and none for one before anything else."""
+        \\\\ as one backslash, and none for one before anything else. What
+        is after that one stays, but for the codes above and a lone (."""
         # Every other piece is what one of the escapes had after its backslash
         pieces = cls._ESCAPE.split(text)
         found = [pieces[0]]
@@ -516,9 +522,8 @@ class FieldBlock:
             if after == '&':
                 found.append(plain)
             else:
-                # A letter or a digit stays, and any other goes with it
-                kept = after == '\\' or after.isalnum()
-                found[-1] += (after if kept else '') + plain
+                lost = after[:1] in ('#', '(', '\r', '\n')
+                found[-1] += ('' if lost else after) + plain
         return found
 
     def to_zpl(self, orientation: Optional[str] = None) -> str:
@@ -1360,12 +1365,19 @@ class TextElement(DesignElement):
         zpl += self.data_zpl()
         return zpl
 
+    def _sendable(self, text: str) -> str:
+        """In a ^FB, without what in its data can stop a printer
+        (fields.without_unfinished_code)."""
+        if not isinstance(self.block, FieldBlock):
+            return text
+        return zpl_fields.without_unfinished_code(text, self.hex_indicator)
+
     def prints_backslash(self) -> bool:
-        """Whether a backslash is in this field, and a ^CI round it would
-        have it print as one (Document._keeping). None would in a serial
-        number or in the clock's text, which have a cent sign under them all,
-        nor with anything outside ASCII beside it. A ^FB has \\\\ for one, and
-        drops one before anything else."""
+        """Whether a backslash is in this field, and what
+        fields.keep_characters puts round it would have it print as one. It
+        would not in a serial number or in the clock's text, which have a cent
+        sign whatever is done, nor with anything outside ASCII beside it. A
+        ^FB has \\\\ for one, and drops one before anything else."""
         if self.serial_increment is not None or self.clock_format:
             return False
         shown = zpl_fields.decode_hex(self.data_literal(), self.hex_indicator)

@@ -208,6 +208,31 @@ def escape_texts(texts, characters, indicator=None) -> tuple:
                      for c in (t or '')) for t in texts], indicator)
 
 
+def without_unfinished_code(text: str, indicator=None) -> str:
+    """`text`, a ^FB's data, less a backslash code at its end that is cut
+    short: a backslash with nothing after it, or \\# without the character
+    that is part of it.
+
+    Neither prints anything, and either can stop a printer altogether: a
+    ZT410 sent one did not answer again until it was restarted
+    (FUNCTIONAL_SPEC.md section 18). The codes are read from the start, as a
+    printer reads them, with any ^FH escape as the character it is for, and
+    without the line endings, which a printer passes over.
+    """
+    text = text or ''
+    any_one, backslash, number = r'[^\r\n]', r'\\', '#'
+    if indicator:
+        mark = re.escape(indicator)
+        any_one = rf'(?:{mark}[0-9A-Fa-f]{{2}}|{any_one})'
+        backslash = rf'(?:{backslash}|{mark}5[Cc])'
+        number = rf'(?:{number}|{mark}23)'
+    gap = r'[\r\n]*'
+    finished = re.match(
+        rf'(?:{backslash}{gap}(?:{number}{gap}|(?!{number})){any_one}'
+        rf'|(?!{backslash}){any_one}|[\r\n])*', text).end()
+    return text[:finished] + re.sub(r'[^\r\n]', '', text[finished:])
+
+
 def unescape_characters(text: str, characters, indicator) -> str:
     """`text` with each ^FH escape for one of `characters` turned back into
     that character, the reverse of escape_characters.
