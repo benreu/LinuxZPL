@@ -8978,9 +8978,9 @@ check("a line turned to R is followed down the label, not across it",
       (_gh.x, _gh.y) == (_ef.x, _ef.y + _ef.height),
       [(e.x, e.y, e.width, e.height) for e in (_ef, _gh)])
 _ab, _box, _cd = _chained(_mixed).elements[:3]
-check("a box leaves the pen where its ^FT put it, not after it",
+check("a box placed by ^FT leaves the pen at its other end, as a printer did",
       geometry.typeset_point(_box) == (_ab.x + _ab.width, 100)
-      and geometry.typeset_point(_cd) == geometry.typeset_point(_box),
+      and geometry.typeset_point(_cd) == (_box.x + 40, 100),
       [geometry.typeset_point(e) for e in (_ab, _box, _cd)])
 
 # What a 203 dpi printer made of each thing the manual leaves open, printed
@@ -9156,6 +9156,41 @@ for _field, _commands in _placed_text['pen'].items():
                 _off[_field, _command, _turn] = (_got, _want)
 check("and the field after one starts where a printer started it",
       not _off, _off)
+
+# ...and after everything else: bar codes, boxes, images and right justified
+# blocks (tests/fixtures/pen.json)
+_pens = _json.loads((Path(__file__).parent / 'fixtures' / 'pen.json').read_text())
+from zplcore import graphic_store
+graphic_store.store('R:LZT1.GRF', Image.new('1', (32, 8), 0))
+_off, _tried = {}, 0
+for _field, _commands in _pens['fields'].items():
+    for _command, _turns_at in _commands.items():
+        for _turn, _want in _turns_at.items():
+            _tried += 1
+            _zpl = ("^XA^PW900^LL900" + _placed(_command, _field.format(o=_turn))
+                    + "^FS^FT^FR^GB9,9,9^FS^XZ")
+            _doc = zpl_parser.parse_zpl(_zpl)[0]
+            _doc.follow_chains()
+            _x, _y = geometry.typeset_point(_doc.elements[-1])
+            _by_fo_qr = '^BQ' in _field and _command.startswith('FO')
+            _got = [_x - 400, _y - (0 if _by_fo_qr else 400)]
+            # The preview against the same with the point spelled out
+            _same = (ZPLRenderer(900, 900).render(_zpl).tobytes()
+                     == ZPLRenderer(900, 900).render(
+                         _zpl.replace("^FT^FR", f"^FT{_x},{_y}^FR")).tobytes())
+            if _got != _want or not _same:
+                _off[_field, _command, _turn] = (_got, _want, _same)
+graphic_store.delete('R:LZT1.GRF')
+check(f"a field after any other starts where a printer started it "
+      f"({_tried} of them), in the preview too", not _off, _off)
+_dots = '^FO300,120^GFA,32,32,4,' + 'F0' * 32 + '^FS'
+_after_dots = [_chained("^XA^FO50,40^A0N,30,30^FDAB^FS" + _between
+                        + "^FT^A0N,30,30^FDCD^FS^XZ").elements[-1]
+               for _between in ('', _dots)]
+check("a ^GF placed by ^FO leaves the pen where it was, as a printer did",
+      _after_dots[0].x > 50 and (_after_dots[0].x, _after_dots[0].y)
+      == (_after_dots[1].x, _after_dots[1].y),
+      [(e.x, e.y) for e in _after_dots])
 
 # Fonts P to V are font 0 at sizes of their own, at each magnification of each
 # (tests/fixtures/font0_sizes.json)
@@ -9585,8 +9620,9 @@ check("a field with no origin after one that follows follows too",
 
 _home = _chained("^XA^LH30,40^FT^A0N,30,30^FDAB^FS^XZ")
 _home_zpl = _home.to_zpl()
-check("a first field that follows nothing is on the label home",
-      geometry.typeset_point(_home.elements[0]) == (30, 40)
+check("a first field that follows nothing is at the label's own corner, "
+      "whatever ^LH says, as a printer had it",
+      geometry.typeset_point(_home.elements[0]) == (0, 0)
       and "^LH30,40\n" in _home_zpl and "^FT\n" in _home_zpl,
       (geometry.typeset_point(_home.elements[0]), _home_zpl.replace('\n', ' ')))
 check("and a save does not pull the home up over its box",
@@ -9645,7 +9681,7 @@ check("moved down as well, it is written with both coordinates",
 # A follower follows one field, not whichever comes before it. Once that one
 # stops coming right before it, following the new one would move it - and
 # after a first field brought to front, deleted or hidden, the rest went to
-# the label home, above the top edge.
+# the label's corner, above the top edge.
 def _stays_put(doc, before):
     """Whether every field is still where it was, and the one that lost its
     leader is written there."""
