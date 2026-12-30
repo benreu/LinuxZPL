@@ -609,7 +609,7 @@ else, so a symbology that is not bars and spaces needs nothing from them.
 | `orientation` | none - `N` upright, `R` 90°, `I` 180°, `B` 270°. None is written as no letter; a letter the file leaves out is `^FW`'s (§8.3) |
 | `show_text` | true - whether the value prints as an interpretation line |
 | `text_above` | false for every symbology but the UPC/EAN extension, where it is true - the line goes above the bars instead of below |
-| `check_digit` | false - and it means two different things. For Code 128, Code 39 and Interleaved 2 of 5 it *adds* one (a UCC/EAN, a Mod-43 or a Mod-10). For UPC-A, UPC-E, Code 93 and Plessey it only *shows* one: those symbologies carry theirs whatever the command says, so the symbol is identical either way and the interpretation line is not. EAN-13, EAN-8, the UPC/EAN extension and the 2 of 5 pair have no such flag; Codabar's command spells one that ZPL fixes at N, since Codabar has no checksum at all. Defaults to true for UPC-A and UPC-E |
+| `check_digit` | false - and it means two different things. For Code 39 and Interleaved 2 of 5 it *adds* one (a Mod-43 or a Mod-10). For Code 128 it does so only where mode `N` leaves an odd digit at the end of a run in subset C, which it completes (§3.3). For UPC-A, UPC-E, Code 93 and Plessey it only *shows* one: those symbologies carry theirs whatever the command says, so the symbol is identical either way and the interpretation line is not. EAN-13, EAN-8, the UPC/EAN extension and the 2 of 5 pair have no such flag; Codabar's command spells one that ZPL fixes at N, since Codabar has no checksum at all. Defaults to true for UPC-A and UPC-E |
 | `code11_check` | `N` - and it reads backwards: Code 11 is not self-checking, so `N` is *two* check characters and `Y` is one |
 | `msi_check` | `B` - MSI's four checksums: `A` none, `B` one Mod 10, `C` two Mod 10, `D` a Mod 11 then a Mod 10. `msi_show_check` says whether the line shows what they added |
 | `start_char`, `stop_char` | `A` - which of Codabar's four start and stop characters, a pair a reader can be told to expect |
@@ -628,7 +628,7 @@ else, so a symbology that is not bars and spaces needs nothing from them.
 | `origins` | none - `^FM`'s origins for a PDF417 or MicroPDF417 series, one per symbol, as offsets from the element's top-left, or none for a symbol `^FM` excludes. None altogether for a barcode placed by `^FO` or `^FT` |
 | `symbol_number`, `symbol_count` | `1`, `1` - which of how many MaxiCodes, up to eight, carry one message between them |
 | `dpi` | the document's resolution - the head a barcode is drawn for. Only MaxiCode's size depends on it (below), and the document keeps it current |
-| `mode` | `N` - `A` lets Code 128 use subset C; no other symbology has a mode |
+| `mode` | `N` - how Code 128 reads its data: `N` by the data's own `>` codes, `A` choosing the subsets for itself, `U` an SSCC, `D` GS1 application identifiers (§3.3); no other symbology has a mode |
 | `quality` | QR's error correction: `Q` when `^BQ` leaves it out, `M` when `^BQ` names a letter QR has no level for - the manual distinguishes the two |
 | `qr_model` | `2`, the model the manual recommends. `1` is carried but drawn as 2 |
 | `qr_mask` | `7`, the manual's own default rather than "whichever scores best" |
@@ -809,10 +809,35 @@ covers Interleaved 2 of 5's checksum digit or EAN-13 and the extension's own
 fixed lengths. Summing each symbology's own encoded module widths is right for
 all of them; only Code 128's happens to have a closed form as well.
 
-Mode `A` is Code 128's automatic subset switching: move into subset C across a
-run of four or more digits (or two, when the whole value is numeric and the
-start code is free), and back to B for anything else. Switching for a shorter
-run costs more than it saves.
+**What a Code 128's data becomes is its mode's business** (`code128.symbol()`,
+which gives the symbol values and the line of text together). All of it was
+read back out of the bars a ZT410 drew (§18):
+
+- **`N`** starts in subset B unless the data opens with `>9`, `>:` or `>;`, and
+  changes only where the data says so: the manual's Table 7 of `>` and one
+  character. One the subset has no meaning for is passed over, as is a start
+  code anywhere else. Subsets A and C take two digits to a symbol. A character
+  that is no digit is passed over where a pair would start and takes the digit
+  before it with it where a pair would end, and an odd last digit is dropped.
+  `check_digit` completes that odd digit, in subset C, with the check digit of
+  the digits in a row it ends. It does nothing else, and nothing at all in the
+  other modes.
+- **`A`** chooses for itself, and `>` is only a character. A run of four digits
+  or more goes into subset C. An odd digit goes last when the data starts with
+  the run and first when it does not. Subset A is for control characters and B
+  for lower case. A character the subset has not got is reached by SHIFT when
+  the next is one only the subset has, or there is no next, and by changing
+  subset otherwise.
+- **`U`** is an FNC1, the first 19 digits and their check digit. Fewer are filled
+  up with zeros on the *left*; the manual says the right. Anything else in the
+  data is left out of the bars. The line has every digit given, however many,
+  the spaces and parentheses among them, and the check digit.
+- **`D`** is an FNC1, then the data in the subsets `A` would choose, but for
+  where an odd digit goes. Parentheses and spaces are for the line alone. `>8`
+  or a GS is another FNC1, unless it is the last thing there, and any other `>`
+  ends the data. When it starts with the identifier 00, 01 or 02, the 18 or 14
+  digits after that lose whatever else stands among them, and the last becomes
+  their check digit whatever was written there.
 
 The interpretation line prints the encoded value - including a check digit
 when there is one, and EAN-13's own thirteenth digit or the extension's fitted
@@ -835,6 +860,11 @@ What the line is set in is `text_font()`:
 - a Code 128's is the font its `^A` selected, at that font's dot height. After
   an `^A@` that is the downloaded font it names, when it is installed here. It
   is never the font set for the whole label, which is the text fields';
+- a Code 128's in mode `D` is font 0 whatever its `^A`, as high as it is wide,
+  at the size that fills the bars (`_fitted_size()`). The printer starts at
+  twice the bars' width over the number of characters. When that is too wide it
+  goes down to the first size that fits, and when it is not it goes up for as
+  long as the next is narrower than the bars;
 - a Code 128's with no `^A`, and every other symbology's whatever `^A` comes
   before it, is font A magnified by the module width: 9 dots high for each dot
   of module width at 203 dpi;
@@ -857,7 +887,7 @@ The line's cell starts 6 dots under the bars, or ends 8 dots above them
 gap. A Code 128's starts at the bars' left edge once an `^A` has named its
 font, and one longer than the bars runs on past them, and past the box. So
 does an Intelligent Mail barcode's. The line of a Code 128 with no `^A` or in
-UCC case mode, and of every other symbology, is centred (`text_from_left`),
+mode `D`, and of every other symbology, is centred (`text_from_left`),
 counting the gap after its last character as part of it. All of it turns with
 the bars. A printer settled each of these (§18).
 
@@ -4197,13 +4227,15 @@ rather than requirements:
   `$` and `-` characters they are - Code 39 itself has no such mode; it is a
   convention some scanners apply to the decoded text, one this designer has
   no way to know a given printer's scanner follows.
-- **Modes `U` and `D` are carried but not simulated.** Only `A` changes the
-  symbol; UCC case mode and UCC/EAN mode round-trip and can be chosen, but the
-  canvas draws them as `N`. The same goes for `>` FNC1 escapes in `^FD`. Both
-  are Code 128 only - the other four symbologies have no mode at all.
-- **The exact subset-switching threshold is inferred.** Zebra does not publish
-  where mode A moves into subset C; the rule above is the conservative reading,
-  and a printer would settle it.
+- **How a Code 128 reads its data was read out of a ZT410's bars**, 2,487
+  symbols of them in all four modes, with and without a check digit
+  (`tests/fixtures/code128_words.json` has 1,312 of them). The manual leaves out
+  how the printer picks a subset, and is wrong about which end mode `U` fills
+  with zeros. 16 are still drawn otherwise, all of them data no label has a use
+  for: two FNC1s at the start in mode `D`, an identifier in square brackets,
+  control characters mixed with digits and an FNC1, and one SHIFT straight
+  after another. In some of those the printer's own bars are wrong. Characters
+  past ASCII were not tried and are left out.
 - **Where a bar code and its line of text go was read off a ZT410 at 203 dpi**,
   which drew them into its memory (`^IS`) to be read back dot for dot; no
   label was printed. ZPL documents neither. The line's cell started 6 dots
@@ -4213,9 +4245,7 @@ rather than requirements:
   font A is taken to be magnified by the module width there too, its guard
   bars to be 13 dots longer, and font E to start for the whole UPC/EAN family
   at the width the manual gives for `^BU`. `^FO` and `^FT` were read at every
-  turn, justified left and right, with the line below and above. What the
-  canvas still draws differently: a Code 128 in UCC case mode has its line in
-  font 0 at a size of the printer's own.
+  turn, justified left and right, with the line below and above.
 - **Where a field goes was read off the same ZT410** for every kind of bar code,
   boxes, circles, ellipses, lines and images, by `^FO` and `^FT`, left and
   right justified, at every turn, and what is drawn agrees to the dot but for

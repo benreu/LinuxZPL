@@ -115,7 +115,9 @@
         <p>A Code 128's value prints in a font you can size, with <gui>Text
         Height</gui>: the printer's font 0, or the font a label you opened
         names for it. It starts at the left edge of the bars, and runs on
-        past them if it is longer.</p>
+        past them if it is longer. In the <gui>UCC/EAN</gui> mode the printer
+        ignores <gui>Text Height</gui>, centres the value and sizes it to fill
+        the bars.</p>
         <p>The other kinds have no <gui>Text Height</gui>. The printer sets
         their values in a small font of its own, which grows with
         <gui>Module Width</gui>, and centres them. A Code 128 in a label that
@@ -128,9 +130,11 @@
       </item>
       <item>
         <title>The check digit</title>
-        <p>Its row is named for the kind. <gui>UCC Check Digit</gui> (Code
-        128), <gui>Mod-43 Check Digit</gui> (Code 39) and <gui>Mod-10 Check
-        Digit</gui> (Interleaved 2 of 5) add one. UPC-A, UPC-E, Code 93 and
+        <p>Its row is named for the kind. <gui>Mod-43 Check Digit</gui> (Code
+        39) and <gui>Mod-10 Check Digit</gui> (Interleaved 2 of 5) add one.
+        <gui>UCC Check Digit</gui> (Code 128) adds one only when
+        <gui>Mode</gui> is <gui>None</gui> and the value ends with an odd
+        digit in subset C; anywhere else the printer ignores it. UPC-A, UPC-E, Code 93 and
         Plessey always carry one, so <gui>Print Check Digit</gui>,
         <gui>Print Check Characters</gui> and <gui>Print Check Digits</gui>
         only say whether the printed value shows it. MSI has <gui>Check
@@ -139,9 +143,34 @@
       </item>
       <item>
         <title><gui>Mode</gui></title>
-        <p>For Code 128. <gui>Automatic (uses subset C for digits)</gui>
-        packs runs of digits two to a symbol, making the barcode
-        shorter.</p>
+        <p>For Code 128, how the value becomes bars:</p>
+        <list>
+          <item>
+            <p><gui>None</gui> prints the value as it is written. A
+            <key>&gt;</key> and the character after it are a code to the
+            printer: <input>&gt;;</input> at the start packs digits two to a
+            symbol, and <input>&gt;8</input> is the FNC1 that marks a GS1-128
+            barcode.</p>
+          </item>
+          <item>
+            <p><gui>Automatic (uses subset C for digits)</gui> packs runs of
+            four digits or more two to a symbol, making the barcode shorter.
+            A <key>&gt;</key> is only a character.</p>
+          </item>
+          <item>
+            <p><gui>UCC case</gui> is for the number on a shipping case: 19
+            digits, filled up with zeros on the left if there are fewer. The
+            printer adds the FNC1 and the check digit.</p>
+          </item>
+          <item>
+            <p><gui>UCC/EAN</gui> is for GS1 application identifiers, written
+            in parentheses: <input>(01)09501101530003(10)AB12</input>. The
+            printer adds the FNC1, leaves the parentheses and spaces out of
+            the bars, and works out the last digit of a 00, 01 or 02 that
+            comes first. Put <input>&gt;8</input> after a value of varying
+            length when another identifier follows it.</p>
+          </item>
+        </list>
       </item>
       <item>
         <title><gui>Orientation</gui></title>
