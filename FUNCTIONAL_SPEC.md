@@ -2236,17 +2236,33 @@ script"* — and which one is decided in this order:
 3. otherwise nothing. Every ASCII-only file this designer ever wrote stays
    byte-identical (§9 for why printing differs).
 
-**A QR code that would lose characters under `^CI28` is written under
-`^CI13`**, code page 850, whose ASCII is ASCII and which the manual names for a
-backslash: `^CI13` goes on the line before the field and `^CI28` is stated
-again after it, for the fields that follow. A printer leaves `\` and `~` out of
-a QR code under `^CI28` when its data is all ASCII (§18), so a Wi-Fi network's
-`\;` or the `~` of a web address would not be in the printed code, though the
-design shows it. It is done only where the label is written under `^CI28`, by a
-save or a print, for a field that has such a character
-(`qr.loses_characters`), and for the `^FN` data of a recall call that starts
-with a QR code's own switches. Reading it back changes nothing, since a
-label's `^CI` is the first one in it.
+**A field that would not print as it is under `^CI28` has a `^CI` of its own**
+(`Document._keeping`, `fields.keep_characters`), and the label's `^CI28` stated
+again after it for the fields that follow. A printer does three things under
+`^CI28` that the design does not show (§18):
+
+- it leaves `\` and `~` out of a QR code whose data is all ASCII
+  (`qr.loses_characters`), so a Wi-Fi network's `\;` or the `~` of a web address
+  would not be in the code. Such a one goes under `^CI27`;
+- it prints a `\` in text as `¢`. Text with one goes under `^CI27`, whose ASCII
+  is ASCII in every font - `^CI13`, which the manual names for a backslash, has
+  another `0` in fonts `A` to `D`, `F` and `G` too;
+- it prints a `\` in a Code 128's line of text as `¢`, and that under any `^CI`:
+  the line is always out of `^CI0`'s characters. They have a backslash at 31, so
+  `^CI0,31,92` puts that one where the `¢` is, ahead of the field, and
+  `^CI0,92,92` puts the `¢` back after it. The second is as needed as the first:
+  a printer goes on with a remap after the label is over.
+
+It is done only where the label is written under `^CI28`, by a save or a print,
+and only for a field that has such a character. Fonts `E` and `H` print a `\`
+as one already and are left alone, unless a `^CW` has given their letter to
+another font. Nor is it done where it would not help: in a serial number's or a
+clock's text, or beside a character outside ASCII, whose UTF-8 bytes `^CI27`
+would print as others (§18). In a `^FB` only a `\\` is a backslash. The data of
+a recall call does not say what kind of field it fills, so a pair with a `\` in
+it has both the `^CI27` and the remap, and one that starts with a QR code's
+switches the first. Reading it back changes nothing, since a label's `^CI` is
+the first one in it.
 
 `^CW` and `^FL` follow it, one line each, exactly as the file spelled them:
 `^CW` in first-seen order of letter, each letter with its last assignment,
@@ -2946,9 +2962,9 @@ single printer."* A job left on `^CI6` would print this label's `[` as `Ä`. So
 a label that carries no `^CI` sends `^CI28` — the bytes sent are UTF-8, and
 under it ASCII is ASCII — while one that carries a `^CI` sends that one, and
 one holding non-ASCII sends `^CI28` either way (§8.1). Save writes `^CI28`
-only in that last case, so an ASCII-only file stays as it was. A QR code that
-would lose characters under `^CI28` is sent under `^CI13`, and `^CI28` stated
-again after it (§8.1).
+only in that last case, so an ASCII-only file stays as it was. A field that
+would not print as it is under `^CI28` - a QR code or text with a `\` in it,
+say - is sent with a `^CI` of its own, and `^CI28` stated again after it (§8.1).
 
 **`^PR`, `^MD`, `^MM`, `^MN` and `^MT` are sent as the label carries them, and
 not otherwise.** They are sticky at the printer too, but none has an "off" to
@@ -4227,12 +4243,37 @@ rather than requirements:
   `^FH`'s escapes too, and out of one in byte mode by hand (`QM,B0005`) with a
   comma in it most other punctuation past `:` as well; under `^CI0`, `^CI13`
   and `^CI27`, or with a character outside ASCII in the data, it leaves out
-  nothing. No other symbology changed with the `^CI`. Two cases are not
-  covered. A save of an ASCII label states no `^CI`, so a program that sends
-  the file itself, to a printer an earlier job left under `^CI28`, loses them.
-  And a stored format's QR code goes by the `^CI` in force when its data
-  arrives, which is the recalling program's to choose where that is not this
-  one.
+  nothing. No other symbology changed with the `^CI`.
+- **Where a `\` prints as `¢` was read off the same ZT410** (§8.1): in text
+  under `^CI28` and `^CI0`, in every font but `E` and `H`, and in a bar code's
+  line of text under every `^CI` there is. What is written round such a field
+  has it print a `\`, checked in 14 fonts, blocks, turned text and a recalled
+  format; the fields and the label after it are as they were. Other head
+  densities were not. Remapping takes firmware x.14 or later, as `^CI28` does.
+- **A `\` still prints as `¢` in two places, and the canvas and the preview
+  show it as a `\`.** Neither is fixed yet:
+  - **text that also holds a character outside ASCII**, `café\dir`: the `é` needs
+    `^CI28` and the `\` needs `^CI27`;
+  - **a serial number's text (`^SN`) and a clock's (`^FC`)**, which have the `¢`
+    under every `^CI` and remap tried.
+
+  Two ways round it did print a `\` on the ZT410, and neither is built. Written
+  as `^FH`'s `_1F`, the place the printer's own backslash has, it prints under
+  `^CI28` beside an `é`, in a serial number and in a clock's text - but only in
+  font `0` and fonts `P` to `V`; fonts `A` to `H` and a downloaded font print
+  nothing there. Or the field can go under `^CI27` with the letter as its own
+  byte there, `_E9` for `é`, tried in font `0` only; that reaches just the 1252
+  characters, Western Europe's, and not the serial number or the clock.
+- **What a `^CI` of its own does not cover** (§8.1). A save of an ASCII label
+  states no `^CI`, so a program that sends the file itself, to a printer an
+  earlier job left under `^CI28` or `^CI0`, prints its `\` as `¢` and may lose
+  characters from its QR codes. And a stored format's data goes by the `^CI` in
+  force when it arrives, which is the recalling program's to choose where that
+  is not this one.
+- **A `^FB` draws a `\` as it is typed, and a printer does not.** There `\\`
+  prints one backslash and one before anything but `&` is dropped, as in a
+  PDF417 (§3.3); the canvas and the preview show both of the first and the
+  second as well.
 - **An `^FM` series' control block is a printer's, and its file ID is one
   label's.** Both series on the new_commands label carried the file ID
   `0, 0, 36`. Whether a printer always writes that one, or counts, or
@@ -4407,8 +4448,8 @@ rather than requirements:
   at 30 dots.** It cut the last line off at
   the block's height rather than dropping it; broke a word too long for the
   block where it ran out of room; printed `\&` as `¢&` - no break, and its
-  backslash, in font 0 under `^CI28`, as a cent sign, which this app draws as
-  a backslash; dropped an unknown `<...>` and kept the spaces either side of
+  backslash, in font 0 under `^CI28`, as a cent sign, which this app draws and
+  now has printed as a backslash (§8.1); dropped an unknown `<...>` and kept the spaces either side of
   it; and justified, turned and treated a soft hyphen and a no-break space as
   §3.3 says. On paper its lines measured 38.3 dots apart; a ZT410's memory has
   them at 38, 76 and 113, and at 1.26 of the height from 20 dots to 60.
