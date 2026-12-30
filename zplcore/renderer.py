@@ -273,10 +273,8 @@ class ZPLRenderer:
             # under the field's own bars and line of text.
             self._invert_under(panel, pos)
             return
-        # White behind the symbol's own box, as the canvases draw it, and ink
-        # alone past the end of it
-        self.image.paste((255, 255, 255), (x, y, x + element.width,
-                                           y + element.height))
+        # Ink alone, as a printer lays it down: a line through a symbol
+        # prints through it.
         self.image.paste((0, 0, 0), pos, panel)
 
     def _invert_under(self, mask, pos) -> None:

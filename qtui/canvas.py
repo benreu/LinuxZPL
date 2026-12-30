@@ -819,8 +819,6 @@ class DesignCanvas(QWidget):
         cannot form different opinions about it.
         """
         layout = geometry.barcode_layout(element)
-        run = layout['run']
-        stack = layout['stack'] + element.text_height()
 
         painter.save()
         dx, dy = layout['offset']
@@ -838,10 +836,8 @@ class DesignCanvas(QWidget):
             painter.setCompositionMode(QPainter.CompositionMode_Difference)
             fg = QColor(255, 255, 255)
         else:
-            # White behind the symbol: a barcode the printer cannot read is
-            # worse than one that covers something, so it is deliberately
-            # opaque.
-            painter.fillRect(QRectF(0, 0, run, stack), QColor(255, 255, 255))
+            # Nothing behind the symbol: a printer only adds ink, so a line
+            # through a barcode prints through it, and has to be seen here.
             fg = QColor(0, 0, 0)
 
         painter.setPen(Qt.NoPen)

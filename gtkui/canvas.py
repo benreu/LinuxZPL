@@ -1105,8 +1105,6 @@ class DesignCanvas(Gtk.DrawingArea):
         cannot form different opinions about it.
         """
         layout = geometry.barcode_layout(element)
-        run = layout['run']
-        stack = layout['stack'] + element.text_height()
 
         context.save()
         dx, dy = layout['offset']
@@ -1124,12 +1122,8 @@ class DesignCanvas(Gtk.DrawingArea):
             context.set_operator(cairo.OPERATOR_DIFFERENCE)
             fg = (1, 1, 1)
         else:
-            # White behind the symbol: a barcode the printer cannot read is
-            # worse than one that covers something, so it is deliberately
-            # opaque.
-            context.set_source_rgb(1, 1, 1)
-            context.rectangle(0, 0, run, stack)
-            context.fill()
+            # Nothing behind the symbol: a printer only adds ink, so a line
+            # through a barcode prints through it, and has to be seen here.
             fg = (0, 0, 0)
 
         context.set_source_rgb(*fg)
