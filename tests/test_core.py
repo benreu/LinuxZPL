@@ -11630,12 +11630,15 @@ check("and none of the six is reported as unsupported any more",
           "^XA^LH1,1^LS1^LT1^POI^PMY^LRY^FO1,1^A0N,30,30^FDx^FS^XZ") == [])
 
 # Printing must not depend on the printer already being clean of a previous
-# job's ^PO/^PM/^LR - unlike ^XA...^XZ, these three are sticky at the printer
-# and outlive the job that set them, so the print path asks to_zpl to say so
-# even when a flag is at ZPL's own default.
+# job's ^LH/^LS/^PO/^PM/^LR - these are sticky at the printer and outlive the
+# job that set them, so the print path asks to_zpl to say so even when one is
+# at ZPL's own default. ^LH and ^LS were left out until a ZT410 drew a label
+# 30 dots right and 20 down after another job's ^LH30,20, and 25 left after
+# its ^LS25.
 _lt_default = zpl_transforms.LabelTransform()
-check("to_zpl(explicit_flips=True) states all three flags even at default",
-      _lt_default.to_zpl(explicit_flips=True) == "^PON\n^PMN\n^LRN\n",
+check("to_zpl(explicit_flips=True) states all five even at default, and no ^LT",
+      _lt_default.to_zpl(explicit_flips=True)
+      == "^LH0,0\n^LS0\n^PON\n^PMN\n^LRN\n",
       _lt_default.to_zpl(explicit_flips=True))
 check("and the save path is unchanged: still nothing at default",
       _lt_default.to_zpl() == "", _lt_default.to_zpl())
@@ -11643,18 +11646,30 @@ check("and the save path is unchanged: still nothing at default",
 _lt_flipped = zpl_transforms.LabelTransform()
 _lt_flipped.invert = _lt_flipped.mirror = _lt_flipped.reverse = True
 check("an already-flipped label states the flip, not both forms",
-      _lt_flipped.to_zpl(explicit_flips=True) == "^POI\n^PMY\n^LRY\n",
+      _lt_flipped.to_zpl(explicit_flips=True)
+      == "^LH0,0\n^LS0\n^POI\n^PMY\n^LRY\n",
       _lt_flipped.to_zpl(explicit_flips=True))
 
 _print_doc = zpl_parser.parse_zpl(
     "^XA^PW812^LL1218^FO50,50^A0N,30,30^FDx^FS^XZ")[0]
 check("Document.to_zpl(explicit_flips=True) threads through to the transform",
       all(tok in _print_doc.to_zpl(explicit_flips=True)
-          for tok in ('^PON', '^PMN', '^LRN')),
+          for tok in ('^LH0,0', '^LS0', '^PON', '^PMN', '^LRN')),
       _print_doc.to_zpl(explicit_flips=True))
+_print_home = zpl_parser.parse_zpl(
+    "^XA^PW812^LL1218^LH30,20^LS5^FO50,50^A0N,30,30^FDx^FS^XZ")[0]
+check("a label with a home and a shift of its own prints with those, once",
+      [l for l in _print_home.to_zpl(explicit_flips=True).split('\n')
+       if l[:3] in ('^LH', '^LS')] == ['^LH30,20', '^LS5'],
+      _print_home.to_zpl(explicit_flips=True))
+check("and a template stored on the printer states them after its ^DF",
+      re.search(r'\^DFE:T\.ZPL\^FS\n(?s:.*)\^LH0,0\n\^LS0\n',
+                workflow.build_template_upload(_print_doc, 'E', 'T')) is not None,
+      workflow.build_template_upload(_print_doc, 'E', 'T')[:120])
 check("but Document.to_zpl() (the save path) is untouched",
       not any(tok in _print_doc.to_zpl()
-              for tok in ('^PON', '^PMN', '^LRN', '^POI', '^PMY', '^LRY')),
+              for tok in ('^LH', '^LS', '^PON', '^PMN', '^LRN', '^POI',
+                          '^PMY', '^LRY')),
       _print_doc.to_zpl())
 
 _plain = _preview_ink("^XA^PW300^LL200^FO20,20^A0N,30,30^FDHg^FS", 300, 200)
