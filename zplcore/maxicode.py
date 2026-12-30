@@ -306,12 +306,15 @@ _ROW = _SQRT3 / 2
 # A hexagon a dot narrower than its pitch, and drawn a shade smaller than
 # that, so that neighbours stay apart
 _SHRINK = 0.98
+# ... which is what a 203 dpi printer draws to the dot. A 300 dpi one steps its
+# hexagon out a dot a row at either end, these many dots across.
+_HEXAGONS = {300: (3, 5, 7, 9, 9, 9, 9, 7, 5, 3)}
 # The bullseye (ISO/IEC 16023 section 4.11.4) is centred on the fifteenth
 # module of row 16. Between its light centre, 0.51 mm in radius, and the edge of
 # its outermost ring, 3.87 mm, are five bands of equal width, dark and light by
 # turns, the first dark.
-_INNER = 0.51 / _PITCH_MM
-_OUTER = 3.87 / _PITCH_MM
+_INNER_MM = 0.51
+_OUTER_MM = 3.87
 # The blank column and row a printer leaves between the point ^FO names and
 # the symbol
 _MARGIN = 1
@@ -337,6 +340,17 @@ def placed_width(dpi: int) -> int:
     return (COLUMNS + 2 * QUIET) * across
 
 
+def _hexagon(wide: int, tall: int, dpi: int) -> np.ndarray:
+    """One dark module's dots, standing on a point."""
+    ys, xs = np.mgrid[0:tall, 0:wide]
+    off = np.abs(xs + 0.5 - wide / 2)
+    if dpi in _HEXAGONS:
+        return off * 2 < np.array(_HEXAGONS[dpi])[:, None]
+    side = _SHRINK * wide / _SQRT3
+    return ((off <= _SHRINK * wide / 2)
+            & (off <= _SQRT3 * (side - np.abs(ys + 0.5 - tall / 2))))
+
+
 def raster(grid: list, dpi: int) -> np.ndarray:
     """The symbol as dots at this resolution, dark where True: each dark
     module a hexagon standing on a point, and the bullseye's rings, a dot dark
@@ -346,23 +360,19 @@ def raster(grid: list, dpi: int) -> np.ndarray:
     dark = np.zeros((height, width), dtype=bool)
 
     wide, tall = across - 1, down + 1
-    side = _SHRINK * wide / _SQRT3
-    ys, xs = np.mgrid[0:tall, 0:wide]
-    off = np.abs(xs + 0.5 - wide / 2)
-    hexagon = ((off <= _SHRINK * wide / 2)
-               & (off <= _SQRT3 * (side - np.abs(ys + 0.5 - tall / 2))))
+    hexagon = _hexagon(wide, tall, dpi)
     for row, cells in enumerate(grid):
         top = _MARGIN + row * down
         for column, on in enumerate(cells):
             if on:
-                left = _MARGIN + column * across + (row & 1) * (across // 2)
+                left = _MARGIN + column * across + (row & 1) * (wide // 2)
                 dark[top:top + tall, left:left + wide] |= hexagon
 
     middle = (_MARGIN + 14 * across + math.ceil(wide / 2),
-              _MARGIN + 16 * down + math.ceil(tall / 2))
+              _MARGIN + 16 * down + tall // 2 + 1)
     ys, xs = np.mgrid[0:height, 0:width]
     distance = np.hypot(xs + 0.5 - middle[0], ys + 0.5 - middle[1])
-    inner, outer = round(_INNER * across), round(_OUTER * across)
+    inner, outer = (round(mm / 25.4 * dpi) for mm in (_INNER_MM, _OUTER_MM))
     band = np.floor((distance - inner) * 5 / (outer - inner)).astype(int)
     dark |= (distance >= inner) & (distance < outer) & (band % 2 == 0)
     return dark
