@@ -11690,6 +11690,38 @@ check("^LT moves the preview no more than it moves the model",
       _preview_ink("^XA^PW300^LL200^LT10^FO20,20^A0N,30,30^FDHg^FS", 300, 200)
       == _plain)
 
+# A value left out, or that is no number, leaves what was in force, where these
+# two read it as 0. Each place is where a ZT410 drew ^FO50,50.
+_kept_wrong = []
+for _head, _at in (('^LH30,20^LH', (80, 70)), ('^LH30,20^LH,50', (80, 100)),
+                   ('^LH30,20^LH50', (100, 70)), ('^LH30,20^LHx,y', (80, 70)),
+                   ('^LH30,20^LHx,50', (80, 100)),
+                   ('^LH30,20^LH-10,5', (80, 55)),
+                   ('^LH30,20^LH 40 , 50', (90, 100)),
+                   ('^LH30,20^LH40x,50', (90, 100)),
+                   ('^LH30,20^LH+40,50', (90, 100)),
+                   ('^LS25^LS', (25, 50)), ('^LS25^LSx', (25, 50)),
+                   ('^LS25^LS0', (50, 50)), ('^LS25^LS30x', (20, 50)),
+                   ('^LS25^LS+30', (20, 50)), ('^LS-25', (75, 50))):
+    _zpl = f"^XA^PW400^LL300{_head}^FO50,50^GB40,30,30^FS^XZ"
+    _kept = zpl_parser.parse_zpl(_zpl)[0]
+    _again = zpl_parser.parse_zpl(_kept.to_zpl())[0].elements[0]
+    _drawn = ImageOps.invert(ZPLRenderer(400, 300).render(_zpl).convert('L'))
+    _places = [(_kept.elements[0].x, _kept.elements[0].y),
+               _drawn.getbbox()[:2], (_again.x, _again.y)]
+    if _places != [_at] * 3:
+        _kept_wrong.append((_head, _at, _places))
+check("printed: a ^LH or ^LS value left out keeps the last one, on the canvas, "
+      "in the preview and after a save", not _kept_wrong, _kept_wrong)
+_kept_flags = [
+    (z, getattr(zpl_parser.parse_zpl(f"^XA{z}^XZ")[0].transform, name))
+    for z, name in (('^LRY^LR', 'reverse'), ('^LRY^LRX', 'reverse'),
+                    ('^POI^PO', 'invert'), ('^POI^POX', 'invert'),
+                    ('^PMY^PM', 'mirror'), ('^LRY^LRn', 'reverse'),
+                    ('^POI^PON', 'invert'), ('^PMY^PMN', 'mirror'))]
+check("printed: and so does a ^LR, ^PO or ^PM with no letter it knows",
+      [on for _z, on in _kept_flags] == [True] * 5 + [False] * 3, _kept_flags)
+
 # ^FX runs only to the next caret, so prose naming a command becomes that
 # command. Junk parameters must not pass themselves off as an origin of 0,0.
 _prose = zpl_parser.parse_zpl(
