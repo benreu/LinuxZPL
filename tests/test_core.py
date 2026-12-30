@@ -3840,15 +3840,54 @@ check("^FW does not turn a MaxiCode, which has no orientation to take",
       and (_turned.width, _turned.height) == zpl_maxicode.size(203),
       (_turned.orientation, _turned.width, _turned.height))
 
-# One size on paper, whatever the head: 28.14 mm across.
-for _dpi, _dots in ((203, (225, 213)), (300, (333, 315)), (600, (665, 630))):
+# One size on paper, whatever the head: 28.14 mm across with the blank module
+# either side that a symbol has to have, in whole dots to a module.
+for _dpi, _dots in ((203, (210, 200)), (300, (300, 299)), (600, (630, 596))):
     _sized = zpl_parser.parse_zpl(
-        f"^XA^FXDESIGNER_DPI:{_dpi}\n^FO10,10^BD4^FDsize^FS^XZ")[0].elements[0]
+        f"^XA^FXDESIGNER_DPI:{_dpi}\n^FO10,10^BD4^FDa size^FS^XZ")[0].elements[0]
+    _placed_by = geometry.placed_run(_sized) / _dpi * 25.4
     check(f"at {_dpi} dpi a MaxiCode is {_dots[0]} x {_dots[1]} dots, "
-          f"28.14 mm across",
+          f"{_placed_by:.1f} mm across with the blank either side",
           (_sized.width, _sized.height) == _dots
-          and abs(_sized.width / _dpi * 25.4 - 28.14) < 0.15,
-          (_sized.width, _sized.height))
+          and abs(_placed_by - 28.14) < 1.1,
+          (_sized.width, _sized.height, _placed_by))
+
+# What a printer put in the symbol for a message, codeword for codeword: which
+# of the codings that carry it is its own affair, and every module follows.
+import json as _json
+_off = {}
+_maxi_words = _json.loads((Path(__file__).parent / 'fixtures'
+                           / 'maxicode_words.json').read_text())['symbols']
+for _parameters, _text, _want in _maxi_words:
+    _mode, _number, _count = (
+        [int(v) for v in _parameters.split(',')] + [1, 1])[:3]
+    try:
+        zpl_maxicode.symbol(_text, _mode, _number, _count, 203)
+        _all = zpl_maxicode.codewords(_text, _mode, _number, _count)
+        _got = _all[:10] + _all[20:104]
+        while _got[-1] == 33:
+            _got.pop()
+    except ValueError:
+        _got = None
+    if _got != _want:
+        _off[_parameters, _text] = (_got, _want)
+check(f"a message is coded as a printer codes it ({len(_maxi_words)} symbols)",
+      len(_maxi_words) > 100 and not _off, _off)
+_short = zpl_parser.parse_zpl("^XA^FO10,10^BD4^FDHELLO^FS^XZ")[0]
+check("one too short for a printer to print at all is not drawn, and says why",
+      '6 characters' in (_short.elements[0].blank_reason() or '')
+      and '^FDHELLO^FS' in _short.to_zpl(), _short.elements[0].blank_reason())
+
+# Where it lands: a dot in from the point ^FO names and a dot down, on the row
+# of dots ^FT names, and right justified by the width the standard gives it.
+for _at, _want in (('^FO100,100', (101, 101, 310, 300)),
+                   ('^FT400,500', (401, 302, 610, 501)),
+                   ('^FO400,300,1', (177, 301, 386, 500)),
+                   ('^FT400,500,1', (177, 302, 386, 501))):
+    _image = ZPLRenderer(800, 800).render(
+        f"^XA^PW800^LL800{_at}^BD4,1,1^FDHello World 12345^FS^XZ")
+    _box = _image.convert('L').point(lambda v: 255 if v < 128 else 0).getbbox()
+    check(f"{_at} puts a MaxiCode where a printer put it", _box == _want, _box)
 _bad = BarcodeElement(0, 0, 60, '12345', symbology='maxicode')
 check("a mode 2 message with no 15-digit sorting code draws nothing, and says "
       "why, over the ground the symbol will take",
@@ -3856,7 +3895,7 @@ check("a mode 2 message with no 15-digit sorting code draws nothing, and says "
       and (_bad.width, _bad.height) == zpl_maxicode.size(203),
       (_bad.symbol_error, _bad.width, _bad.height))
 check("the rectangles are one dot tall and inside the symbol",
-      all(h == 1 and 0 <= x and x + w <= 225 and 0 <= y < 213
+      all(h == 1 and 0 <= x and x + w <= 210 and 0 <= y < 200
           for x, y, w, h in geometry.barcode_rects(_maxi[0])))
 
 # Following the printer: kept dots, rescaled dots and undo all leave it the
@@ -3865,16 +3904,16 @@ _kept = zpl_parser.parse_zpl(_UPS_LABEL)[0]
 _before = _kept.snapshot()
 workflow.reconcile_dpi(_kept, 300, lambda *a: 'keep')
 check("keeping the dots on a 300 dpi printer re-draws it at 300 dpi",
-      (_kept.elements[0].dpi, box_of(_kept.elements[0])) == (300, (50, 50, 333, 315)),
+      (_kept.elements[0].dpi, box_of(_kept.elements[0])) == (300, (50, 50, 300, 299)),
       (_kept.elements[0].dpi, box_of(_kept.elements[0])))
 _kept.restore(_before)
 check("and an undo across the change brings it back at the new resolution",
-      (_kept.elements[0].dpi, box_of(_kept.elements[0])) == (300, (50, 50, 333, 315)),
+      (_kept.elements[0].dpi, box_of(_kept.elements[0])) == (300, (50, 50, 300, 299)),
       (_kept.elements[0].dpi, box_of(_kept.elements[0])))
 _scaled = zpl_parser.parse_zpl(_UPS_LABEL)[0]
 workflow.reconcile_dpi(_scaled, 600, lambda *a: 'rescale')
 check("rescaling to 600 dpi moves it and re-draws it, not scales it",
-      box_of(_scaled.elements[0]) == (148, 148, 665, 630)
+      box_of(_scaled.elements[0]) == (148, 148, 630, 596)
       and '^BD\n' in _scaled.to_zpl() and '^BY' not in _scaled.to_zpl(),
       box_of(_scaled.elements[0]))
 _new_doc = Document(812, 1218, dpi=300)
@@ -3891,7 +3930,7 @@ for _how, _text in (("copied from a 203 dpi label", _copied_from.copy_zpl()),
     _into.paste_zpl(_text)
     check(f"a MaxiCode pasted into a 300 dpi label {_how} is drawn for it",
           (_into.elements[0].dpi, _into.elements[0].width,
-           _into.elements[0].height) == (300, 333, 315),
+           _into.elements[0].height) == (300, 300, 299),
           (_into.elements[0].dpi, _into.elements[0].width,
            _into.elements[0].height))
 
@@ -3903,10 +3942,10 @@ check("a MaxiCode offers no resize handles",
       _fixed_doc.resize_target() is None and not _fixed.resizable)
 geometry.resize_by_handle(_fixed_doc, _fixed, 'br', 60, 40)
 check("and a drag at where one would be changes nothing",
-      box_of(_fixed) == (50, 50, 225, 213), box_of(_fixed))
+      box_of(_fixed) == (50, 50, 210, 200), box_of(_fixed))
 geometry.scale_element(_fixed_doc, _fixed, 0, 0, 2.0, 2.0)
 check("a group scaled round it moves it and leaves its size alone",
-      box_of(_fixed) == (100, 100, 225, 213), box_of(_fixed))
+      box_of(_fixed) == (100, 100, 210, 200), box_of(_fixed))
 
 # Made a MaxiCode in an editor, a barcode drops what ^BD cannot say.
 _switched = BarcodeElement(10, 10, 80, 'ABC', orientation='R')
@@ -3915,7 +3954,7 @@ _switched.maxi_mode = 4
 _switched.sync_box()
 check("a rotated Code 128 made a MaxiCode is no longer turned or lined",
       (_switched.orientation, _switched.show_text, box_of(_switched))
-      == ('', False, (10, 10, 225, 213)),
+      == ('', False, (10, 10, 210, 200)),
       (_switched.orientation, _switched.show_text, box_of(_switched)))
 check("and is written as ^BD4 with no ^BY",
       "^BD4\n^FDABC^FS" in _switched.to_zpl() and '^BY' not in _switched.to_zpl(),
