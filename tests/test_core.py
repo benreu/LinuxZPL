@@ -3076,15 +3076,16 @@ check("^BF writes itself back with the ^BY it is drawn at",
       in _bf.to_zpl(), _bf.to_zpl().replace('\n', ' '))
 
 for _source, _height, _why in (
-        ("^BY2,3,30^BF", 30, "^BY's height, when ^BF leaves its own out"),
-        ("^BF", 10, "10, the manual's figure when there is no ^BY either"),
-        ("^BFN,,5", 10, "and the same with its mode given")):
+        ("^BY2,3,30^BF", 2, "^BY's height over its eleven rows, rounded down"),
+        ("^BY2,3,65^BF", 5, "and so at any height"),
+        ("^BY2,3,65^BFN,,33", 16, "over the four rows of another mode"),
+        ("^BF", 1, "a dot when there is no ^BY either: 10 will not go round")):
     _read = zpl_parser.parse_zpl(
         f"^XA^PW812^LL1218^FO10,10{_source}^FDHELLO^FS^XZ")[0].elements[0]
     check(f"an omitted ^BF height is {_why}",
           _read.bar_height == _height, _read.bar_height)
 check("and an omitted mode is 0, left off when written back",
-      "^BF,30\n" in zpl_parser.parse_zpl(
+      "^BF,2\n" in zpl_parser.parse_zpl(
           "^XA^PW812^LL1218^FO10,10^BY2,3,30^BF^FDHELLO^FS^XZ"
       )[0].elements[0].to_zpl())
 
@@ -3170,6 +3171,42 @@ check("a PDF417 of 925 to 928 codewords is shaped inside the limit, as 22 by "
       all(c * r <= 928 for c, r in (zpl_pdf417._shape(n, 0, 0)
                                     for n in range(925, 929))),
       [zpl_pdf417._shape(n, 0, 0) for n in range(925, 929)])
+
+# Printed: the columns and rows a ^B7 is given when it names neither, as the
+# first and the last count of codewords at each number of columns, read off a
+# ZT410 at every count to 140 and every few from there on
+_SHAPES_PRINTED = {
+    1: (4, 20), 2: (21, 42), 3: (43, 72), 4: (73, 105), 5: (106, 145),
+    6: (147, 189), 7: (191, 239), 8: (241, 297), 9: (299, 358),
+    10: (363, 428), 11: (433, 503), 12: (508, 583), 13: (588, 668),
+    14: (673, 753), 15: (758, 853), 16: (858, 928)}
+_shapes = {columns: [zpl_pdf417._shape(count, 0, 0) for count in ends]
+           for columns, ends in _SHAPES_PRINTED.items()}
+check("printed: a PDF417 left to choose is the nearest it can be to twice as "
+      "wide as it is tall",
+      all(_shapes[columns] == [(columns, -(-count // columns))
+                               for count in ends]
+          for columns, ends in _SHAPES_PRINTED.items()), _shapes)
+check("printed: and a truncated one goes by its own narrower width",
+      [zpl_pdf417._shape(n, 0, 0, True) for n in (8, 19, 24, 41, 43, 63, 73)]
+      == [(1, 8), (2, 10), (2, 12), (3, 14), (3, 15), (4, 16), (4, 19)])
+_b7_plain = zpl_parser.parse_zpl(
+    f"^XA^FO10,10^BY1,3,10^B7N,2^FD{'ABCDEFGHIJKLMNOPQRSTUVWXYZ' * 4}^FS^XZ"
+    )[0].elements[0]
+check("printed: 104 letters are 3 columns by 19 rows, 120 x 38 dots",
+      (_b7_plain.width, _b7_plain.height) == (120, 38),
+      (_b7_plain.width, _b7_plain.height))
+# Printed: a size left to ^BY's height is that height divided, rounded down
+for _source, _sizes in (
+        ('^BY1,3,{}^B7N,,0,2^FDABCDEFGHIJ', {1: 4, 6: 4, 14: 12, 30: 28,
+                                             46: 44, 55: 52}),
+        ('^BY1,3,{}^BFN,,0^FDAB', {10: 11, 20: 11, 24: 22, 34: 33, 65: 55}),
+        ('^BY2,3,{}^BXN,,200^FDAB', {4: 10, 19: 10, 26: 20, 35: 30, 55: 50})):
+    _drawn = {h: zpl_parser.parse_zpl(
+        f"^XA^FO10,10{_source.format(h)}^FS^XZ")[0].elements[0].height
+        for h in _sizes}
+    check(f"printed: {_source[9:12]} with no size of its own rounds ^BY's "
+          "height down over its rows", _drawn == _sizes, _drawn)
 
 # The manual's own example, p.192: the paragraph seven times over is too
 # much for one 9 by 83 symbol, and prints as three.
