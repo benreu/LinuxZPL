@@ -744,7 +744,8 @@ A backslash in either one's field data starts an escape, read before the
 message is compacted or an `^FM` series cut up: `\&` is a carriage return with
 a line feed and `\\` a backslash, as the manual has them, and a printer drops
 the backslash before anything else, or at the end of the data. The field is
-saved as it was typed. The other symbologies carry a backslash as it is.
+saved as it was typed. A Code 128 in mode `A` reads the same escapes; its
+other modes and the other symbologies carry a backslash as it is.
 
 **An `^FM` series is one element.** `^FM` gives a PDF417 or MicroPDF417 whose
 message is too long for one symbol an origin for each symbol it needs - up to
@@ -850,13 +851,18 @@ read back out of the bars a ZT410 drew (§18):
   before it with it where a pair would end, and an odd last digit is dropped.
   `check_digit` completes that odd digit, in subset C, with the check digit of
   the digits in a row it ends. It does nothing else, and nothing at all in the
-  other modes.
-- **`A`** chooses for itself, and `>` is only a character. A run of four digits
-  or more goes into subset C. An odd digit goes last when the data starts with
-  the run and first when it does not. Subset A is for control characters and B
-  for lower case. A character the subset has not got is reached by SHIFT when
-  the next is one only the subset has, or there is no next, and by changing
-  subset otherwise.
+  other modes. A `~` or a `^` as it is, which takes an `^FH` escape to be there
+  at all, is passed over; `>=` and `><` are theirs. SHIFT (`>4`) lasts for one
+  character, but where an escape comes next what follows that is read in the
+  other subset too.
+- **`A`** chooses for itself, and `>` is only a character. A backslash starts
+  an escape, read first, as in a PDF417: `\&` is a carriage return with a line
+  feed, `\\` a backslash, and one before anything else is dropped, so
+  `C:\dir` prints as `C:dir`. A run of four digits or more goes into subset C.
+  An odd digit goes last when the data starts with the run and first when it
+  does not. Subset A is for control characters and B for lower case. A
+  character the subset has not got is reached by SHIFT when the next is one
+  only the subset has, or there is no next, and by changing subset otherwise.
 - **`U`** is an FNC1, the first 19 digits and their check digit. Fewer are filled
   up with zeros on the *left*; the manual says the right. Anything else in the
   data is left out of the bars. The line has every digit given, however many,
@@ -4329,15 +4335,16 @@ rather than requirements:
   `$` and `-` characters they are - Code 39 itself has no such mode; it is a
   convention some scanners apply to the decoded text, one this designer has
   no way to know a given printer's scanner follows.
-- **How a Code 128 reads its data was read out of a ZT410's bars**, 2,487
+- **How a Code 128 reads its data was read out of a ZT410's bars**, 3,227
   symbols of them in all four modes, with and without a check digit
-  (`tests/fixtures/code128_words.json` has 1,312 of them). The manual leaves out
-  how the printer picks a subset, and is wrong about which end mode `U` fills
-  with zeros. 16 are still drawn otherwise, all of them data no label has a use
-  for: two FNC1s at the start in mode `D`, an identifier in square brackets,
-  control characters mixed with digits and an FNC1, and one SHIFT straight
-  after another. In some of those the printer's own bars are wrong. Characters
-  past ASCII were not tried and are left out.
+  (`tests/fixtures/code128_words.json` has 1,634 of them). The manual leaves out
+  how the printer picks a subset, says nothing of mode `A`'s backslash escapes
+  or of the `~` and `^` that mode `N` passes over, and is wrong about which end
+  mode `U` fills with zeros. The `^CI` makes no difference to any of it. 14 are
+  still drawn otherwise, all of them mode `D` data no label has a use for: two
+  FNC1s at the start, an identifier in square brackets, and control characters
+  mixed with digits and an FNC1. In some of those the printer's own bars are
+  wrong. Characters past ASCII were not tried and are left out.
 - **Where a bar code and its line of text go was read off a ZT410 at 203 dpi**,
   which drew them into its memory (`^IS`) to be read back dot for dot; no
   label was printed. ZPL documents neither. The line's cell started 6 dots

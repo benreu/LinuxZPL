@@ -153,12 +153,17 @@
             <key>&gt;</key> and the character after it are a code to the
             printer: <input>&gt;;</input> at the start packs digits two to a
             symbol, and <input>&gt;8</input> is the FNC1 that marks a GS1-128
-            barcode.</p>
+            barcode. The printer leaves out a <key>~</key> or a <key>^</key>
+            typed as it is: type <input>&gt;=</input> for a <key>~</key> and
+            <input>&gt;&lt;</input> for a <key>^</key>.</p>
           </item>
           <item>
             <p><gui>Automatic (uses subset C for digits)</gui> packs runs of
             four digits or more two to a symbol, making the barcode shorter.
-            A <key>&gt;</key> is only a character.</p>
+            A <key>&gt;</key> is only a character. Type
+            <input>\\</input> for each backslash you want, and
+            <input>\&amp;</input> for a new line: the printer leaves out a
+            single backslash.</p>
           </item>
           <item>
             <p><gui>UCC case</gui> is for the number on a shipping case: 19
