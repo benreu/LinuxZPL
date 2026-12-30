@@ -8109,6 +8109,31 @@ check("a hidden, grouped diagonal survives a round trip, still hidden and groupe
       and _kept_back[1].group == (1,),
       [(type(e).__name__, e.print_enabled, e.group) for e in _kept_back])
 
+# Where each row of a ^GD starts, from its box's left edge, as a ZT410 drew it
+# into its memory. The left end of the row's run goes from corner to corner,
+# so the line reaches past the box by the length of the run, which is never
+# under 2 dots.
+_gd_starts = {
+    (50, 30, 'L'): [1, 3, 4, 6, 8, 9, 11, 13, 14, 16, 18, 19, 21, 23, 24, 26, 28,
+                    29, 31, 33, 34, 36, 38, 39, 41, 43, 44, 46, 48, 49],
+    (33, 17, 'R'): [32, 30, 28, 26, 24, 22, 20, 18, 16, 14, 12, 10, 8, 6, 4, 2, 1],
+    (100, 50, 'L'): list(range(2, 101, 2)),
+    (200, 20, 'R'): list(range(190, -1, -10)),
+    (3, 3, 'R'): [2, 1, 0],
+    (20, 150, 'R'): [20] * 7 + [19] * 8 + [18] * 7 + [17] * 8 + [16] * 7 + [15] * 8}
+_off = {}
+for (_w, _h, _lean), _starts in _gd_starts.items():
+    for _t, _run in ((1, 2), (2, 2), (3, 3), (10, 10)):
+        _rows = geometry.diagonal_rows(DiagonalLineElement(0, 0, _w, _h, _t, 'B', _lean))
+        _line = ZPLRenderer(400, 300).render(
+            f"^XA^PW400^LL300^FO50,50^GD{_w},{_h},{_t},B,{_lean}^FS^XZ").convert('1')
+        _shown = [ImageOps.invert(_line.crop((0, 50 + y, 400, 51 + y)).convert('L')).getbbox()
+                  for y in range(len(_starts))]
+        if (len(_rows) != _h or _rows[:len(_starts)] != [(x, _run) for x in _starts]
+                or _shown != [(50 + x, 0, 50 + x + _run, 1) for x in _starts]):
+            _off[_w, _h, _lean, _t] = (_rows[:5], _shown[:5])
+check("a diagonal line is drawn on the dots a printer put it on", not _off, _off)
+
 # the preview: a run of `thickness` dots on every row, corner to corner
 def _runs(image, x0, x1, rows):
     """For each row, the (first, last) dark column between x0 and x1."""
@@ -8121,25 +8146,26 @@ def _runs(image, x0, x1, rows):
 _leaning_zpl = "^XA^PW400^LL300^FO50,50^GD200,100,10^FS^XZ"
 _leaning = ZPLRenderer(400, 300).render(_leaning_zpl).convert('L')
 check("the preview leans ^GD right: its runs run from the bottom-left up to the top-right",
-      _runs(_leaning, 0, 400, (149, 50)) == [(50, 59), (240, 249)],
+      _runs(_leaning, 0, 400, (149, 50)) == [(50, 59), (248, 257)],
       _runs(_leaning, 0, 400, (149, 50)))
 check("with every row exactly as thick as the line",
       all(run is not None and run[1] - run[0] + 1 == 10
           for run in _runs(_leaning, 0, 400, range(50, 150))),
       [run for run in _runs(_leaning, 0, 400, range(50, 150))
        if run is None or run[1] - run[0] + 1 != 10])
-check("and its ink fills exactly the box the model claims",
-      _preview_ink(_leaning_zpl, 400, 300) == (50, 50, 200, 100),
+check("and its ink as tall as its box, and past the right of it by the line",
+      _preview_ink(_leaning_zpl, 400, 300) == (50, 50, 208, 100),
       _preview_ink(_leaning_zpl, 400, 300))
 _backslash = ZPLRenderer(400, 300).render(
     "^XA^PW400^LL300^FO50,50^GD200,100,10,,L^FS^XZ").convert('L')
 check("and leans an L the other way, top-left down to bottom-right",
-      _runs(_backslash, 0, 400, (50, 149)) == [(50, 59), (240, 249)],
+      _runs(_backslash, 0, 400, (50, 149)) == [(52, 61), (250, 259)],
       _runs(_backslash, 0, 400, (50, 149)))
 _solid = ZPLRenderer(400, 300).render(
-    "^XA^PW400^LL300^FO50,50^GD200,100,500^FS^XZ").convert('L')
-check("a line as thick as its box is wide fills the box",
-      _runs(_solid, 0, 400, (50, 100, 149)) == [(50, 249)] * 3,
+    "^XA^PW400^LL300^FO50,50^GD100,100,100^FS^XZ").convert('L')
+check("a line as thick as its box is wide still leans across it, as printed",
+      _runs(_solid, 0, 400, (50, 100, 149))
+      == [(149, 248), (99, 198), (50, 149)],
       _runs(_solid, 0, 400, (50, 100, 149)))
 _slashed = ZPLRenderer(400, 300).render(
     "^XA^PW400^LL300^FO50,50^GB200,100,100^FS"
@@ -8151,9 +8177,9 @@ _fr_line = ZPLRenderer(400, 300).render(
     "^XA^PW400^LL300^FO50,50^GB100,100,100^FS"
     "^FO50,50^FR^GD200,100,10,W^FS^XZ").convert('L')
 check("^FR inverts under the line's own run, ignoring its colour",
-      _fr_line.getpixel((54, 149)) > 200 and _fr_line.getpixel((245, 50)) < 100
+      _fr_line.getpixel((54, 149)) > 200 and _fr_line.getpixel((252, 50)) < 100
       and _fr_line.getpixel((100, 50)) < 100,
-      (_fr_line.getpixel((54, 149)), _fr_line.getpixel((245, 50)),
+      (_fr_line.getpixel((54, 149)), _fr_line.getpixel((252, 50)),
        _fr_line.getpixel((100, 50))))
 
 dw = qt_main.ZPLDesignerWindow()
@@ -8169,9 +8195,9 @@ def _slash_dark(x, y):
     return (slashed.pixel(x, y) & 0xFFFFFF) < 0x646464
 
 check("and the canvas draws the same line, the other two corners empty",
-      _slash_dark(64, 145) and _slash_dark(241, 52)
+      _slash_dark(64, 145) and _slash_dark(253, 51)
       and not _slash_dark(55, 55) and not _slash_dark(245, 145),
-      (_slash_dark(64, 145), _slash_dark(241, 52),
+      (_slash_dark(64, 145), _slash_dark(253, 51),
        _slash_dark(55, 55), _slash_dark(245, 145)))
 
 # the thickness is a run along each row, so it is held to the width and
