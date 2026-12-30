@@ -3591,6 +3591,47 @@ check("printed: the linkage flag, then the message as ^BF compacts it, module "
 check("in the twelve rows the manual's example printed in",
       _micro_of('ABCd12345678901234*5551212*88899') == (12, 12))
 
+# Drawn by a ZT410 with these escapes and without them, dot for dot the same;
+# the manual gives the first two, for ^B7 and for ^BF
+check("a backslash starts an escape in a PDF417's data: \\& a new line, two "
+      "of them one, and dropped before anything else or at the end",
+      [zpl_pdf417.unescape(d) for d in
+       ('ab\\&cd', 'ab\\\\cd', 'ab\\cd', 'ab\\', 'ab\\\\&c', '\\&\\&', 'plain')]
+      == ['ab\r\ncd', 'ab\\cd', 'abcd', 'ab', 'ab\\&c', '\r\n\r\n', 'plain'],
+      [zpl_pdf417.unescape(d) for d in ('ab\\&cd', 'ab\\\\cd', 'ab\\cd', 'ab\\')])
+
+
+def _escaped(symbology, value, **more):
+    """The symbol a ^B7 or a ^BF makes of `value`."""
+    elem = BarcodeElement(0, 0, 8, value, symbology=symbology, **more)
+    elem.micro_mode = 25                # room for all of these
+    return elem.symbol()
+
+
+check("so both draw what a printer reads, whether typed or in ^FH's hex",
+      all(_escaped(_sym, 'ab\\&cd') == _escaped(
+              _sym, 'ab_0D_0Acd', hex_indicator='_')
+          == _escaped(_sym, 'ab_5C&cd', hex_indicator='_')
+          != _escaped(_sym, 'ab&cd')
+          and _escaped(_sym, 'ab\\cd') == _escaped(_sym, 'abcd')
+          for _sym in ('pdf417', 'micropdf417')))
+_esc_text = 'word \\& Zebra \\\\ 77 ' * 20
+_esc_series = zpl_parser.parse_zpl(
+    "^XA^FM20,20,20,220,20,420,20,620,20,820,20,1020^BY2^B7N,3,2,6,20"
+    f"^FD{_esc_text}^FS^XZ")[0].elements[0].series_symbols()
+check("and an ^FM series is cut up after they are read, not through one",
+      len(_esc_series) > 1 and [_rows for _k, _rows in _esc_series]
+      == [zpl_pdf417.encode(_piece, columns=6, rows=20, security=2,
+                            macro=zpl_pdf417.control_block(
+                                _n, len(_esc_series)))
+          for _n, _piece in enumerate(zpl_pdf417.series(
+              'word \r\n Zebra \\ 77 ' * 20, 6, 20, 2))],
+      len(_esc_series))
+check("while a Data Matrix, an Aztec and a Code 128 keep theirs, as printed",
+      all(BarcodeElement(0, 0, 8, 'ab\\cd', symbology=_sym).symbol()
+          != BarcodeElement(0, 0, 8, 'abcd', symbology=_sym).symbol()
+          for _sym in ('datamatrix', 'aztec', 'code128')))
+
 _bt_doc = zpl_parser.parse_zpl(f"^XA^FO100,100^BT^FD{_TLC}^FS^XZ")[0]
 _bt = _bt_doc.elements[0]
 check("^BT is read as a TLC39, at a 203 dpi head's defaults",

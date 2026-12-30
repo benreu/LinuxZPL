@@ -254,6 +254,10 @@ for name, value in (("upper-case text", "ZEBRA TECHNOLOGIES"),
           f"^XA^PW800^LL600^FO60,60^BY2^B7N,4,3^FD{value}^FS^XZ",
           value, 'PDF417')
 
+reads("^B7 reads the escapes the manual gives it",
+      "^XA^PW800^LL600^FO60,60^BY2^B7N,4,3^FDone\\&two\\\\three\\four^FS^XZ",
+      "one\r\ntwo\\threefour", 'PDF417')
+
 # --- ^BF, MicroPDF417 -------------------------------------------------------
 
 from zplcore import micropdf417 as _micro
