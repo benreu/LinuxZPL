@@ -1878,7 +1878,7 @@ class BarcodeElement(DesignElement):
                 return value
             return full if self.check_digit else full[:-1]
         if symbology == 'code93':
-            kept = value.upper()
+            kept = code93.normalize(value)
             return kept + (code93.check_characters(kept) if self.check_digit else '')
         if symbology == 'codabar':
             return codabar.normalize(value)
@@ -1889,7 +1889,7 @@ class BarcodeElement(DesignElement):
             if self.msi_show_check == 'Y':
                 return full
             return full[:len(full) - len(msi.check_digits(
-                ''.join(c for c in value if c.isdigit()), self.msi_check))] or full
+                ''.join(c for c in value if c.isdigit()), self.msi_check))]
         if symbology == 'plessey':
             kept = plessey.normalize(value)
             if not self.check_digit:
@@ -2144,7 +2144,7 @@ class BarcodeElement(DesignElement):
         if symbology == 'ean8':
             return ean8.encode(raw)
         if symbology == 'code93':
-            return code93.encode(raw.upper())
+            return code93.encode(raw)
         if symbology == 'codabar':
             return self._ratio_scaled(
                 codabar.encode(raw, self.start_char, self.stop_char))
@@ -2378,7 +2378,8 @@ class BarcodeElement(DesignElement):
         if self.symbology == 'code39':
             return f"*{value}*"
         if self.symbology == 'code93':
-            return f"\u25a1{value}\u25a1"
+            line = code93.shown(self._raw_value(), self.check_digit)
+            return f"\u25a1{line}\u25a1"
         if self.symbology == 'code11':
             return f"\u25b3{value}\u25b3"
         if self.symbology == 'codabar':

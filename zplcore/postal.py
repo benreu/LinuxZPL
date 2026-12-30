@@ -41,6 +41,10 @@ TYPES = {'0': 'postnet', '1': 'planet', '3': 'intelligent_mail'}
 DEFAULT_TYPE = '0'
 
 
+# A ZIP code, a ZIP+4 and a delivery point
+ZIP_LENGTHS = (5, 9, 11)
+
+
 def pitch(module: int) -> int:
     """Dots from one bar to the next: two and a half modules, rounded down. The
     bars are one module wide. ^BY's ratio changes neither, though the manual
@@ -69,6 +73,14 @@ def check_digit(digits: str) -> str:
     return str((10 - total % 10) % 10)
 
 
+def _checked(digits: str) -> str:
+    """The digits a POSTNET's or a PLANET's check digit is for: all of them,
+    unless there is one more than a ZIP code has. A printer takes that one for
+    the check digit and leaves it out of its own sum and of the line of text -
+    though not of the bars, which then have two."""
+    return digits[:-1] if len(digits) - 1 in ZIP_LENGTHS else digits
+
+
 def normalize(data: str, kind: str = 'postnet') -> str:
     """The digits the symbol carries, check digit included.
 
@@ -80,7 +92,7 @@ def normalize(data: str, kind: str = 'postnet') -> str:
     digits = ''.join(char for char in data if char.isdigit())
     if kind == 'intelligent_mail':
         return digits
-    return digits + check_digit(digits)
+    return digits + check_digit(_checked(digits))
 
 
 def printed(data: str, kind: str = 'postnet') -> str:
@@ -91,7 +103,7 @@ def printed(data: str, kind: str = 'postnet') -> str:
     digits of it and six of serial number, and any other six and nine."""
     digits = ''.join(char for char in data if char.isdigit())
     if kind != 'intelligent_mail' or not digits:
-        return digits
+        return _checked(digits)
     tracking, routing = _fitted(digits)
     mailer = 14 if tracking[5] == '9' else 11
     groups = [tracking[:2], tracking[2:5], tracking[5:mailer],
