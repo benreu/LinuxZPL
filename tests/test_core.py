@@ -8314,9 +8314,48 @@ check("a hidden, grouped ellipse survives a round trip, still hidden and grouped
       and _kept_back[1].group == (1,),
       [(type(e).__name__, e.print_enabled, e.group) for e in _kept_back])
 
-# the ring: the outer box inset by the thickness, until it meets in the middle
-check("an ellipse's hole is its box inset by the thickness on every side",
-      geometry.ellipse_hole(EllipseElement(0, 0, 200, 100, 10)) == (10, 10, 180, 80),
+# How thick a border a ZT410 put on each side of a shape, drawn into its memory
+# and read back: a dot over the thickness for a circle or an ellipse and never
+# under 3, never under 2 for a rounded box, and as asked for a square one. The
+# preview, and the Qt canvas, against each across the middle and down it.
+_borders = {'^GC20,1': 3, '^GC31,2': 3, '^GC30,3': 4, '^GC60,5': 6,
+            '^GC100,8': 9, '^GC150,12': 13, '^GC190,50': 51,
+            '^GE100,40,1': 3, '^GE100,40,2': 3, '^GE100,40,5': 6,
+            '^GE190,150,20': 21, '^GE190,150,50': 51,
+            '^GB100,60,1,B,2': 2, '^GB100,60,1,B,8': 2, '^GB100,60,2,B,8': 2,
+            '^GB100,60,5,B,8': 5, '^GB100,60,12,B,2': 12, '^GB100,60,1': 1,
+            '^GB40,20,2': 2}
+_off = {}
+_bordered = qt_main.ZPLDesignerWindow()
+_bordered.unsaved_changes = False
+for _shape, _want in _borders.items():
+    _zpl = f"^XA^PW812^LL1218^FO60,60{_shape}^FS^XZ"
+    _doc = zpl_parser.parse_zpl(_zpl)[0]
+    _el = _doc.elements[0]
+    _bordered.canvas.set_document(_doc)
+    _bordered.canvas.set_zoom(1.0)
+    _surface = QImage(812, 1218, QImage.Format_ARGB32)
+    _surface.fill(Qt.white)
+    _bordered.canvas.render(_surface)
+    _drawn = ZPLRenderer(812, 1218).render(_zpl).convert('L')
+    _mid = (60 + _el.width // 2, 60 + _el.height // 2)
+    for _where, _dark in (
+            ('preview', lambda x, y: _drawn.getpixel((x, y)) < 128),
+            ('canvas', lambda x, y: (_surface.pixel(x, y) & 0xFF) < 128)):
+        _got = [next(i for i in range(200) if not _dark(*at(i))) for at in (
+            lambda i: (60 + i, _mid[1]), lambda i: (59 + _el.width - i, _mid[1]),
+            lambda i: (_mid[0], 60 + i), lambda i: (_mid[0], 59 + _el.height - i))]
+        if _got != [_want] * 4:
+            _off[_shape, _where] = (_want, _got)
+check("a border is as thick as a printer made it, in the preview and on the "
+      "Qt canvas", not _off, _off)
+check("and is still the thickness asked for in the file",
+      "^GC150,12\n" in zpl_parser.parse_zpl(
+          "^XA^FO60,60^GC150,12^FS^XZ")[0].to_zpl())
+
+# the ring: the outer box inset by the border, until it meets in the middle
+check("an ellipse's hole is its box inset by its border on every side",
+      geometry.ellipse_hole(EllipseElement(0, 0, 200, 100, 10)) == (11, 11, 178, 78),
       geometry.ellipse_hole(EllipseElement(0, 0, 200, 100, 10)))
 check("and there is none once the border reaches half the shorter side",
       geometry.ellipse_hole(EllipseElement(0, 0, 200, 100, 50)) is None,
@@ -8325,14 +8364,14 @@ check("and there is none once the border reaches half the shorter side",
 # the preview cuts the same ring
 _oval_zpl = "^XA^PW400^LL300^FO50,50^GE200,100,10^FS^XZ"
 _oval = ZPLRenderer(400, 300).render(_oval_zpl).convert('L')
-check("the preview draws ^GE as a ring, the thickness deep at the ends of both axes",
+check("the preview draws ^GE as a ring, its border deep at the ends of both axes",
       _runs(_oval, 0, 400, (100,)) == [(50, 249)]
-      and [_oval.getpixel((150, y)) < 128 for y in (50, 59, 60)] == [True, True, False]
-      and [_oval.getpixel((x, 100)) < 128 for x in (59, 60, 239, 240)]
+      and [_oval.getpixel((150, y)) < 128 for y in (50, 60, 61)] == [True, True, False]
+      and [_oval.getpixel((x, 100)) < 128 for x in (60, 61, 238, 239)]
       == [True, False, False, True],
       (_runs(_oval, 0, 400, (100,)),
-       [_oval.getpixel((150, y)) for y in (50, 59, 60)],
-       [_oval.getpixel((x, 100)) for x in (59, 60, 239, 240)]))
+       [_oval.getpixel((150, y)) for y in (50, 60, 61)],
+       [_oval.getpixel((x, 100)) for x in (60, 61, 238, 239)]))
 check("with nothing in the corners of its box or the middle",
       _oval.getpixel((52, 52)) > 200 and _oval.getpixel((150, 100)) > 200,
       (_oval.getpixel((52, 52)), _oval.getpixel((150, 100))))

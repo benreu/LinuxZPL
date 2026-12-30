@@ -232,9 +232,11 @@ def _painted(element, under=None):
 
 dark = _painted(EllipseElement(50, 50, 200, 100, 10))
 check("the GTK canvas paints ^GE as a ring, the corners and the middle empty",
-      dark(150, 54) and dark(54, 100) and dark(245, 100)
+      dark(150, 60) and dark(60, 100) and dark(239, 100)
+      and not dark(150, 62) and not dark(62, 100)
       and not dark(52, 52) and not dark(150, 100),
-      (dark(150, 54), dark(54, 100), dark(245, 100), dark(52, 52), dark(150, 100)))
+      (dark(150, 60), dark(60, 100), dark(239, 100), dark(150, 62), dark(62, 100),
+       dark(52, 52), dark(150, 100)))
 dark = _painted(EllipseElement(50, 50, 200, 100, 50))
 check("and fills it once the border reaches half the shorter side",
       dark(150, 100) and not dark(52, 52), (dark(150, 100), dark(52, 52)))
