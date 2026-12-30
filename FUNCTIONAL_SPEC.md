@@ -4303,7 +4303,8 @@ rather than requirements:
   fifteen truncated; `h`, the module width and `^BY` had no part in it. The
   manual has `^BX` round the height it divides to the nearest and `^BF` take
   `^BY`'s height for each row; the printer rounded every one down, at 24
-  heights from 1 to 65 dots, and divided `^BF`'s among its rows too.
+  heights from 1 to 65 dots, and divided `^BF`'s among its rows too. The preview
+  used to draw such a `^BX` at `^BY`'s module width, whatever the height.
 - **`^BF`'s `h` is each row's height in dots, as printed.** The manual's
   drawing of its own example has modules 6 dots wide and rows 8 dots tall
   for `^BY6^BFN,8`, and the new_commands label printed `h` 8, 10, 4 and 12
