@@ -28,6 +28,7 @@ FILES = [
     "FONTS_HOWTO.md",
     "POPPLER_UTILS.md",
     "FUNCTIONAL_SPEC.md",
+    "ZPL_SUPPORT.md",
     "CONTRIBUTING.md",
     "sample.zpl",
 ]

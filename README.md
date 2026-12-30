@@ -474,7 +474,9 @@ checks on a PDF engine of your own ([POPPLER_UTILS.md](POPPLER_UTILS.md)).
 
 ## ZPL Commands Supported
 
-Read when loading a file and written when saving:
+[ZPL_SUPPORT.md](ZPL_SUPPORT.md) lists every command, how far each is supported,
+and where the design can differ from the print. The main ones, read when loading
+a file and written when saving:
 
 - `^XA` / `^XZ` - Start / end format
 - `^FO` - Set field origin (position)
