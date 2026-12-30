@@ -481,7 +481,9 @@ Thickness is a border drawn inward from the element bounds. Its useful maximum
 is `min(width, height) / 2` **rounded up**, at which point the border meets in
 the middle and the frame is a solid filled rectangle. Clamp to that maximum,
 minimum 1. Rounded up, not down: `^GB400,3,3` is a solid 3 dot rule, and half
-of 3 rounded down is a border of 1 that leaves a white row through it.
+of 3 rounded down is a border of 1 that leaves a white row through it. A frame
+with rounded corners prints a border 2 dots thick for a thickness of 1, and is
+drawn so (§18).
 
 The sides are `^GB`'s own range, 1 to 32000 - "value of t to 32000", the
 thickness held to fit the sides rather than the sides to fit it - so a rule
@@ -508,6 +510,12 @@ to fill it and with `^FR` a circle does too. Thickness is a border drawn inward
 from the circumference, and its useful maximum is the radius, `diameter / 2`
 rounded up, where the circle is a solid disc. Clamp to that maximum, minimum 1.
 
+**A circle's border prints a dot thicker than its thickness, and never under 3
+dots:** `^GC100,1` and `^GC100,2` print the same 3 dot ring, and `^GC100,8` one
+of 9. An ellipse's is the same. Both canvases and the preview draw the border
+that prints; the thickness shown in the editors and written to the file is the
+one asked for (§18).
+
 #### Ellipse
 
 | Property | Default |
@@ -522,11 +530,12 @@ the outline, as a frame's is, and its useful maximum is `min(width, height) / 2`
 rounded up, where the ellipse is solid. Clamp to that maximum, minimum 1.
 
 **The ring is the ellipse less an inset one.** The hole is the ellipse filling
-the box inset by the thickness on every side, `(t, t, w − 2t, h − 2t)` from the
-box's top-left, so the border is exactly `thickness` deep at the ends of both
-axes; it is thinner than that where the curve turns fastest on a long, narrow
-ellipse. Both canvases and the preview cut the ring with one function that
-gives the hole. This shape is inferred (§18).
+the box inset by the border `b` on every side, `(b, b, w − 2b, h − 2b)` from the
+box's top-left, where `b` is a circle's: a dot over the thickness, and at least
+3. So the border is exactly `b` deep at the ends of both axes; it is thinner
+than that where the curve turns fastest on a long, narrow ellipse. Both
+canvases and the preview cut the ring with one function that gives the hole,
+and a printer cut it the same way (§18).
 
 A white ellipse prints nothing on bare stock, as a white frame does, and `^FR`
 inverts under the ring's own ink and ignores its colour, as it does under a
@@ -4752,16 +4761,18 @@ rather than requirements:
   ends. If a printer measures it square to the line instead, a shallow line
   prints thicker than the canvas shows; only the one function that gives the
   corners would change.
-- **`^GE`'s ring is inferred, not confirmed against a printer.** The manual
-  says only that the thickness is a border. It is drawn here as the ellipse
-  less one inset by the thickness on every side (§3.3), so the border is exactly
-  `thickness` deep at the ends of both axes and thinner between them on an
-  elongated ellipse, where a true constant-width border would be the same
-  depth all the way round. The difference is nothing on a round one, under a
-  dot for a 10-dot border round a 200 x 100 ellipse, and grows with how
-  elongated it is - an 8-dot border round a 300 x 40 one is under 5 dots deep
-  at its thinnest. If a printer draws the constant-width border, only the one
-  function that gives the hole would change.
+- **Circles, ellipses and rounded boxes were read off a ZT410** at 203 dpi, and
+  at 300 dpi for circles, drawn into its memory and read back. Its borders are
+  what §3.3 draws: `max(3, t + 1)` dots for `^GC` and `^GE`, from a thickness of
+  1 to one that fills the shape, `max(2, t)` for a `^GB` with rounded corners,
+  and `t` for one without. An ellipse's hole is an ellipse inset by that on
+  every side, not a border of one depth all the way round. Within a dot or two
+  its curves differ from these: a circle covers rows 1 to `d - 1` of its box and
+  one column past it when `d` is even, and an ellipse stops a dot inside its box
+  all round. The size asked for is drawn. On a very flat ellipse the ends come
+  up short and thick: `^GE300,40,5` starts 4 dots in, with a border of 7 at the
+  ends of its long axis and 6 at the others, and at a thickness of 12, 20 and
+  13. Those are not drawn.
 - **`^GS`'s five symbols are the designer's own drawings, in the cells a
   printer printed its own in.** There is no file for the resident GS font, so
   ®, ©, ™ and the UL and CSA marks are strokes on its 24 × 24 grid, drawn to
