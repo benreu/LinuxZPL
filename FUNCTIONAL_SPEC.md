@@ -642,8 +642,8 @@ grid:    run = columns × module_width,             stack = rows × module_width
 postal:  run = bars × pitch,                       stack = bar_height
          pitch = floor(2.5 × module_width) dots
 stacked: run = modules across × module_width,     stack = rows × bar_height
-dots:    MaxiCode's one size at the document's resolution - 28.14 mm across:
-         225 × 213 dots at 203 dpi, 333 × 315 at 300, 665 × 630 at 600
+dots:    MaxiCode's one size at the document's resolution, about 26 mm across:
+         210 × 200 dots at 203 dpi, 300 × 299 at 300, 630 × 596 at 600
 box      = (run, above + stack + below) upright,  transposed rotated
            above, below = text_space(): the line's height and its gap on its
            side of the bars, and 13 dots below for a UPC or EAN's guard bars
@@ -4015,23 +4015,33 @@ rather than requirements:
 - **Aztec's encodation is greedy rather than optimal**: a shift where one
   exists and only one character needs it, a latch otherwise. Within a few
   bits of the best for label data, and any reader accepts it.
-- **MaxiCode's dots are drawn from the standard's geometry, not taken from a
-  Zebra printer.** The pitch comes from ISO/IEC 16023's nominal 28.14 mm
-  symbol width (Zebra gives 1.11 in); rows nest at √3/2 of that; each hexagon
-  is drawn a little smaller than its cell, so neighbours stay apart; and the
-  bullseye's light centre, three dark rings and the bands between them follow
-  §4.11.4 of the standard. A printer's own bitmap may differ by a dot here and
-  there - the symbol, the modules each codeword lands in and what a reader
-  gets are the standard's. Inferred, not confirmed against a printer.
+- **MaxiCode's dots are drawn from the standard's geometry, in whole dots.**
+  ISO/IEC 16023's nominal 28.14 mm width (Zebra gives 1.11 in) holds thirty
+  modules and a blank one either side, so a pitch is a thirty-second of it: 7
+  dots at 203 dpi, with rows nested 6 apart. Each hexagon is a dot narrower than
+  its pitch, so neighbours stay apart, and the bullseye's light centre, three
+  dark rings and the bands between them follow §4.11.4 of the standard. A ZT410
+  at 203 dpi drew every hexagon in the same dots, and its rings within half a
+  dot of these - some 180 dots of 12,700. It left a blank dot above the symbol and
+  to its left, and right justified it by the 224 dots of the nominal width.
+  300 and 600 dpi, 10 by 9 dots and 21 by 18, are the same rule and were not
+  read off a printer.
 - **MaxiCode's module map and code sets are ISO/IEC 16023's own**
   (`zplcore/maxicode_map.py` and `zplcore/maxicode.py`), transcribed from two
   independent implementations that agree on all 990 modules and all 256
   characters. There is no formula for either.
-- **MaxiCode's code sets are chosen by a shortest path**, not greedily as
-  Aztec's are: a UPS message moves between upper case, lower case and the
-  control characters of set E often enough that the difference decides
-  whether a long address fits. A printer may choose differently and use a
-  codeword or two more or fewer; a reader gets the same message either way.
+- **MaxiCode's code sets are chosen as a printer chooses them**, left to right
+  and not by a shortest path: nine digits go in one number wherever they
+  start, a run of up to three characters of another set is shifted for - one
+  only, from capitals to small letters - and a longer one latched. A ZT410 put
+  the same codewords in 116 symbols read back from its memory
+  (`tests/fixtures/maxicode_words.json`), UPS messages, accents and control
+  characters among them. It also drew what is not drawn here: a message too
+  long for its mode, cut short at the last codeword that fits, and one with a
+  character MaxiCode does not have, such as `€`, without it, where this says
+  what is wrong with the data; and in mode 5, which it does not seem to have, a
+  bullseye with nothing round it. For a message under 6 characters in modes 4
+  and 6 it drew nothing, and nor does this, which says so.
 - **MaxiCode's structured append is carried and drawn**: symbol `n` of `t`
   opens its own message with a PAD and one codeword saying which it is, as
   the standard specifies. A symbol that is one of one says nothing of the
@@ -4193,10 +4203,10 @@ rather than requirements:
   turn, justified left and right, with the line below and above. What the
   canvas still draws differently: a Code 128 in UCC case mode has its line in
   font 0 at a size of the printer's own.
-- **Where a field goes was read off the same ZT410** for every kind of bar code
-  but MaxiCode, boxes, circles, ellipses, lines and images, by `^FO` and `^FT`,
-  left and right justified, at every turn, and what is drawn agrees to the dot
-  but for these:
+- **Where a field goes was read off the same ZT410** for every kind of bar code,
+  boxes, circles, ellipses, lines and images, by `^FO` and `^FT`, left and
+  right justified, at every turn, and what is drawn agrees to the dot but for
+  these:
   - it printed right justified text, `^GS` symbols and `^GF` images as if left
     justified, though not a `^FB` or `^TB` block, a box or an `^XG`, and no
     `^PA`, `^CI` or `^FW` changed that. The manual's charts have text justified,
