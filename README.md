@@ -415,7 +415,8 @@ zplcore/    no GUI toolkit, runs headless
   tips.py        what each hard-to-grasp row means, in the words its
                  tooltip shows in either frontend
   textraster.py  the text raster both canvases blit
-  font0.py       how wide the printer's own font 0 prints each character
+  font0.py       how wide the printer's own font 0 prints each character, and
+                 the sizes fonts P to V have of it
   graphic_symbols.py  the ^GS symbols, drawn, since there is no file for
                  the printer's GS font
   workflow.py    the decisions that decide whether a label prints correctly
@@ -560,8 +561,8 @@ Recorded in `FUNCTIONAL_SPEC.md` section 18 as decisions rather than oversights:
   against its own character set or length - except UPC-E, whose zero
   suppression is a table, so a number it cannot shorten draws nothing rather
   than a readable barcode for a different product code.
-- A `^TB` text block's line spacing is what font 0 printed at 30 dots, taken
-  to hold for every font and size.
+- A `^TB` text block's lines are up to a tenth closer together than they print
+  in some magnified bitmap fonts.
 - Rescaling between resolutions cannot be exact for barcodes: a module is a
   whole number of dots, so 2 becomes 3 going from 203 to 300 dpi. Positions and
   heights scale exactly. A MaxiCode is not scaled at all: it is re-drawn at the

@@ -152,13 +152,35 @@ dimension changes:
   written `^A0`, and the stand-in is neither uploaded nor reported missing.
   With a label font set, the field is written `^A@` in that font and measured
   in it instead.
+- **Without one, in fonts `P` to `V`**: font 0's own letters, drawn and
+  measured as above, but at fixed sizes. Each font has a matrix, `P` 20 × 18
+  to `V` 80 × 71 at every resolution, and each of `font_height` and
+  `font_width` is rounded to a whole multiple of it, 1 to 10, as a bitmap
+  font's is. What prints is font 0 at a size the printer has for that
+  multiple, which is not quite a multiple itself: `T` at 48 × 42 is font 0 at
+  40 high and 39 wide, and twice that at 81 and 79. The sizes were read off a
+  printer (`font0.fixed`, §18), and so were the depth of each one's baseline
+  and of its box: 36 and 46 for `T`, 74 and 95 at twice.
+
+  In a `^FB`, and as a Code 128's interpretation line, these fonts are font 0
+  outright: baseline, box and line spacing are font 0's at that size, and so
+  are the rows of a column (`^FPV`). But there the size goes through the
+  rounding again, so the letters can come out smaller than the lines are laid
+  out for: `^AP,60` is 49 dots high, and in a block 49 is rounded to twice
+  `P`'s 20, which is 34, in lines 49 apart. Each line of a block goes through
+  it once more than the one before, until it settles: ten times `P` prints
+  its lines 129, 97, 81, 64, 49 and 34 dots high. A `^TB`'s lines are 1.26 of
+  the magnified matrix apart, as a bitmap font's are not, and start down at
+  the font's own baseline where an `^FO` places the block at `N` or `B`, and
+  at font 0's otherwise.
 
 **Text stands on its baseline, whatever letters it has.** The manual: *"The
 baselines for all scalable fonts are calculated against the dot size of the
-cell. The baseline is 3/4 down from the top of the cell."* So font `0`, a
-TrueType font and `P` to `V` all stand `3 × font_height / 4` down the box,
-rounded down, whatever the font file gives as its ascent; a resident bitmap
-font stands on its own magnified baseline from Table 33. That is the line
+cell. The baseline is 3/4 down from the top of the cell."* So font `0` and a
+TrueType font stand `3 × font_height / 4` down the box, rounded down,
+whatever the font file gives as its ascent; a resident bitmap font stands on
+its own magnified baseline from Table 33, and `P` to `V` on the ones read off
+a printer (above). That is the line
 `^FT` names, and every path draws on it: both canvases, the preview, each line
 of a block, each letter of a column and a bar code's interpretation line. Where
 the top of the ink falls follows from the letters - `ace` starts well down its
@@ -180,7 +202,8 @@ manual: *"If you specify only the height or width value, the standard matrix
 for that font automatically determines the other value."* That other value is
 the one a locked field holds: for a resident bitmap font, its cell at the same
 whole magnification as the height (`^AFN,36` is 26 x 13, `^AFN,52` is 52 x 26,
-and font E's bigger cell at 300 and 600 dpi); for font 0 or any font drawn in
+and font E's bigger cell at 300 and 600 dpi), and for `P` to `V` their matrix
+at that magnification (`^AT,96` is 96 x 84); for font 0 or any font drawn in
 a face - a TrueType font, the label font - the height itself. It is held
 through every change of size: the editors, a handle, a group resize, a new
 face or a cleared one, a new resolution, and the font shrinking to fit a
@@ -2573,7 +2596,7 @@ the difference. As read off a printer (§18):
 - in a bitmap font, and for `^GS`, the frame holds the gap after the last
   character as well as those between, and `^FP`'s added gap in any font: at
   `I` the characters start that far right of `x`, and at `B` that far below `y`
-- in font 0, and any other scalable font, it is one dot short along the line
+- in font 0, `P` to `V`, and any other scalable font, it is one dot short along the line
   and one down it: turned characters start a dot nearer the point at `R`, `I`
   and `B`
 - a column (`^FPV`) or a reversed line (`^FPR`) is in a frame as wide as the
@@ -4331,6 +4354,21 @@ rather than requirements:
   puts the line off the label altogether when it is centred, where it is cut
   off at the block here. And where there is not room for two characters, some
   lines hold a letter or a hyphen more or less.
+- **Fonts `P` to `V` were read off a ZT410 at 203 dpi** (§3.3), drawn into its
+  memory and read back dot for dot; nothing was printed. At every
+  magnification of all seven: 547 character widths, all but three what this
+  has and those a dot off, at eight and ten times `S` and four times `V`; and
+  every baseline, frame depth and row of a column
+  (`tests/fixtures/font0_sizes.json`). 54 fields in them, plain, in blocks,
+  in columns and with a gap, are where this puts them at every turn by `^FO`
+  and `^FT` (`tests/fixtures/placed_text.json`). The manual gives their
+  matrices alone, the same at every resolution, and these sizes are used at
+  every resolution too, which has not been checked. One thing is not
+  modelled: in a `^FB` whose letters get narrower line by line, a printer
+  breaks and justifies each line by the width the one before was drawn at,
+  where this goes by the first line's throughout. That takes letters of about
+  100 dots wide or more - `P` at six times, `R` and `S` at nine, `U` at ten,
+  `V` at eight.
 - **A `^TB`'s lines are up to a tenth further apart in some large bitmap
   fonts** than the cell's height they are drawn at. It was seen where the width
   is magnified an even number of times.
@@ -4512,13 +4550,13 @@ rather than requirements:
   each 48 dots away.
 - **Where text, `^GS` symbols and blocks go was read off a ZT410** at 203 dpi,
   drawn into its memory (`^IS`) and read back dot for dot; nothing was printed.
-  624 fields - fonts A to H in up to three sizes, font 0 in seven, `^GS` in four, `^FP`'s
+  Its fields - fonts A to H in up to three sizes, font 0 in seven, `P` to `V`
+  in several, `^GS` in four, `^FP`'s
   directions and gap, and blocks of one to three lines - by `^FO` and `^FT` at
   every turn, and right justified for blocks, are where this puts them to the
   dot (`tests/fixtures/placed_text.json`, §8). Not read: right justified text
-  outside a block, which that printer does not justify at all (above); fonts P
-  to V, two of which had a frame two dots short rather than one; a font file;
-  and any other resolution. One case differs: a turned `^FPV` whose text starts
+  outside a block, which that printer does not justify at all (above); a font
+  file; and any other resolution. One case differs: a turned `^FPV` whose text starts
   with a space is up to 14 dots off, since the printer's frame counts that
   space by its width and the column by a row.
 - **A direction inside a `^FB` is carried, not drawn.** The manual does not
