@@ -231,7 +231,9 @@ rescaled.
 maximum number of lines, extra spacing between them, a justification
 (left / centre / right / justified) and a hanging indent. Text in a block:
 
-- breaks first at `\&`, a forced line break inside the field data
+- breaks first at `\&`, a forced line break inside the field data. `\\` there
+  is one backslash. A lone one is dropped, and so is a sign after it such as
+  `(`, but not a letter or a digit (`FieldBlock.paragraphs`)
 - then wraps greedily to the block width, measured with the same metrics as
   above, so the wrap and the box that holds it cannot disagree
 - prints lines past the maximum **over the last one**, as the manual has it,
@@ -313,14 +315,20 @@ is short from the text running out rather than from the next word not fitting.
 
 **Editing a block is editing the text, not spelling `\&`.** The value field is
 a multi-line box: a line break typed into it is written to the file as `\&`,
-and `\&` read from a file appears in the box as a line break. Two rules keep
-the two in step, because `\&` outside a block prints as the two characters it
-is written with rather than breaking:
+and `\&` read from a file appears in the box as a line break. A backslash typed
+into a `^FB` is likewise written as `\\`, and that shown as one. A box that still
+says what it did leaves the data as the file spelled it, so a lone backslash,
+which prints nothing and does not show, stays until the text itself is edited
+(`textraster.typed_data`). Three rules keep the two in step, because outside a
+block, and in a `^TB`, `\&` and `\\` print as the two characters they are
+written with:
 
 - typing a break into an element with no block gives it one, wide enough for
   its longest line, so nothing moves on the canvas
 - switching wrapping off joins the lines back into one with spaces, rather than
   leaving a break behind for the printer to print
+- switching it on, off, or from one kind of block to the other rewrites each
+  backslash, so the text prints as it did
 
 **The resize handles scale a block's text; they never re-wrap it.** A block is
 scaled as a single line of text is: each handle reads only the axes it moves,
@@ -4270,10 +4278,12 @@ rather than requirements:
   characters from its QR codes. And a stored format's data goes by the `^CI` in
   force when it arrives, which is the recalling program's to choose where that
   is not this one.
-- **A `^FB` draws a `\` as it is typed, and a printer does not.** There `\\`
-  prints one backslash and one before anything but `&` is dropped, as in a
-  PDF417 (§3.3); the canvas and the preview show both of the first and the
-  second as well.
+- **A `^FB`'s soft hyphen is not drawn.** The manual gives a backslash before a
+  letter or a digit as one: a place the word may break, with a hyphen if it
+  does. A ZT410 printed nothing for it where the word did not break, and that is
+  all this does with one; where a printer breaks at one has not been measured,
+  so such a word may break elsewhere here. Nothing typed into a text box writes
+  one.
 - **An `^FM` series' control block is a printer's, and its file ID is one
   label's.** Both series on the new_commands label carried the file ID
   `0, 0, 36`. Whether a printer always writes that one, or counts, or
