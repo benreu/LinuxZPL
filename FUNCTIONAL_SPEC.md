@@ -922,10 +922,30 @@ The canvases and the preview draw the line as they draw a text field: it is
 one, `BarcodeText` - several, for digits among guard bars - which
 `text_pieces()` places in the bar code's own frame.
 
-**EAN-13 and the UPC/EAN extension fit the value to a fixed length rather than
-validating it.** EAN-13 takes the last 12 digits (padding on the left with
-zeros if there are fewer) and appends its own check digit; the extension does
-the same to 2 digits if that many or fewer were given, or to 5 otherwise.
+**The UPC and EAN symbols fit the value to a fixed length rather than
+validating it.** They have room for 11 digits (UPC-A), 12 (EAN-13) and 7
+(EAN-8), pad fewer with zeros on the left, and work out the check digit after
+them. What they do with more was read back from a ZT410's bars (`ean13.fit()`):
+
+- one digit more is taken for the check digit and left off, right or wrong, so
+  the 12 digits printed under a UPC-A are the same symbol as the first 11;
+- with more than that a UPC-A or an EAN-8 has the last of them, an EAN-13 the
+  first and then the last 11, and an EAN-8 given 9 to 13 the sixth to the
+  twelfth;
+- a character that is no digit is a 0, and still takes up its place;
+- **UPC-E** (`upce._read()`) is given 10 digits, by the manual, and shortens
+  them. It takes the short form as well: 6 digits, 7 with the number system
+  ahead of them, or 8 with a check digit after, which is worked out again. A
+  number system of 1 inverts the parities and is left out of the check digit;
+  any other is a 0. Of 11 digits it has the *first* 10, so a full UPC-A number
+  is not a way to give it one, and of more the last 10;
+- the **extension** is 2 digits if that many or fewer were given and otherwise 5,
+  the first 5 of more.
+
+A `^BR` reads its UPC and EAN types' data otherwise (`databar._bars()`): too
+many digits lose their first ones, but the check digit is over them all, and
+nothing prints for more than 12 or for a UPC-E that can't be shortened.
+
 Interleaved 2 of 5 similarly gets a leading zero if, after any check digit, its
 own digit count is odd - two digits share every symbol, so an odd count cannot
 be interleaved at all.
@@ -4022,9 +4042,16 @@ rather than requirements:
   measured.
 - **Twenty-six symbologies** (§3.3). Code 49, Codablock
   and the GS1 DataBar family proper are still not offered, and no
-  symbology's value is validated against its own character set or length - EAN-13 and the extension fit whatever they are
+  symbology's value is validated against its own character set or length - the UPC and EAN family fits whatever it is
   given rather than rejecting it (§3.3), and Code 39 leaves an out-of-set
   character out rather than refusing the barcode, as a printer does.
+- **A number UPC-E can't shorten is refused, where a `^B9` prints one.** The
+  printer makes six digits out of whichever ones its rules would have kept,
+  which read back as another product's number. The canvas shows the placeholder
+  below and says so. A `^BR` prints nothing for one.
+- **A `.` in a UPC's or an EAN's data starts an extension**, on a ZT410: it
+  prints what comes after it beside the symbol. The manual does not say so, and
+  here a `.` is a 0 like any other character that is no digit.
 - **A symbol that cannot be built draws a placeholder and keeps its
   footprint.** Data too long for any QR version, or the `qrcode` package
   missing from the machine, leaves the element where it is at the size of the

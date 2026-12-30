@@ -200,12 +200,21 @@
 
   <section id="fixed-length">
     <title>Values the barcode changes</title>
-    <p>EAN-13 takes the last twelve digits of its value, padded on the left
-    with zeros if there are fewer, and adds its own check digit. The UPC/EAN
-    Extension fits its value to two digits or five in the same way. Neither
-    refuses a value of the wrong length. Interleaved 2 of 5 needs an even
-    number of digits, so a zero is put in front of an odd number. The canvas
-    and the printed value show the digits as the barcode holds them.</p>
+    <p>UPC-A holds eleven digits, EAN-13 twelve and EAN-8 seven, and each adds
+    its own check digit. Zeros go in front of a value with fewer. Give one
+    digit more and it is taken for the check digit: the printer leaves it off
+    and works out its own, so a value with its check digit prints the same
+    barcode as one without.</p>
+    <p>UPC-E takes the ten digits of a product's full number, without the
+    number system in front, and shortens them. It also takes the six digits
+    already shortened, with or without the number system in front and the
+    check digit after. A full number that can't be shortened shows as a
+    crossed-out box, because the printer would print another number's
+    barcode.</p>
+    <p>The UPC/EAN Extension fits its value to two digits or five.
+    Interleaved 2 of 5 needs an even number of digits, so a zero is put in
+    front of an odd number. The canvas and the printed value show the digits
+    as the barcode holds them.</p>
   </section>
 
   <section id="special">
