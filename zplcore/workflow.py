@@ -11,6 +11,7 @@ than being written twice.
 import configparser
 import os.path
 import re
+from pathlib import Path
 
 from . import fields as zpl_fields
 from . import fonts, printer_io, symbology
@@ -380,6 +381,18 @@ def unsaved_changes_gate(is_dirty, ask, save):
 
 # The name the program goes by, shown whenever no file is open.
 APP_TITLE = 'LinuxZPL'
+APP_ID = 'linuxzpl'
+
+
+def window_icons():
+    """Small, pixel-aligned icons first. Keep larger artwork out of X11
+    window properties, where each pixel costs four bytes per window.
+    """
+    directory = Path(__file__).with_name('icons')
+    for size in (16, 20, 22, 24, 32, 48, 64, 96, 128):
+        path = directory / f'{APP_ID}-{size}.png'
+        if path.is_file():
+            yield str(path)
 
 
 def window_title(filepath) -> str:

@@ -24,3 +24,6 @@ py-modules = ["linuxzpl"]
 
 [tool.setuptools.packages.find]
 include = ["zplcore*", "gtkui*", "qtui*"]
+
+[tool.setuptools.package-data]
+zplcore = ["icons/*.png", "icons/*.svg"]

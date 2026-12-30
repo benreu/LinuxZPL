@@ -1974,8 +1974,13 @@ class ZPLDesignerWindow(QMainWindow):
 
 def main(filepath=None, fields=None):
     # The template path is ours, not Qt's, so Qt is not shown it.
-    app = QApplication(sys.argv[:1])
+    app = QApplication([workflow.APP_ID])
     app.setApplicationName(workflow.APP_TITLE)
+    app.setDesktopFileName(workflow.APP_ID)
+    icon = QIcon()
+    for path in workflow.window_icons():
+        icon.addFile(path)
+    app.setWindowIcon(icon)
     window = ZPLDesignerWindow()
     window.show()
     if filepath:

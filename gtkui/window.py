@@ -5402,6 +5402,17 @@ class ZPLViewerWindow(Gtk.Window):
 
 def main(filepath=None, fields=None):
     """Main entry point for the application."""
+    GLib.set_prgname(workflow.APP_ID)
+    GLib.set_application_name(workflow.APP_TITLE)
+    Gdk.set_program_class(workflow.APP_TITLE)
+    icons = []
+    for path in workflow.window_icons():
+        try:
+            icons.append(GdkPixbuf.Pixbuf.new_from_file(path))
+        except GLib.Error:
+            continue  # A damaged icon should not prevent opening a label.
+    if icons:
+        Gtk.Window.set_default_icon_list(icons)
     app = ZPLViewerWindow()
     app.connect('destroy', Gtk.main_quit)
     if filepath:

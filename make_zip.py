@@ -14,9 +14,10 @@ ROOT = Path(__file__).resolve().parent
 TOP = "LinuxZPL"
 
 SOURCE_DIRS = ["zplcore", "qtui", "gtkui"]
-WHOLE_DIRS = ["tests", "examples", "help"]  # every file, fixtures and scripts included
+WHOLE_DIRS = ["tests", "examples", "help", "zplcore/icons"]  # every file, fixtures and scripts included
 FILES = [
     "linuxzpl.py",
+    "install_desktop.py",
     "run.sh",
     "pyproject.toml",
     "requirements.txt",
