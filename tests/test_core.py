@@ -12849,6 +12849,25 @@ check("the Qt canvas draws a row of font F across the whole of its box",
       (_bbox, _brow.width))
 
 # --- font 0 is laid out at the widths it prints at ---------------------------
+# Characters whose width comes to half a dot, as a ZT410 spaced them: some are
+# rounded down and some up.
+from zplcore import font0 as _font0_table
+_half_dots = [
+    (char, size, _font0_table.char_width(char, size), printed)
+    for size, widths in (
+        (27, {'I': 7, 'z': 10, 's': 11, 'a': 12, 'C': 14, 'H': 16, 'M': 20,
+              '%': 24, 'E': 14, 'n': 14, 'O': 16, '\xe6': 20}),
+        (31, {'E': 16, 'n': 16}),
+        (45, {'I': 12, 't': 12, 'z': 17, '&': 27, 'H': 27, 'N': 27, 'U': 27,
+              'E': 23, 'n': 23}),
+        (63, {'I': 17, 'z': 24, 'H': 38, 'E': 32}),
+        (81, {'I': 22, 'z': 31, 's': 34, 'a': 37, 'C': 43, 'H': 49, 'M': 61,
+              '%': 73, 'E': 41, 'O': 47, '\xe6': 59}))
+    for char, printed in widths.items()]
+check("a font 0 character half a dot wide rounds the way it prints",
+      all(app == printed for _c, _s, app, printed in _half_dots),
+      [row for row in _half_dots if row[2] != row[3]])
+
 # Font 0 is CG Triumvirate Bold Condensed, in the printer. Its widths were read
 # off a 203 dpi ZT410 by having it draw text into its own memory and fetching
 # that back, dot for dot: a character is a whole number of 54ths of the font
