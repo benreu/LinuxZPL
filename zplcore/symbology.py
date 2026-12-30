@@ -402,6 +402,11 @@ ROWS_IN_DOTS = frozenset(('pdf417', 'micropdf417'))
 # ignored."
 SERIES = frozenset(('pdf417', 'micropdf417'))
 
+# The turns, in degrees, at which a right justified ^FO names the last column
+# of dots of a symbol rather than the one after it, as a 203 dpi printer
+# placed them: at R alone for every symbology but these.
+RIGHT_EDGE_INSIDE = {'tlc39': (90, 270), 'aztec': ()}
+
 # The symbologies drawn as bars of differing height rather than differing
 # width. Every bar is narrow and every gap the same; what carries the data is
 # how tall each bar is and where it sits, so ^BY's ratio means nothing to

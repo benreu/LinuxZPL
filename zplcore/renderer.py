@@ -145,15 +145,6 @@ class ZPLRenderer:
         for a field that has none."""
         return element.face(self.custom_font_path) or self.DEFAULT_FONT_PATH
 
-    def _top(self, offset: int) -> int:
-        """Where the current field's content starts.
-
-        ^FO gives the top of it outright; ^FT gives the baseline of the first
-        line, or the bottom-left corner of everything that is not text, so the
-        content starts `offset` dots above the y the file named.
-        """
-        return self.current_y - offset if self.typeset else self.current_y
-
     def _use_default_font(self):
         """Fall back to ^CF's font, as a printer does at every field start.
 
@@ -322,6 +313,23 @@ class ZPLRenderer:
         the field's ^FO or ^FT named is where anything but text leaves it."""
         self.pen = geometry.pen_after(footprint, depth,
                                       (self.current_x, self.current_y))
+
+    def _put(self, element) -> None:
+        """Place a box, line or image where the current field's ^FO or ^FT
+        has it, by the rule the parser reads the point with
+        (geometry.named_offset), and move the pen past it."""
+        element.justify = self.current_justify
+        element.typeset = element.height if self.typeset else None
+        dx, dy = geometry.named_offset(element)
+        element.x, element.y = self.current_x - dx, self.current_y - dy
+        self._advance(element, element.height)
+
+    def _put_image(self, kind: str, image) -> tuple:
+        """The corner to paste a field's image at (_put)."""
+        field = SimpleNamespace(element_type=kind, width=image.width,
+                                height=image.height)
+        self._put(field)
+        return field.x, field.y
 
     def _place_text(self, element: TextElement, drawn, run: int, stack: int,
                     baseline: int):
@@ -528,9 +536,7 @@ class ZPLRenderer:
         else:
             element = FrameElement(self.current_x, self.current_y,
                                    *parser._read_frame(params))
-        element.x = self._left(element.width)
-        element.y = self._top(element.height)
-        self._advance(element, element.height)
+        self._put(element)
         thickness = max(1, element.thickness)
         radius = element.corner_radius()
 
@@ -574,9 +580,7 @@ class ZPLRenderer:
         draws, for the reason _render_frame gives."""
         element = DiagonalLineElement(self.current_x, self.current_y,
                                       *parser._read_diagonal(params))
-        element.x = self._left(element.width)
-        element.y = self._top(element.height)
-        self._advance(element, element.height)
+        self._put(element)
         # PIL fills a polygon's edges as well as its inside, so the right end
         # of each run and the bottom row come in a dot - as _render_frame's
         # box does - or every ^GD would draw a dot wider and taller here than
@@ -600,9 +604,7 @@ class ZPLRenderer:
         draws, for the reason _render_frame gives."""
         element = EllipseElement(self.current_x, self.current_y,
                                  *parser._read_ellipse(params))
-        element.x = self._left(element.width)
-        element.y = self._top(element.height)
-        self._advance(element, element.height)
+        self._put(element)
         # The ring as a mask, local to its own top-left: the outer ellipse
         # less the hole geometry.ellipse_hole gives, which is what both
         # canvases cut too. PIL's ellipse includes both corners of the box it
@@ -674,10 +676,8 @@ class ZPLRenderer:
         # a whole number of bytes, which is exactly what mode '1' expects.
         inverted = bytes(b ^ 0xFF for b in raw[:rows * bytes_per_row])
         bitmap = Image.frombytes('1', (bytes_per_row * 8, rows), inverted)
-        pos = (self._left(bytes_per_row * 8), self._top(rows))
-        self._advance(SimpleNamespace(x=pos[0], y=pos[1], width=bitmap.width,
-                                      height=rows), rows)
-        self.image.paste(bitmap.convert('RGB'), pos)
+        self.image.paste(bitmap.convert('RGB'),
+                         self._put_image('image', bitmap))
 
     def _render_stored_graphic(self, command: str, params: str):
         """Render a ^XG/^IM field, if this session's ^IS has the image it names.
@@ -693,10 +693,8 @@ class ZPLRenderer:
         if mag_x != 1 or mag_y != 1:
             image = image.resize((max(1, image.width * mag_x),
                                   max(1, image.height * mag_y)))
-        pos = (self._left(image.width), self._top(image.height))
-        self._advance(SimpleNamespace(x=pos[0], y=pos[1], width=image.width,
-                                      height=image.height), image.height)
-        self.image.paste(image.convert('RGB'), pos)
+        self.image.paste(image.convert('RGB'),
+                         self._put_image('stored_graphic', image))
 
     def render(self, zpl_content: str) -> Image.Image:
         """

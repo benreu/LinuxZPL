@@ -109,6 +109,16 @@ def size(mode: int) -> tuple:
     return columns, rows, checks
 
 
+def placed_width(mode: int) -> int:
+    """Modules across the box a printer places a symbol by, which is not how
+    wide it prints: ^FO and ^FT name a corner of this one, so a symbol that is
+    turned upside down, or right justified, starts or ends some way off its
+    point. A 203 dpi printer placed every size by 35 modules but mode 0, the
+    one ^BF has for no mode given, which it placed by 69 - whatever the data,
+    the row height or the module width."""
+    return 69 if mode == 0 else 35
+
+
 def dimensions(mode: int) -> tuple:
     """(modules across, rows) of a symbol of this mode, whatever it holds:
     an address pattern at each end and, past two columns, one in the middle,

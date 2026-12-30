@@ -8,7 +8,7 @@ comes out of the printer, and two copies of these rules would eventually
 disagree about it without ever raising an error.
 """
 
-from . import postal, symbology
+from . import micropdf417, postal, symbology
 
 # Handles are squares this many dots across, and a click within this distance
 # of a handle's centre counts as grabbing it.
@@ -50,7 +50,9 @@ def field_anchor(element) -> tuple:
     A bar code's is measured from its bars (symbol_box), never from the line of
     text with them: a 203 dpi printer put the bars' corner on the ^FO at every
     turn, with the line above them or below, and let the line hang outside. The
-    footprint holds both, so its own corner is not the one to name.
+    footprint holds both, so its own corner is not the one to name. Right
+    justified, upright and at I and B the bars ended just left of the point;
+    at R they ended on it (symbology.RIGHT_EDGE_INSIDE).
 
     The manual's Field Interactions charts (Tables 45-48) are the authority.
     Left to right (^FPH) and top to bottom (^FPV) the point is the footprint's
@@ -81,6 +83,11 @@ def field_anchor(element) -> tuple:
     right = getattr(element, 'justify', None) == JUSTIFY_RIGHT
     if getattr(element, 'element_type', None) == 'barcode':
         x, y, w, _h = symbol_box(element)
+        inside = symbology.RIGHT_EDGE_INSIDE.get(element.symbology, (90,))
+        if (right and not element.in_series()
+                and turn(element)['angle'] in inside):
+            # The dot named is the bars' last one, not the one after it
+            w -= 1
         return (x + w if right else x, y)
     # Text only: a ^GD's `direction` is which way it leans, and its R is not
     # ^FP's
@@ -123,13 +130,25 @@ def typeset_depth(element, font_path, dpi) -> int:
     return element.height
 
 
+def placed_run(element) -> int:
+    """Dots along a bar code that a printer places it by: how far its bars
+    run, but for a MicroPDF417, which one places by a width of its own
+    whatever the symbol's (micropdf417.placed_width)."""
+    if element.symbology == 'micropdf417' and not element.in_series():
+        return (micropdf417.placed_width(element.micro_mode)
+                * max(1, element.module_width))
+    return frame_size(element)[0]
+
+
 def symbol_box(element) -> tuple:
-    """Where a bar code's bars sit in its footprint, as (x, y, width, height)
-    from the footprint's top-left: all of it but the line of text, which a turn
-    carries round to any side."""
+    """The box a bar code is placed by, as (x, y, width, height) from its
+    footprint's top-left: all of the footprint but the line of text, which a
+    turn carries round to any side. Its bars fill it, but for a
+    MicroPDF417's (placed_run)."""
     run, stack = frame_size(element)
     above, below = element.text_space()
-    return _turned_rects([(0, above, run, stack - above - below)], run, stack,
+    return _turned_rects([(0, above, placed_run(element),
+                           stack - above - below)], run, stack,
                          (element.orientation or 'N').upper())[0]
 
 
@@ -195,12 +214,17 @@ def named_offset(element) -> tuple:
     from the point right and down, at I left of it and down, and at B left of
     it and up - every kind of bar code the same, matrix codes included. The
     dot named is in that row and not under it, so upright the bars' bottom
-    edge is a dot below y. It is measured from the box each time rather than
-    from `typeset`: an edit to the bars' height or to the line moves it.
+    edge is a dot below y. An Aztec's is in the last column as well, where
+    the point is at that end of it. It is measured from the box each time
+    rather than from `typeset`: an edit to the bars' height or to the line
+    moves it.
 
     A QR code is placed by a rule of its own (_qr_offset).
 
-    Anything else keeps its offset down the label.
+    Anything else keeps its offset down the label. The dot named is in the
+    last row of a box, circle, ellipse, diagonal line or stored image, as a
+    bar code's is, but a ^GF's last row is two above it: a printer put the
+    bottom of ^FT100,300^GB50,30,3 at y = 300 and that of a ^GF at 298.
     """
     if getattr(element, 'symbology', None) == 'qr':
         return _qr_offset(element)
@@ -209,7 +233,7 @@ def named_offset(element) -> tuple:
         return dx, dy
     kind = getattr(element, 'element_type', None)
     if kind == 'barcode' and not element.in_series():
-        run, _stack = frame_size(element)
+        run = placed_run(element)
         right = getattr(element, 'justify', None) == JUSTIFY_RIGHT
         dx, dy = frame_point(element, run if right else 0,
                              typeset_depth(element, None, None))
@@ -220,6 +244,11 @@ def named_offset(element) -> tuple:
             dx -= 1
         elif angle == 0:
             dy -= 1
+        if element.symbology == 'aztec':
+            if angle == 180:
+                dx -= 1
+            elif angle == 270 or angle == 90 and right:
+                dy -= 1
         return dx, dy
     # Measured from the element as it is now, as a bar code's is above: an
     # edit to a box's height or a symbol's font height moves the line. Text's
@@ -228,7 +257,9 @@ def named_offset(element) -> tuple:
     depth = (element.typeset if kind == 'text'
              else typeset_depth(element, None, None))
     if kind not in ('text', 'graphic_symbol'):
-        return dx, dy + depth
+        if kind == 'image':
+            return dx, dy + depth + 1
+        return dx, dy + depth - (kind != 'barcode')
     run, _stack = frame_size(element)
     right = getattr(element, 'justify', None) == JUSTIFY_RIGHT
     if kind == 'text' and element.direction == 'R' and element.block is None:

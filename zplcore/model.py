@@ -2458,6 +2458,15 @@ class BarcodeElement(DesignElement):
             nearer = copy.copy(self)
             nearer.total_height = 1
             return nearer.to_zpl(offset)
+        if (self.symbology == 'micropdf417' and self.typeset is None
+                and not self.in_series()
+                and min(geometry.typeset_point(self)) < 0):
+            # One ^BF gives no mode is narrower than the box a printer places
+            # it by, so turned round and near the edge its ^FO would have to
+            # be off the label. An ^FT names the end that is on it.
+            nearer = copy.copy(self)
+            nearer.typeset, nearer.justify = self.height, None
+            return nearer.to_zpl(offset)
         placed = (self.series_zpl(offset) if self.in_series()
                   else self.origin_zpl(offset))
         preamble = placed + self._by_zpl() + self._font_zpl()
@@ -4214,7 +4223,15 @@ class Document:
         # is known to be before the scale moves everything.
         self.follow_chains()
         for el in self.elements:
+            point = geometry.typeset_point(el)
             geometry.scale_element(self, el, 0, 0, factor, factor)
+            if el.typeset is not None:
+                # The point its ^FT names scales outright, as an ^FO's does.
+                # Found from a corner and a size that each came out in whole
+                # dots, it could be a dot off the fields it was level with.
+                here = geometry.typeset_point(el)
+                el.x += int(round(point[0] * factor)) - here[0]
+                el.y += int(round(point[1] * factor)) - here[1]
             if el.element_type == 'image':
                 # the bitmap re-dithers from the source at the new size
                 el.reload()
