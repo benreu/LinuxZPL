@@ -59,7 +59,8 @@ TIPS = {
         "Which way the characters run: left to right, stacked top to bottom, "
         "or right to left (^FP). Greyed out while Wrap is ticked, because a "
         "block keeps the direction it has.",
-    'char_gap': "Extra space between characters, in dots (^FP).",
+    'char_gap':
+        "Extra space between characters, in dots, but not after a space (^FP).",
     'font':
         "A TrueType font from this computer, uploaded to the printer when "
         "the label prints. Clear goes back to the label's default. One that "
@@ -91,7 +92,9 @@ TIPS = {
         "Which edge the lines line up on. A text block takes this from the "
         "field itself, so Right also anchors the field at its right edge, "
         "and it grows to the left.",
-    'indent': "Indent for every line after the first, in dots: a hanging indent (^FB).",
+    'indent':
+        "Indent for the lines the text wraps onto, in dots: a hanging indent. "
+        "The first line and one after a line break have none (^FB).",
 
     # --- a time field
     'clock_text':

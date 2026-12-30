@@ -494,14 +494,16 @@ class DesignCanvas(Gtk.DrawingArea):
             # rasterised at its printed size, so nothing further is scaled
             # here.
             shown = self.document.display_text(element)
+            cell = element.cell(self.document.font_path, self.document.dpi)
             if block is not None:
                 drawn = textraster.raster_block(
                     shown, font_path, element.font_height, element.font_width,
-                    block, ink, element.char_gap)
+                    block, ink, cell.row_gap)
             else:
                 drawn = textraster.raster_directed(
                     shown, font_path, element.font_height, element.font_width,
-                    element.direction, element.char_gap, ink)
+                    element.direction,
+                    cell.spacing(element.direction), ink)
             pixbuf = to_pixbuf(drawn)
             if not pixbuf:
                 return False
@@ -824,18 +826,20 @@ class DesignCanvas(Gtk.DrawingArea):
         context.rectangle(0, 0, block.width, block.depth(len(marked), step))
         context.clip()
         for row, (line, last) in enumerate(marked):
-            for piece, x in textraster.placements(line, measure, block, last):
+            top = block.row_top(cell.height, row)
+            for piece, x in textraster.placements(line, measure, block,
+                                                  last, gap):
                 if gap:
                     # A gap goes between the characters, so they are placed
                     # one at a time rather than stretched apart.
                     places, _size, _ends = textraster.layout(
                         piece, measure, 'H', gap, cell.height)
                     self._draw_cells(context, places, measure, x,
-                                     row * step, baseline)
+                                     top, baseline)
                     continue
                 drawn = context.text_extents(piece).width or 1.0
                 context.save()
-                context.translate(x, row * step + baseline)
+                context.translate(x, top + baseline)
                 context.scale(max(1.0, measure(piece)) / drawn, 1.0)
                 # show_text() draws from the current point, and the current
                 # point is part of the path, which save/restore does not carry.

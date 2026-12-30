@@ -1148,15 +1148,13 @@ def resize_by_handle(document, element, handle: str, dx: int, dy: int,
                 # handle moves is read: a column is one character wide, often
                 # under MIN_SIZE, so the clamped width of a drag down it is
                 # not a width anyone asked for.
-                from . import textraster
                 shown = document.display_text(element)
-                rows = max(1, len(textraster.clusters(shown)))
-                if down:
-                    element.font_height = max(1, int(round(
-                        (stack - (rows - 1) * element.char_gap) / rows)))
                 if across:
                     element.font_width = element.font_width_for(
                         run, document.font_path, shown, document.dpi)
+                if down:
+                    element.font_height = element.font_height_for(
+                        stack, document.font_path, shown, document.dpi)
             else:
                 element.font_height = stack
                 element.font_width = element.font_width_for(

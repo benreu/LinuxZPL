@@ -328,6 +328,17 @@ class DesignElement:
         return None
 
 
+class Gap(int):
+    """The dots a printer leaves after each character of a field, and
+    `after_space`, those it leaves after a space: ^FP's go after a space only
+    where noted (TextElement.cell)."""
+
+    def __new__(cls, dots, after_space=None):
+        gap = super().__new__(cls, dots)
+        gap.after_space = int(dots if after_space is None else after_space)
+        return gap
+
+
 class TextCell(NamedTuple):
     """The character cell a text field is laid out in, in printed dots.
 
@@ -339,11 +350,11 @@ class TextCell(NamedTuple):
     """
     height: int
     width: int
-    row_gap: int
-    column_gap: int
+    row_gap: Gap
+    column_gap: Gap
     baseline: Optional[int]
 
-    def spacing(self, direction: str) -> int:
+    def spacing(self, direction: str) -> Gap:
         """The gap between characters running in ^FP's `direction`."""
         return self.column_gap if direction == 'V' else self.row_gap
 
@@ -415,7 +426,8 @@ class FieldBlock:
     # What wrapping asks of a block (textraster.wrap_marked), which a ^TB
     # answers differently - see TextBlock.
 
-    # \& breaks a line, and a word too long for the block stays whole
+    # \& breaks a line, and a word too long for the block is broken with a
+    # hyphen
     forced_breaks = True
     breaks_words = False
 
@@ -424,13 +436,18 @@ class FieldBlock:
         spacing ^FB adds."""
         return max(1, int(font_height) + self.line_spacing)
 
+    def row_top(self, font_height: int, row: int) -> int:
+        """Dots down to line `row`, counted from 0: every line past the last
+        it has room for prints on top of that one, as the manual has it."""
+        return min(row, self.max_lines - 1) * self.pitch(font_height)
+
     def line_limit(self, pitch: int) -> int:
-        """The most lines it prints, `pitch` dots apart."""
+        """The most lines it has room for, `pitch` dots apart."""
         return self.max_lines
 
     def depth(self, lines: int, pitch: int) -> int:
         """Dots it takes down the field, holding `lines` lines."""
-        return max(1, lines * pitch)
+        return max(1, min(lines, self.max_lines) * pitch)
 
     def needs(self, lines: int, pitch: int, font_height: int) -> int:
         """Dots down the field `lines` lines need to print whole: a pitch
@@ -440,6 +457,8 @@ class FieldBlock:
     # Whether text past its depth is cut off, which is what stands on the
     # point an ^FT names, rather than its last line
     cuts_off = False
+    # and whether what is past its last line prints on that one instead
+    overprints = True
 
     def lines_in(self, depth: int, pitch: int) -> int:
         """How many lines a block this deep holds."""
@@ -454,10 +473,15 @@ class FieldBlock:
         self.line_spacing = int(round(self.line_spacing * stack))
         self.indent = int(round(self.indent * run))
 
+    def fit_cell(self, cell) -> None:
+        """Take the character cell the text is printed in, which changes
+        nothing about a ^FB (TextBlock.fit_cell)."""
+
     @staticmethod
     def words(paragraph: str) -> list:
-        """The words a line may break between: at any white space."""
-        return paragraph.split()
+        """The words a line may break between: at any white space, a run of
+        spaces kept as written inside a line, as a ^TB's is."""
+        return re.sub(r'[^\S ]+', ' ', paragraph).split(' ')
 
     @staticmethod
     def printed(text: str) -> str:
@@ -504,10 +528,11 @@ class TextBlock:
     indent = 0
     # Which ^TB drops from what it prints
     SOFT_HYPHEN = '\u00ad'
-    # Its lines' pitch as a multiple of the font's height: font 0 at 30 dots
-    # printed lines 38.3 dots apart
-    LINE_PITCH = 1.277
+    # Its lines' pitch as a multiple of the font's height: font 0 printed them
+    # so far apart at 20 to 60 dots, and a bitmap font its own height apart
+    LINE_PITCH = 1.26
     cuts_off = True
+    overprints = False
     forced_breaks = False
     breaks_words = True
 
@@ -517,6 +542,8 @@ class TextBlock:
         self.height = max(1, int(height))
         self.justification = ('R' if (justification or 'L').upper() == 'R'
                               else 'L')
+        # Whether its text is in a bitmap font (fit_cell)
+        self.bitmap = False
 
     @classmethod
     def from_zpl(cls, params: str) -> 'TextBlock':
@@ -537,12 +564,15 @@ class TextBlock:
 
     def for_field(self, justify) -> 'TextBlock':
         """This block, its lines aligned by the field justification `justify`."""
-        return TextBlock(self.width, self.height,
-                         'R' if justify == geometry.JUSTIFY_RIGHT else 'L')
+        block = self.copy()
+        block.justification = 'R' if justify == geometry.JUSTIFY_RIGHT else 'L'
+        return block
 
     def copy(self) -> 'TextBlock':
         """An independent copy, for a snapshot that a later edit must not reach."""
-        return TextBlock(self.width, self.height, self.justification)
+        block = TextBlock(self.width, self.height, self.justification)
+        block.bitmap = self.bitmap
+        return block
 
     @property
     def wrap_width(self) -> int:
@@ -551,7 +581,18 @@ class TextBlock:
 
     def pitch(self, font_height: int) -> int:
         """Dots from one line to the next, as a printer spaced them."""
-        return max(1, int(round(int(font_height) * self.LINE_PITCH)))
+        return max(1, self.row_top(font_height, 1))
+
+    def row_top(self, font_height: int, row: int) -> int:
+        """Dots down to line `row`, counted from 0: rounded once for each
+        line, not once for all, as a printer's were."""
+        return int(round(row * int(font_height) * (
+            1 if self.bitmap else self.LINE_PITCH)))
+
+    def fit_cell(self, cell) -> None:
+        """Take the character cell the text is printed in, which says how far
+        apart its lines are."""
+        self.bitmap = cell.baseline is not None
 
     def line_limit(self, pitch: int) -> int:
         """Every line that starts inside it, `pitch` dots apart - the last
@@ -596,7 +637,10 @@ class TextBlock:
         return f"^TB{orientation or 'N'},{self.width},{self.height}"
 
     def __eq__(self, other):
-        return isinstance(other, TextBlock) and vars(self) == vars(other)
+        # Not `bitmap`, which is the field's font and not the ^TB's own
+        return (isinstance(other, TextBlock)
+                and (self.width, self.height, self.justification)
+                == (other.width, other.height, other.justification))
 
     def __repr__(self):
         return f"TextBlock({self.width},{self.height},{self.justification})"
@@ -788,16 +832,22 @@ class TextElement(DesignElement):
         with one writes ^A@: the same test that used to fall back to the
         fixed-width estimate, which drew ^AFN,36,20 as 20 dots a character at
         36 tall where the printer prints 26 x 26 cells 32 dots apart.
+
+        ^FP's gap follows every character but a space, as printed - except
+        down a column, where the space is only as deep as it is wide
+        (textraster.layout), and in a scalable font's ^TB.
         """
         bitmap = (None if self.face(default_font_path)
                   else zpl_fonts.bitmap_cell(self.font_code, self.font_height,
                                              self.font_width, dpi))
         if bitmap is None:
-            return TextCell(self.font_height, self.font_width, self.char_gap,
-                            self.char_gap, None)
-        return TextCell(bitmap.height, bitmap.width,
-                        self.char_gap + bitmap.gap, self.char_gap,
-                        bitmap.baseline)
+            every = self.block is not None and self.block.cuts_off
+            return TextCell(self.font_height, self.font_width,
+                            Gap(self.char_gap, self.char_gap if every else 0),
+                            Gap(self.char_gap), None)
+        gap = self.char_gap + bitmap.gap
+        return TextCell(bitmap.height, bitmap.width, Gap(gap, bitmap.gap),
+                        Gap(self.char_gap, gap), bitmap.baseline)
 
     def _matrix_code(self, default_font_path: Optional[str]) -> Optional[str]:
         """The font whose standard matrix decides one size from the other:
@@ -889,9 +939,10 @@ class TextElement(DesignElement):
         return self.placed_in(self.cell(default_font_path, dpi), run,
                               stack).line
 
-    def placed_in(self, cell: TextCell, run: int, stack: int):
+    def placed_in(self, cell: TextCell, run: int, stack: int, text=None):
         """The geometry.Placing of this field in characters of `cell`, `run`
-        by `stack` dots in its own upright frame.
+        by `stack` dots in its own upright frame, showing `text` where that is
+        not its own.
 
         Read off a 203 dpi printer, upright and at every turn. ^FO names a
         corner of a frame that holds the gap after a bitmap font's last
@@ -927,6 +978,8 @@ class TextElement(DesignElement):
             over = (cell.width - self.ends[0] + short, short)
             pen = (self.ends[0] - run, 0)
         else:
+            shown = self.text if text is None else text
+            gap = textraster.after((shown or '')[-1:], gap)
             over = (gap + short, short)
             pen = (run + gap, 0)
         return geometry.Placing(line, over, pen, bitmap, cell=cell)
@@ -1007,7 +1060,9 @@ class TextElement(DesignElement):
         if self.cell(default_font_path, dpi).baseline is not None:
             return self._bitmap_width_for(target_width, shown, dpi)
         if self.in_font0(default_font_path):
-            return self._font0_width_for(target_width, shown, font_path)
+            return self._font0_width_for(
+                target_width, shown, font_path,
+                self.cell(default_font_path, dpi).row_gap)
         if self.direction == 'V' or self.char_gap:
             from . import textraster
             pieces = textraster.clusters(shown) or [" "]
@@ -1016,7 +1071,8 @@ class TextElement(DesignElement):
                               for piece in pieces) if font_path else 0.0
                 count = max(len(piece) for piece in pieces)
             else:
-                target_width -= self.char_gap * (len(pieces) - 1)
+                target_width -= textraster.gaps(
+                    pieces, self.cell(default_font_path, dpi).row_gap)
                 natural = sum(self._measure(font_path, piece)
                               for piece in pieces) if font_path else 0.0
                 count = len(shown)
@@ -1030,8 +1086,26 @@ class TextElement(DesignElement):
             return max(1, round(target_width / max(1, len(shown))))
         return max(1, round(target_width * max(1, self.font_height) / natural))
 
+    def font_height_for(self, target_height: int,
+                        default_font_path: Optional[str] = None,
+                        text=None, dpi: int = zpl_fonts.DEFAULT_DPI) -> int:
+        """The font_height that stacks this text (^FPV) target_height dots
+        deep at the font width it has: a row each but for its spaces, which
+        are as deep as they are wide."""
+        from . import textraster
+        shown = self.text if text is None else text
+        pieces = textraster.clusters(shown) or [" "]
+        cell = self.cell(default_font_path, dpi)
+        measure, _font = textraster.measurer(
+            self.face(default_font_path), cell.height, cell.width)
+        spaces = pieces[1:].count(' ')
+        rows = len(pieces) - spaces
+        left = (target_height - (rows - 1) * cell.column_gap
+                - spaces * (measure(' ') + cell.column_gap.after_space))
+        return max(1, int(round(left / rows)))
+
     def _font0_width_for(self, target_width: int, shown: str,
-                         font_path: str) -> int:
+                         font_path: str, gap: Gap) -> int:
         """The font width whose font 0 characters, each a whole number of
         dots, come nearest `target_width` - and of those that tie, the one
         nearest where they would without the rounding."""
@@ -1039,7 +1113,7 @@ class TextElement(DesignElement):
         pieces = textraster.clusters(shown) or [" "]
         vertical = self.direction == 'V'
         if not vertical:
-            target_width -= self.char_gap * (len(pieces) - 1)
+            target_width -= textraster.gaps(pieces, gap)
 
         def run(font_width):
             measure, _font = textraster.measurer(font_path, self.font_height,
@@ -1073,8 +1147,8 @@ class TextElement(DesignElement):
             if self.direction == 'V':
                 run = bitmap.width * max(len(piece) for piece in pieces)
             else:
-                run = (len(shown) * bitmap.width + (len(pieces) - 1)
-                       * (bitmap.gap + self.char_gap))
+                run = (len(shown) * bitmap.width + textraster.gaps(
+                    pieces, Gap(bitmap.gap + self.char_gap, bitmap.gap)))
             miss = abs(run - target_width)
             if best is None or miss < best[0]:
                 best = (miss, base * times)
@@ -1098,7 +1172,8 @@ class TextElement(DesignElement):
             self.face(default_font_path), cell.height, cell.width,
             cell.row_gap)
         lines = (self.text or "").split(textraster.FORCED_BREAK)
-        widest = max((measure(line) for line in lines), default=0)
+        widest = max((textraster.line_need(line, measure, cell.row_gap)
+                      for line in lines), default=0)
         # Rounded up, not to nearest: a block a fraction of a dot narrower than
         # the line it was measured from would wrap that line immediately.
         return FieldBlock(max(1, int(widest) + 1),
@@ -1135,8 +1210,11 @@ class TextElement(DesignElement):
         from . import textraster
         wrap = (self.block if isinstance(self.block, FieldBlock)
                 else self.default_block(default_font_path, dpi))
-        cell = self.cell(default_font_path, dpi)
         unbounded = TextBlock(wrap.width, 1 << 20)
+        wrapped = copy.copy(self)
+        wrapped.block = unbounded
+        cell = wrapped.cell(default_font_path, dpi)
+        unbounded.fit_cell(cell)
         lines = textraster.wrap(textraster.join_lines(self.text),
                                 self.face(default_font_path), cell.height,
                                 cell.width, unbounded, cell.row_gap)
@@ -4438,6 +4516,7 @@ class Document:
             # A block is sized by ^FB, not by the string: its width is fixed
             # and its height follows however many lines the text wraps into.
             cell = element.cell(self.font_path, self.dpi)
+            block.fit_cell(cell)
             run, stack = textraster.block_size(
                 shown, font_path, cell.height, cell.width, block, cell.row_gap)
         elif by_character:
@@ -4476,7 +4555,7 @@ class Document:
         # as it was cannot say where its ^FT was. The point is written from
         # wherever the corner puts it, which prints what the canvas shows.
         placing = element.placed_in(element.cell(self.font_path, self.dpi),
-                                    run, stack)
+                                    run, stack, shown)
         if element.placing is not None:
             element.placing = placing
         anchor = geometry.field_anchor(element)
@@ -4611,15 +4690,15 @@ class Document:
 
     # --- a wrapped block's lines --------------------------------------------
 
-    def _block_measure(self, element):
-        """How wide a line of a wrapped text prints, in dots, in the face
-        and cell it has now."""
+    def _line_need(self, element):
+        """How wide a block has to be for a line of a wrapped text to print
+        whole, in dots, in the face and cell it has now."""
         from . import textraster
         cell = element.cell(self.font_path, self.dpi)
         measure, _font = textraster.measurer(element.face(self.font_path),
                                              cell.height, cell.width,
                                              cell.row_gap)
-        return measure
+        return lambda line: textraster.line_need(line, measure, cell.row_gap)
 
     def block_lines(self, element) -> list:
         """The lines a wrapped text breaks into now that fit its block - not
@@ -4630,18 +4709,19 @@ class Document:
             return []
         from . import textraster
         cell = element.cell(self.font_path, self.dpi)
-        measure = self._block_measure(element)
+        need = self._line_need(element)
         return [line for line in textraster.wrap(
                     self.display_text(element), element.face(self.font_path),
-                    cell.height, cell.width, block, cell.row_gap, measure)
-                if measure(line) <= block.width]
+                    cell.height, cell.width, block, cell.row_gap)
+                if need(line) <= block.width]
 
     def _widest_line(self, element, lines) -> float:
-        """How wide the widest of `lines` prints in the element's face now."""
+        """How wide a block the widest of `lines` needs in the element's face
+        now."""
         if not lines:
             return 0
-        measure = self._block_measure(element)
-        return max(measure(line) for line in lines)
+        need = self._line_need(element)
+        return max(need(line) for line in lines)
 
     def keep_breaks(self, element, lines) -> None:
         """Widen a block to the widest of the lines it broke into before, so
@@ -4730,10 +4810,11 @@ class Document:
 
         The lines break at the Wrap Width (FieldBlock.wrap_width), which
         becomes the block's limit - or at the edge of the label, should that
-        come first (wrap_room) - and the block is the widest of them, plus
-        the indent its lines start at for left and justified, so every line
-        still fits and none can take the next word, which did not fit the
-        wider width: ^FB breaks them where the canvas did. Never narrower
+        come first (wrap_room) - and the block is the widest of them, with
+        the indent it hangs by and, centred, room for the space a printer
+        centres it with (textraster.widest_line), so every line still fits
+        and none can take the next word, which did not fit the wider width:
+        ^FB breaks them where the canvas did. Never narrower
         than the font, below which a printer prints nothing of a ^FB. The
         point the lines are justified to stays where it was - their start,
         their end for right, their middle for centred - so the text does not
@@ -4759,13 +4840,20 @@ class Document:
             else self.block_place(element))))
         wrapped = block.copy()
         wrapped.width, wrapped.limit = wrap, None
-        widest = textraster.widest_line(
-            self.display_text(element), element.face(self.font_path),
-            cell.height, cell.width, wrapped, cell.row_gap)
-        width = int(math.ceil(widest))
-        if block.justification in ('L', 'J'):
-            width += max(0, block.indent)
-        width = min(wrap, max(FieldBlock.MIN_WIDTH, cell.width, width))
+        printed = (self.display_text(element), element.face(self.font_path),
+                   cell.height, cell.width)
+        widest = textraster.widest_line(*printed, wrapped, cell.row_gap)
+        width = min(wrap, max(FieldBlock.MIN_WIDTH, cell.width,
+                              int(math.ceil(widest))))
+        # A line that ends in a hyphen, or in a space before a \&, wants a
+        # little more room than it fills to break where it did
+        breaks = textraster.breaks(*printed, wrapped, cell.row_gap)
+        narrowed = wrapped.copy()
+        while width < wrap:
+            narrowed.width = width
+            if textraster.breaks(*printed, narrowed, cell.row_gap) == breaks:
+                break
+            width += 1
         if (block.justification == 'C' and before is not None
                 and (before[0] - width) % 2 and width < wrap):
             width += 1

@@ -470,16 +470,18 @@ class DesignCanvas(QWidget):
             # in a bitmap font's cells or in font 0 - is rasterised at its
             # printed size, so nothing further is scaled here.
             shown = self.document.display_text(element)
+            cell = element.cell(self.document.font_path, self.document.dpi)
             if not font_path:
                 laid = None
             elif block is not None:
                 laid = to_qimage(textraster.raster_block(
                     shown, font_path, element.font_height, element.font_width,
-                    block, ink, element.char_gap))
+                    block, ink, cell.row_gap))
             else:
                 laid = to_qimage(textraster.raster_directed(
                     shown, font_path, element.font_height, element.font_width,
-                    element.direction, element.char_gap, ink))
+                    element.direction,
+                    cell.spacing(element.direction), ink))
             if laid is not None:
                 painter.drawImage(QPointF(0, -textraster.headroom(
                     element.font_height)), laid)
@@ -541,18 +543,20 @@ class DesignCanvas(QWidget):
                                    block.depth(len(marked), step)),
                             Qt.IntersectClip)
         for row, (line, last) in enumerate(marked):
-            for piece, x in textraster.placements(line, measure, block, last):
+            top = block.row_top(cell.height, row)
+            for piece, x in textraster.placements(line, measure, block,
+                                                  last, gap):
                 if gap:
                     # A gap goes between the characters, so they are placed
                     # one at a time rather than stretched apart.
                     places, _size, _ends = textraster.layout(
                         piece, measure, 'H', gap, cell.height)
                     self._draw_cells(painter, metrics, places, measure, x,
-                                     row * step, baseline)
+                                     top, baseline)
                     continue
                 drawn = metrics.horizontalAdvance(piece) or 1.0
                 painter.save()
-                painter.translate(x, row * step + baseline)
+                painter.translate(x, top + baseline)
                 painter.scale(max(1.0, measure(piece)) / drawn, 1.0)
                 painter.drawText(QPointF(0, 0), piece)
                 painter.restore()

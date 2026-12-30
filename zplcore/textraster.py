@@ -8,7 +8,9 @@ printer honours. Both frontends blit the result; only the wrapping into a
 toolkit image differs.
 """
 
+import dataclasses
 import unicodedata
+from typing import NamedTuple
 
 from PIL import (Image as PILImage, ImageDraw as PILImageDraw,
                  ImageFont as PILImageFont)
@@ -137,6 +139,17 @@ def clusters(text):
     return pieces
 
 
+def after(piece, gap) -> int:
+    """The dots that follow `piece`: a model.Gap has its own for a space, and
+    a plain number goes after every character alike."""
+    return getattr(gap, 'after_space', gap) if piece == ' ' else int(gap)
+
+
+def gaps(pieces, gap) -> int:
+    """The dots `gap` adds between these characters."""
+    return sum(after(piece, gap) for piece in pieces[:-1])
+
+
 def layout(text, measure, direction='H', gap=0, font_height=0):
     """Where ^FP puts each character of a one-line field.
 
@@ -145,39 +158,57 @@ def layout(text, measure, direction='H', gap=0, font_height=0):
     the advances of the first and last characters, which is what a reversed
     field's origin is measured by (geometry.field_anchor).
 
-    H runs the characters left to right with `gap` extra dots between them;
-    R runs the same row right to left, the first character at the right end;
-    V stacks them top to bottom, one to a row of font_height + gap, each
-    centred on a column as wide as the widest. Arithmetic over `measure`
+    H runs the characters left to right with `gap` extra dots after each;
+    R runs right to left from the first character at the right end, each with
+    its gap to the right of it still; V stacks them top to bottom, one to a
+    row of font_height + gap, each centred on a column as wide as the widest -
+    except that a space, unless it comes first, goes down only by its own
+    width and gap, as a printer had it. Arithmetic over `measure`
     alone, so the fixed-width estimate lays out the same way a real face does
     and every drawing path reads the one answer - as placements() is for a
     block.
     """
     pieces = clusters(text)
     advances = [measure(piece) for piece in pieces]
-    gap = max(0, int(gap or 0))
+    gap = 0 if gap is None else gap
     height = max(1, int(font_height))
     ends = ((int(round(advances[0])), int(round(advances[-1])))
             if pieces else (0, 0))
 
     if direction == 'V':
         column = max(advances, default=0.0)
-        places = [(piece, (column - advance) / 2, row * (height + gap))
-                  for row, (piece, advance) in enumerate(zip(pieces, advances))]
-        rows = max(1, len(pieces))
-        return (places, (max(1, int(round(column))),
-                         rows * height + (rows - 1) * gap), ends)
+        places = []
+        y = 0.0
+        for piece, advance in zip(pieces, advances):
+            places.append((piece, (column - advance) / 2, y))
+            y += (advance + after(piece, gap) if piece == ' ' and y
+                  else height + int(gap))
+        stack = y - int(gap) if pieces else height
+        return places, (max(1, int(round(column))),
+                        max(1, int(round(stack)))), ends
 
     places = []
     x = 0.0
     for piece, advance in zip(pieces, advances):
         places.append((piece, x, 0))
-        x += advance + gap
-    run = x - gap if pieces else 0.0
+        x += advance + after(piece, gap)
+    # The gap at the right end of the row is not part of the field's box
+    run = (x - after(pieces[0 if direction == 'R' else -1], gap)
+           if pieces else 0.0)
     if direction == 'R':
-        places = [(piece, run - px - advance, 0)
+        places = [(piece, x - px - advance - after(piece, gap), 0)
                   for (piece, px, _y), advance in zip(places, advances)]
     return places, (max(1, int(round(run))), height), ends
+
+
+# The hyphen font 0 breaks a long word with, which it has as this character:
+# a third the width of its own -
+SOFT_HYPHEN = '\u00ad'
+
+
+def _glyph(piece):
+    """The character a face draws for `piece`: few draw a soft hyphen."""
+    return piece.replace(SOFT_HYPHEN, '-')
 
 
 def raster_directed(text, font_path, font_height, font_width, direction,
@@ -203,7 +234,7 @@ def raster_directed(text, font_path, font_height, font_width, direction,
     key = None
     if measure is None:
         key = (text, font_path, zpl_fonts.em_size(font_path, height), ink,
-               int(font_width), direction, gap, baseline)
+               int(font_width), direction, gap, after(' ', gap), baseline)
         hit = _cache.get(key)
         if hit is not None:
             return hit
@@ -229,7 +260,7 @@ def raster_directed(text, font_path, font_height, font_width, direction,
     # Font 0's cells are the printer's own widths for letters another face
     # draws, so there each letter is fitted to its cell by itself, as far as
     # MOST_STRETCH.
-    naturals = [advance(probe, piece, font) for piece, _x, _y in places]
+    naturals = [advance(probe, _glyph(piece), font) for piece, _x, _y in places]
     cells = [measure(piece) for piece, _x, _y in places]
     overall = (sum(cells) / sum(naturals) if sum(naturals) > 0
                else max(1, int(font_width)) / height)
@@ -239,6 +270,7 @@ def raster_directed(text, font_path, font_height, font_width, direction,
         squeeze = (min(cell / natural, most)
                    if fitted and natural > 0 and cell > 0 else overall)
         x += (cell - natural * squeeze) / 2
+        piece = _glyph(piece)
         box = font.getbbox(piece, anchor='ls')
         glyph = PILImage.new('RGBA', (max(1, max(box[2], int(natural)))
                                       + 2 * MARGIN,
@@ -313,7 +345,7 @@ def measurer(font_path, font_height, font_width, gap=0):
     character measures the same with a gap as without.
     """
     height = max(1, int(font_height))
-    gap = max(0, int(gap or 0))
+    gap = 0 if gap is None else gap
     font = None
     if font_path:
         try:
@@ -325,8 +357,8 @@ def measurer(font_path, font_height, font_width, gap=0):
             return lambda text: len(text) * max(1, int(font_width)), None
 
         def fixed(text):
-            gaps = max(0, len(clusters(text)) - 1)
-            return len(text or "") * max(1, int(font_width)) + gap * gaps
+            return (len(text or "") * max(1, int(font_width))
+                    + gaps(clusters(text), gap))
         return fixed, None
 
     draw = PILImageDraw.Draw(PILImage.new('RGBA', (1, 1)))
@@ -341,8 +373,8 @@ def measurer(font_path, font_height, font_width, gap=0):
                     else int(round(advance(draw, char, font) * scale)))
 
         def printed(text):
-            gaps = gap * max(0, len(clusters(text)) - 1) if gap else 0
-            return sum(width(char) for char in text or "") + gaps
+            return (sum(width(char) for char in text or "")
+                    + (gaps(clusters(text), gap) if gap else 0))
         return printed, font
 
     def measure(text):
@@ -350,7 +382,7 @@ def measurer(font_path, font_height, font_width, gap=0):
             return advance(draw, text, font) * scale
         pieces = clusters(text)
         return (sum(advance(draw, piece, font) for piece in pieces) * scale
-                + gap * max(0, len(pieces) - 1))
+                + gaps(pieces, gap))
 
     return measure, font
 
@@ -375,21 +407,44 @@ def cell_baseline(cell) -> int:
             else baseline_offset(cell.height))
 
 
+@dataclasses.dataclass(frozen=True)
+class Ending:
+    """How a line of a block came to end, and to begin: what placing it
+    needs. True where the line ends its paragraph."""
+    last: bool = False
+    # Ended at a \& with no space before it, or in the middle of a word: any
+    # other line has the space it broke at after it, which a printer counts
+    # when it centres one
+    closed: bool = False
+    # Carries on the line above, so ^FB's indent moves it along
+    hangs: bool = False
+    # In the middle of a word too long for the block
+    split: bool = False
+
+    def __bool__(self):
+        return self.last
+
+
+def line_need(line, measure, gap=0) -> float:
+    """The block a line needs to print unbroken. A printer counts the gap
+    after its last character - a bitmap font's, or ^FP's - with the others."""
+    return measure(line) + (after(line[-1], gap) if line else 0)
+
+
 def wrap_marked(text, font_path, font_height, font_width, block, gap=0,
                 measure=None):
-    """(line, ends_a_paragraph) for each line `text` breaks into in `block`.
+    """(line, Ending) for each line `text` breaks into in `block`.
 
     Greedy, like the printer: words are added until the next one would not
-    fit. A single word too long for the block is left on its own line - or,
-    in a ^TB, broken where it runs out of room, as a printer broke one - and
-    lines past the block's limit are dropped - the printer discards them
-    too, instead of overflowing the block. The block says where a line may
+    fit. A word too long for any line of the block is broken where it runs out
+    of room, by a ^FB with a hyphen. Lines past the block's limit are dropped
+    from a ^TB, and in a ^FB print over its last one. The block says where a line may
     break, what its data prints as, whether \\& breaks it and how many lines
     it holds: ^FB and ^TB differ in each (model.TextBlock).
 
-    The flag is what justification needs: a line that ends a paragraph is
-    short because the text ran out, not because the next word would not fit,
-    so stretching it to both edges would be wrong.
+    The Ending is true for a line that ends a paragraph, which justification
+    needs: such a line is short because the text ran out, not because the next
+    word would not fit, so stretching it to both edges would be wrong.
 
     `gap` is ^FP's, which widens every line by its characters' gaps and so
     wraps it sooner. `measure` is the metrics to wrap by when they are not
@@ -397,73 +452,236 @@ def wrap_marked(text, font_path, font_height, font_width, block, gap=0,
     """
     if measure is None:
         measure, _font = measurer(font_path, font_height, font_width, gap)
-    marked = _wrap_unlimited(text, measure, block)
-    kept = marked[:block.line_limit(pitch(font_height, block))]
-    if kept:
-        # Whatever survives the truncation ends the text as printed, so it is
-        # not stretched either.
-        kept[-1] = (kept[-1][0], True)
-    return kept
+    marked = _wrap_unlimited(text, measure, block, gap, _hyphen(font_path))
+    most = block.line_limit(pitch(font_height, block))
+    if len(marked) <= most or not block.overprints:
+        return marked[:most]
+    # The rest print on the last line there is room for (row_top), none of
+    # them justified
+    return marked[:most - 1] + [
+        (line, dataclasses.replace(ending, last=True))
+        for line, ending in marked[most - 1:]]
 
 
-def _wrap_unlimited(text, measure, block):
+def _hyphen(font_path) -> str:
+    """The hyphen a printer breaks a long word with: font 0 has one a third
+    the width of its own -, and a bitmap font the same one."""
+    return (SOFT_HYPHEN if isinstance(font_path, zpl_fonts.ResidentFace)
+            else '-')
+
+
+def _wrap_unlimited(text, measure, block, gap=0, hyphen='-'):
     """wrap_marked's lines before the block's limit drops any of them."""
-    marked = []
     printed = block.printed(text or "")
-    paragraphs = (printed.split(FORCED_BREAK) if block.forced_breaks
-                  else [printed])
-    for paragraph in paragraphs:
-        words = block.words(paragraph)
-        if not words:
-            marked.append(("", True))
-            continue
-        current = None
-        for word in words:
-            if current is None and not word:
-                continue                # a space where a line broke
-            candidate = word if current is None else f"{current} {word}"
-            if measure(candidate) <= block.width:
-                current = candidate
-                continue
-            if current is not None:
-                # the spaces the line broke at go with the break
-                marked.append((current.rstrip(' '), False))
-            current = word or None
-            if block.breaks_words and current:
-                while measure(current) > block.width:
-                    piece = _longest_fit(current, measure, block.width)
-                    marked.append((piece, False))
-                    current = current[len(piece):]
-        marked.append(((current or "").rstrip(' '), True))
+    if block.breaks_words:
+        lines = _wrap_text_block(block.words(printed), measure, block.width,
+                                 gap)
+        return [(line, Ending(row == len(lines) - 1, split, row > 0, split))
+                for row, (line, split) in enumerate(lines)]
+    laid = []
+    paragraphs = [block.words(part) for part in printed.split(FORCED_BREAK)]
+    while paragraphs:
+        words = paragraphs.pop(0)
+        part = _wrap_field_block(words, measure, block, gap, hyphen)
+        while part.broken and paragraphs:
+            # A \& straight after a word that took a hyphen prints as a space
+            words = words + paragraphs.pop(0)
+            part = _wrap_field_block(words, measure, block, gap, hyphen)
+        laid.append((part, words[-1] != ''))
+    marked = []
+    for number, (part, solid) in enumerate(laid):
+        lines = part.lines
+        returned = number < len(laid) - 1
+        closed = returned and solid
+        # A last word that did not fit and has its \& straight after it stands
+        # on a line of its own, as one the \& started: with no indent, and
+        # the line it did not fit on not justified
+        alone = closed and part.pushed
+        # Full to the edge with the space after it, it ends as any other line
+        full = part.full and not closed
+        for row, (line, split) in enumerate(lines):
+            left = len(lines) - 1 - row
+            marked.append((line, Ending(
+                left <= alone and not (full and not left),
+                split or closed and not left,
+                row > 0 and not (alone and not left), split)))
+        if full and returned:
+            # ... and the \& then ends the empty one after it
+            marked.append(('', Ending(True)))
     return marked
+
+
+def _wrap_text_block(words, measure, width, gap):
+    """One paragraph of a ^TB as (line, whether it broke a word)."""
+    lines = []
+    current = None
+    for word in words:
+        if current is None and not word:
+            continue                # a space where a line broke
+        candidate = word if current is None else f"{current} {word}"
+        if line_need(candidate, measure, gap) <= width:
+            current = candidate
+            continue
+        if current is not None:
+            # the spaces the line broke at go with the break
+            lines.append((current.rstrip(' '), False))
+        current = word or None
+        while current and line_need(current, measure, gap) > width:
+            piece = _longest_fit(current, measure, width - gap)
+            lines.append((piece, True))
+            current = current[len(piece):]
+    lines.append(((current or "").rstrip(' '), False))
+    return lines
+
+
+class _Paragraph(NamedTuple):
+    """A paragraph of a ^FB, wrapped."""
+    lines: list         # (line, whether it broke a word) for each
+    broken: bool        # whether it ends in what is left of a broken word
+    pushed: bool        # whether its last line is a word the last had no room
+                        # for, though it had for the space before it
+    full: bool          # whether the space after it reaches the block's edge
+
+
+def _wrap_field_block(words, measure, block, gap, hyphen) -> _Paragraph:
+    """One paragraph of a ^FB in lines, as a printer broke them.
+
+    One space is lost where a line breaks, and any more stay with it if there
+    is room for all of them. A line that carries on another has the indent
+    less to print in. A word longer than the block starts where the line has
+    got to, a hyphen after as much of it as leaves a dot to spare, rather than
+    on a line of its own, and what is left of it goes on breaking until there
+    is room for a hyphen after that too, though none prints there. A word that
+    fits the block but not beside its indent is only broken after another
+    was, or on a line the space before it started: otherwise the rest of the
+    paragraph runs on after it, past the edge.
+    """
+    lines = []
+    current = None
+    broken = split = pushed = overruns = False
+    spaces = 0
+    indent = max(0, block.indent)
+
+    def need(line):
+        return line_need(line, measure, gap)
+
+    def room():
+        return block.width - (indent if lines else 0)
+
+    def ended():
+        """The line so far, with the spaces after it that stay with it"""
+        whole = current + ' ' * spaces
+        return whole[:-1] if spaces and need(whole) <= room() else current
+
+    def full():
+        """Whether the line ends at the spaces after it, whatever follows:
+        there has to be room for one more than there are, or for the one"""
+        return (not overruns and need(
+            current + ' ' * (spaces + (spaces != 1))) >= room())
+
+    for number, word in enumerate(words):
+        spaces += number > 0
+        if not word:
+            continue                # a space more
+        if current is None:
+            spaces = 0              # which a paragraph does not start with
+        start = '' if current is None else current + ' ' * spaces
+        broken = pushed = False
+        if overruns or need(start + word) <= room():
+            current, spaces = start + word, 0
+            continue
+        if start and full():
+            lines.append((ended(), False))
+            start = ''
+        elif start and (need(word) <= block.width - indent
+                        or need(word) <= block.width and not split):
+            overruns = need(word) > block.width - indent
+            pushed = True
+            lines.append((ended(), False))
+            current, spaces = word, 0
+            continue
+        while (need(start + word + hyphen) >= room() if broken
+               else need(start + word) > room()):
+            pieces = clusters(word)
+            count = 0
+            while (count < len(pieces) - 1
+                   and need(start + ''.join(pieces[:count + 1]) + hyphen)
+                   < room()):
+                count += 1
+            if not count and start:
+                # Not so much as a letter of it: the line ends before it
+                lines.append((ended(), False))
+            else:
+                if len(pieces) == 1:
+                    break           # one character, wider than the block
+                # At least a letter to a line, and a hyphen if that fits
+                count = max(1, count)
+                piece = start + ''.join(pieces[:count])
+                lines.append((piece + hyphen if need(piece + hyphen) <= room()
+                              else piece, True))
+                word = ''.join(pieces[count:])
+                broken = split = True
+            start = ''
+        current, spaces = start + word, 0
+    if current is None:
+        return _Paragraph([("", False)], False, False, False)
+    filled = full()
+    lines.append((ended(), False))
+    return _Paragraph(lines, broken and not spaces, pushed, filled)
 
 
 def fits_block(text, font_path, font_height, font_width, block, depth,
                gap=0) -> bool:
-    """Whether every line of `text` prints inside `block`, nothing dropped
-    and nothing past its sides, `depth` dots down it.
+    """Whether every line of `text` prints inside `block`, nothing dropped,
+    nothing past its sides and no word broken, `depth` dots down it.
 
     How much depth the lines need is the block's to say (model.FieldBlock
-    .needs). A ^FB keeps a word too long for it whole, so a line can run
-    past its width as well as past its foot.
+    .needs). A ^FB breaks a word too long for it with a hyphen, which prints
+    but is not what was typed, so it does not count as holding it.
     """
     measure, _font = measurer(font_path, font_height, font_width, gap)
-    lines = _wrap_unlimited(text, measure, block)
-    if any(measure(line) > block.width for line, _last in lines):
+    lines = _wrap_unlimited(text, measure, block, gap, _hyphen(font_path))
+    if any(line_need(line, measure, gap)
+           + (max(0, block.indent) if ending.hangs else 0) > block.width
+           or ending.split and not block.breaks_words
+           for line, ending in lines):
         return False
     return block.needs(len(lines), pitch(font_height, block),
                        font_height) <= depth
 
 
+def breaks(text, font_path, font_height, font_width, block, gap=0) -> list:
+    """Every line `text` breaks into in `block` and whether it hangs by the
+    indent, however many the block has room for: what is the same for two
+    widths it reads the same in."""
+    measure, _font = measurer(font_path, font_height, font_width, gap)
+    return [(line, ending.hangs) for line, ending in _wrap_unlimited(
+        text, measure, block, gap, _hyphen(font_path))]
+
+
 def widest_line(text, font_path, font_height, font_width, block,
                 gap=0) -> float:
-    """How wide the widest line `text` breaks into inside `block` prints, in
-    dots, 0 for no text: every line, those past the block's limit and a word
-    a ^FB keeps whole past its edge included, so a block narrowed to it
-    breaks every line where this one does (model.Document.hug_block)."""
+    """The narrowest `block` can be with every line `text` breaks into in it
+    still breaking there and lying where it does against the others, in dots,
+    0 for no text: every line counted, those past the block's limit too
+    (model.Document.hug_block).
+
+    That is the widest line, with the indent it hangs by - and, centred, more
+    than the space after it, which a printer only counts where there is room
+    for it to spare."""
     measure, _font = measurer(font_path, font_height, font_width, gap)
-    return max((measure(line) for line, _last
-                in _wrap_unlimited(text, measure, block)), default=0)
+    widest = 0
+    for line, ending in _wrap_unlimited(text, measure, block, gap,
+                                        _hyphen(font_path)):
+        if not line:
+            continue
+        need = line_need(line, measure, gap)
+        if ending.hangs:
+            need += max(0, block.indent)
+        if block.justification == 'C' and not ending.closed:
+            need += line_need(' ', measure, gap) + 1
+        widest = max(widest, need)
+    return widest
 
 
 def _longest_fit(word, measure, width):
@@ -482,7 +700,7 @@ def _longest_fit(word, measure, width):
 def wrap(text, font_path, font_height, font_width, block, gap=0,
          measure=None):
     """The lines `text` breaks into inside `block`."""
-    return [line for line, _last in
+    return [line for line, _ending in
             wrap_marked(text, font_path, font_height, font_width, block, gap,
                         measure)]
 
@@ -532,14 +750,15 @@ def raster_block(text, font_path, font_height, font_width, block,
     for row, (line, last) in enumerate(marked):
         if not line:
             continue
-        for piece, x in placements(line, measure, block, last):
+        top = block.row_top(font_height, row)
+        for piece, x in placements(line, measure, block, last, gap):
             if gap or resident:
                 spaced = raster_directed(piece, font_path, font_height,
                                          font_width, 'H', gap, ink,
                                          None if resident else measure,
                                          baseline)
                 if spaced is not None:
-                    image.alpha_composite(spaced, (x, row * step))
+                    image.alpha_composite(spaced, (x, top))
                 continue
             drawn = raster(piece, font_path, max(1, int(font_height)), ink)
             if drawn is None:
@@ -549,42 +768,48 @@ def raster_block(text, font_path, font_height, font_width, block,
                 (max(1, int(round(printed + 2 * MARGIN * max(1, int(font_width))
                                   / max(1, int(font_height))))), drawn.height),
                 PILImage.LANCZOS)
-            image.alpha_composite(squeezed, (x, row * step))
+            image.alpha_composite(squeezed, (x, top))
     return image
 
 
-def placements(line, measure, block, last):
+def placements(line, measure, block, last, gap=0):
     """(piece, x) pairs placing one line inside the block, x in dots.
 
     One piece for the ordinary justifications. For `J` the line is placed word
-    by word, with the slack shared out among the gaps so it meets both edges -
-    which is the whole of justified text, and cannot be expressed as a single
-    starting x. The line that ends a paragraph is placed like a left-aligned
-    one, as the printer leaves it.
+    by word, with the slack shared out among the spaces so it meets both edges
+    - which is the whole of justified text, and cannot be expressed as a
+    single starting x. The odd dots go to the first of them, and the line that
+    ends a paragraph is placed like a left-aligned one, as a printer does.
+
+    `last` is the line's Ending, or only whether it ends a paragraph; `gap`
+    the one between the characters, which a printer counts after the last of
+    a line, or of a word, as well.
     """
-    width = int(round(measure(line)))
-    if block.justification != 'J' or last:
-        return [(line, _justified_x(width, block))]
-
-    words = line.split()
-    widths = [measure(word) for word in words]
-    slack = block.width - sum(widths)
-    if len(words) < 2 or slack < 0:
-        return [(line, _justified_x(width, block))]
-
-    gap = slack / (len(words) - 1)
-    places = []
-    x = 0.0
-    for word, advance in zip(words, widths):
-        places.append((word, int(round(x))))
-        x += advance + gap
-    return places
-
-
-def _justified_x(line_width, block):
-    """Where a line of `line_width` dots starts inside the block."""
+    hang = max(0, block.indent) if getattr(last, 'hangs', False) else 0
+    room = block.width - hang
+    run = int(round(line_need(line, measure, gap)))
+    if block.justification == 'J' and not last:
+        words = line.split(' ')
+        widths = [int(round(line_need(word, measure, gap))) for word in words]
+        slack = room - sum(widths)
+        if len(words) > 1 and slack >= 0:
+            each, odd = divmod(slack, len(words) - 1)
+            places = []
+            x = hang
+            for number, (word, advance) in enumerate(zip(words, widths)):
+                if word:
+                    places.append((word, x))
+                x += advance + each + (number < odd)
+            return places
     if block.justification == 'C':
-        return max(0, (block.width - line_width) // 2)
+        # Centred with the space it broke at, where there is room to spare for
+        # one: only a line ended by \& has none, the manual's way to centre
+        # the last
+        space = (0 if getattr(last, 'closed', True)
+                 else int(round(line_need(' ', measure, gap))))
+        if run + space >= room and not line.endswith(' '):
+            space = 0
+        return [(line, hang + max(0, (room - run - space) // 2))]
     if block.justification == 'R':
-        return max(0, block.width - line_width)
-    return max(0, block.indent)
+        return [(line, max(0, block.width - run))]
+    return [(line, hang)]

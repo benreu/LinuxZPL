@@ -481,6 +481,7 @@ class ZPLRenderer:
         # DejaVu Sans, which draws a field with no face, instead broke a
         # font-less block's lines somewhere the canvas did not.
         cell = element.cell(self.custom_font_path, self.dpi)
+        block.fit_cell(cell)
         measure, _font = textraster.measurer(
             element.face(self.custom_font_path),
             cell.height, cell.width, cell.row_gap)
@@ -500,23 +501,24 @@ class ZPLRenderer:
         # the lines still go where they belong. There is no panel here to
         # double as a mask, so one is built by hand, per line.
         font = self._get_font(cell.height, font_path)
-        step = textraster.pitch(cell.height, block)
-        for row, line in enumerate(textraster.wrap(
-                text, font_path, cell.height, cell.width, block,
-                cell.row_gap, measure)):
-            y = self.current_y + row * step
-            if self.current_reverse:
-                box = self.draw.textbbox((0, 0), line, font=font)
-                w = max(1, box[2] - box[0])
-                h = max(1, box[3] - box[1])
-                mask = Image.new('L', (w, h), 0)
-                ImageDraw.Draw(mask).text((-box[0], -box[1]), line,
-                                          fill=255, font=font)
-                self._invert_under(mask, (self._left(block.width) + block.indent
-                                          + box[0], y + box[1]))
-            else:
-                self.draw.text((self._left(block.width) + block.indent, y),
-                               line, fill='black', font=font)
+        marked = textraster.wrap_marked(
+            text, font_path, cell.height, cell.width, block, cell.row_gap,
+            measure)
+        for row, (line, ending) in enumerate(marked):
+            top = self.current_y + block.row_top(cell.height, row)
+            for piece, x in textraster.placements(line, measure, block,
+                                                  ending, cell.row_gap):
+                left = self._left(block.width) + x
+                if self.current_reverse:
+                    box = self.draw.textbbox((0, 0), piece, font=font)
+                    w = max(1, box[2] - box[0])
+                    h = max(1, box[3] - box[1])
+                    mask = Image.new('L', (w, h), 0)
+                    ImageDraw.Draw(mask).text((-box[0], -box[1]), piece,
+                                              fill=255, font=font)
+                    self._invert_under(mask, (left + box[0], top + box[1]))
+                else:
+                    self.draw.text((left, top), piece, fill='black', font=font)
 
     def _render_frame(self, command: str, params: str):
         """Draw a ^GB box, or a ^GC circle, through the same element the
