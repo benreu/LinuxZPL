@@ -676,7 +676,7 @@ else, so a symbology that is not bars and spaces needs nothing from them.
 | `start_char`, `stop_char` | `A` - which of Codabar's four start and stop characters, a pair a reader can be told to expect |
 | `quality_dm` | `0` - `^BX`'s quality level. Only ECC 200 is drawn, whichever is asked for |
 | `columns`, `rows` | `0` - force `^BX` up to at least this size, so a row of symbols comes out uniform. Data that will not fit the forced size draws nothing |
-| `format_id`, `escape_char`, `aspect` | `6`, `_`, `1` - `^BX`'s format ID (carried; it applies to the quality levels that are not drawn), the character that introduces an escape sequence in the field data, and square or rectangular |
+| `format_id`, `escape_char`, `aspect` | `6`, empty, `1` - `^BX`'s format ID (carried; it applies to the quality levels that are not drawn), the character that introduces an escape sequence in the field data, and square or rectangular. The manual's default for the second is `_`, but a ZT410 printed `_1ABC`, `__AB` and `_d065B` as they stand under a `^BX` that named none, and read them as escapes under one that named `_` |
 | `security` | `0` - `^B7`'s error correction, 0 to 8. Level 0 detects errors without correcting any; each level up roughly doubles the codewords spent |
 | `truncate` | `N` - drop `^B7`'s right row indicator and stop pattern, about a fifth narrower and worth having only where the label will not be damaged |
 | `micro_mode` | `0` - which of MicroPDF417's 34 sizes `^BF` asks for, by the manual's Table 10: one to four columns, four to 44 rows, each with its own error correction. The mode fixes the size; data that does not fit it draws nothing |
@@ -4454,7 +4454,7 @@ rather than requirements:
 - **`^BX`'s structured append and code page escapes are read and dropped.**
   `_2` and `_5NNN` change what a reader reports rather than what is drawn,
   and neither is simulated. `_1` to `_3`, `__`, `_dNNN` and the `_X` control
-  shifts are all honoured.
+  shifts are all honoured, in a field whose `^BX` names the `_`.
 - **The USPS Intelligent Mail barcode's bars come from reportlab.** The
   conversion from twenty digits of tracking and up to eleven of routing to
   sixty-five four-state bars is a 102-bit integer, an eleven-bit cyclic
