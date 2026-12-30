@@ -92,10 +92,11 @@
       </item>
       <item>
         <title><gui>Module Width</gui></title>
-        <p>The width of the narrowest bar, in dots, 1 to 20. Everything else
+        <p>The width of the narrowest bar, in dots, 1 to 100. Everything else
         in the symbol is a multiple of it. QR Code and Aztec Code call it
-        <gui>Magnification</gui> and Data Matrix <gui>Module Size</gui>: the
-        size of each square. MaxiCode has none.</p>
+        <gui>Magnification</gui>, 1 to 10, which is as big as a printer draws
+        them, and Data Matrix <gui>Module Size</gui>: the size of each square.
+        MaxiCode has none.</p>
       </item>
       <item>
         <title><gui>Ratio</gui></title>
