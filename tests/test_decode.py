@@ -414,7 +414,9 @@ for name, value in (("upper case", "ZEBRA TECHNOLOGIES"),
                     ("a URL", "https://example.com/a?b=1"),
                     ("an accent among digits", "123\u00e9456"),
                     ("accents after punctuation", "(((:::\u00e9\u00e9 No 7"),
-                    ("more bytes than a short run counts", "\u00e9" * 40 + "7"),
+                    # \u00ff keeps zxing from taking two \u00e9 for one kanji
+                    ("more bytes than a short run counts",
+                     "\u00e9\u00ff" * 20 + "7"),
                     ("switches too close to be worth making", "9cA3b!!)#@1+/")):
     reads(f"^B0 encodes {name}",
           f"^XA^PW700^LL500^FO60,60^B0N,5^FD{value}^FS^XZ", value, 'Aztec')
