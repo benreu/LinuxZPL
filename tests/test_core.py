@@ -41,6 +41,14 @@ FONT = zpl_fonts.file_for_family('DejaVu Sans') or '/usr/share/fonts/truetype/de
 STANDIN = zpl_fonts.resident_face('0')
 NIMBUS = bool(STANDIN) and STANDIN.endswith('NimbusSansNarrow-Bold.otf')
 
+# Both toolkits should get the same crisp icons, even without an SVG loader.
+icons = [QImage(path) for path in workflow.window_icons()]
+check("window icons include taskbar and high-resolution sizes",
+      {16, 24, 32, 48, 128}.issubset({icon.width() for icon in icons}))
+check("window icons are square with transparent corners",
+      all(icon.width() == icon.height() and icon.hasAlphaChannel()
+          and icon.pixelColor(0, 0).alpha() == 0 for icon in icons))
+
 # --- derived text width -----------------------------------------------------
 narrow = TextElement(0, 0, 'IIII'); narrow.font_path = FONT
 wide   = TextElement(0, 0, 'WWWW'); wide.font_path = FONT
