@@ -39,7 +39,9 @@ through the image's white areas. Anything a port draws as opaque on screen
 misrepresents the output. That goes for a bar code too: a rule or a frame's
 edge under one prints through it, dot for dot on a ZT410 whichever came first,
 and over solid black there is no bar code left. The canvases and the preview
-used to paint white behind one, which hid the reason it would not scan.
+used to paint white behind one, which hid the reason it would not scan. It goes
+for a graphic recalled by `^XG`, `^IM` or `^IL` as much as for one in a `^GF`:
+the preview used to draw all four opaque, and the canvases the recalled ones.
 
 **The canvas shows the printed result, not the source material.** Images are
 displayed as the 1-bit dithered bitmap the printer receives; text is displayed
@@ -4712,8 +4714,8 @@ rather than requirements:
   widens every line of the block.
 - **`^FR` inverts whatever is already on the label under the field's own ink
   shape — glyph outlines, bar rectangles, the frame's, circle's or ellipse's own
-  border or fill, a diagonal line's run, a graphic symbol's strokes —
-  and touches nothing outside it, confirmed against a real printer.**
+  border or fill, a diagonal line's run, a graphic symbol's strokes, an
+  image's black dots — and touches nothing outside it, confirmed against a real printer.**
   Inverting blank (white) label gives black, so a reversed field with
   nothing already printed under it prints its own ink normally, the same as
   an unreversed field; only where it overlaps something already filled in
