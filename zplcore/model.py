@@ -1902,8 +1902,7 @@ class BarcodeElement(DesignElement):
                 value += code128.ucc_check_digit(value)
             return i2of5.normalize(value)
         if symbology == 'databar':
-            return databar.normalize(value, databar.TYPES.get(
-                self.databar_type, 'omnidirectional'))
+            return databar.normalize(value, databar.kind(self.databar_type))
         if symbology in symbologies.POSTAL:
             return postal.normalize(self._raw_value(), self._postal_kind())
         if symbology == 'logmars':
@@ -2161,8 +2160,7 @@ class BarcodeElement(DesignElement):
         if symbology in ('industrial2of5', 'standard2of5'):
             return self._ratio_scaled(twoof5.encode(raw, symbology))
         if symbology == 'databar':
-            return databar.encode(raw, databar.TYPES.get(self.databar_type,
-                                                         'omnidirectional'))
+            return databar.encode(raw, databar.kind(self.databar_type))
 
         if symbology == 'code128':
             return code128.encode(raw, self.mode, self.check_digit)
@@ -2205,7 +2203,11 @@ class BarcodeElement(DesignElement):
         if kind == 'linear':
             # A symbol that could not be built keeps a footprint, so the
             # element stays somewhere the user can select it and read why.
-            modules = sum(payload) or symbologies.PLACEHOLDER_MODULES
+            modules = sum(payload) or self._placeholder_modules()
+            if self.symbology == 'databar':
+                fixed = databar.height(self.databar_type, self.separator)
+                return ((modules + 2 * self.quiet_modules()) * module,
+                        fixed * module if fixed else self.bar_height)
             return (int(modules * module), max(1, self.bar_height))
         if kind == 'grid':
             # A symbol that could not be built keeps the footprint of the
@@ -2254,6 +2256,22 @@ class BarcodeElement(DesignElement):
             # exactly the ground it will take up once it can.
             return maxicode.size(self.dpi)
         raise ValueError(f"unknown symbol kind {kind!r}")
+
+    def quiet_modules(self) -> int:
+        """Blank modules inside the box at either end of the bars: what a
+        printer keeps beside a ^BR's UPC, EAN or GS1-128. Every other symbol's
+        box is its ink."""
+        if self.symbology != 'databar':
+            return 0
+        return databar.QUIET.get(databar.kind(self.databar_type), 0)
+
+    def _placeholder_modules(self) -> int:
+        """How many modules wide a one-dimensional symbol that could not be
+        built is taken to be."""
+        if self.symbology == 'databar':
+            return databar.WIDTH.get(databar.kind(self.databar_type),
+                                     symbologies.PLACEHOLDER_MODULES)
+        return symbologies.PLACEHOLDER_MODULES
 
     def printed_width(self) -> int:
         """The symbol, end to end, in dots.
@@ -2481,12 +2499,19 @@ class BarcodeElement(DesignElement):
             # printer ignores it for any other symbology, so one switched to
             # another is placed where its box already is.
             self.origins = None
+        if self.symbology == 'databar':
+            # ^BR's height is a number of modules, not of dots
+            self.bar_height = self._modules_high() * max(1, self.module_width)
         if self.origins:
             self._sync_series_box()
             return
         run, stack = self.symbol_size()
         stack += self.text_height()
         self.width, self.height = (stack, run) if self.rotated() else (run, stack)
+
+    def _modules_high(self) -> int:
+        """The bars' height in modules, which is how ^BR gives it."""
+        return max(1, round(self.bar_height / max(1, self.module_width)))
 
     def _sync_series_box(self) -> None:
         """The box of an ^FM series: round every symbol that prints, each
@@ -2564,7 +2589,8 @@ class BarcodeElement(DesignElement):
         if name == 'o':
             return self.orientation
         if name == 'h':
-            return str(self.bar_height)
+            return str(self._modules_high() if self.symbology == 'databar'
+                       else self.bar_height)
         if name == 'w':
             # A matrix symbology spells its module width in its own command,
             # as a magnification, rather than deferring to ^BY.
@@ -2715,6 +2741,7 @@ BARCODE_CHECK_DIGIT = (("No", False), ("Yes", True))
 # the catalogue every other reader of it uses; see zplcore/symbology.py.
 BARCODE_SYMBOLOGIES = symbologies.BARCODE_SYMBOLOGIES
 BARCODE_FEATURES = symbologies.BARCODE_FEATURES
+barcode_features = symbologies.features
 BARCODE_PARAMETERS = symbologies.BARCODE_PARAMETERS
 BARCODE_CONTROL_CHARACTERS = symbologies.CONTROL_CHARACTERS
 # The symbologies whose editor offers ^FM's origins

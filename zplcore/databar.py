@@ -42,6 +42,30 @@ DATABAR = {
     'expanded': "GS1 DataBar Expanded",
 }
 
+# What a printer makes of each type's size, in modules, all read off a ZT410.
+# The blank it keeps either side of the bars is part of the symbol, which ^FO
+# and ^FT place with it in:
+QUIET = dict.fromkeys(LINEAR, 7)
+QUIET.update(dict.fromkeys(GS1_128, 10))
+# The bars' height, where the command's own height does nothing - which is
+# every type but the two GS1-128s:
+HEIGHT = {'upca': 74, 'upce': 74, 'ean13': 74, 'ean8': 60,
+          'omnidirectional': 33, 'truncated': 13, 'stacked': 12,
+          'stacked_omnidirectional': 66, 'limited': 10, 'expanded': 34}
+# how many separators are between a stacked symbol's rows, each as many
+# modules high as ^BR's d says:
+SEPARATORS = {'stacked': 1, 'stacked_omnidirectional': 3}
+# and how wide the types not drawn are, whatever their data. An Expanded one
+# is as wide as its data makes it.
+WIDTH = {'omnidirectional': 96, 'truncated': 96, 'stacked': 50,
+         'stacked_omnidirectional': 50, 'limited': 74}
+
+# The height the bars of the other two get when the command gives none
+DEFAULT_HEIGHT = 25
+# How many symbol characters a GS1-128 with CC-C needs after its FNC1, being
+# as wide as the narrowest CC-C: a printer draws nothing for fewer
+CC_C_LEAST = 3
+
 # ^BR's field data is the linear value, a vertical bar, and the composite
 # component that prints above it.
 SEPARATOR = '|'
@@ -56,6 +80,25 @@ def split(data: str) -> tuple:
     """
     linear, _bar, composite = (data or '').partition(SEPARATOR)
     return linear, composite
+
+
+def kind(number) -> str:
+    """The type ^BR's b names. A printer draws one it does not have as 1."""
+    return TYPES.get(str(number), TYPES[DEFAULT_TYPE])
+
+
+def height_is_fixed(number) -> bool:
+    """Whether the printer gives this type's bars their height, whatever
+    ^BR's own says."""
+    return kind(number) in HEIGHT
+
+
+def height(number, separator: int = 1):
+    """Modules down a type whose height is fixed, or None."""
+    name = kind(number)
+    if name not in HEIGHT:
+        return None
+    return HEIGHT[name] + SEPARATORS.get(name, 0) * separator
 
 
 def normalize(data: str, kind: str) -> str:
@@ -83,7 +126,12 @@ def encode(data: str, kind: str = 'omnidirectional') -> list:
     if kind in GS1_128:
         # Types 11 and 12 are GS1-128: Code 128 with an FNC1 in front, so a
         # reader takes the digits as application identifiers.
-        return code128.encode_gs1(linear)
+        syms = code128.databar_symbol(linear)
+        if kind == 'gs1_128_cc_c' and len(syms) - 2 < CC_C_LEAST:
+            raise ValueError(
+                "a GS1-128 with CC-C is too short to print with fewer than 3 "
+                "characters, or with 4 when they are all digits")
+        return code128.encode_symbol(syms)
     raise ValueError(
         f"{DATABAR.get(kind, kind)} is not drawn yet - its own data "
         "characters are not implemented; the field round-trips unchanged")

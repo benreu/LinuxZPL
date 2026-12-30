@@ -161,7 +161,7 @@ def _only_in(char) -> str:
     return 'A' if ord(char) < 32 else 'B' if ord(char) > 95 else ''
 
 
-def _automatic(chars: list, gs1: bool = False, plain: str = 'B') -> list:
+def _automatic(chars: list, gs1: bool = False) -> list:
     """The symbols of `chars`, characters and FNC1s, in the subsets a printer
     changes between for itself in modes A and D.
 
@@ -171,9 +171,8 @@ def _automatic(chars: list, gs1: bool = False, plain: str = 'B') -> list:
     or from C, rather than for want of a reason to be in A. A has the control
     characters and B the lower case. A character the subset in force has not
     got is shifted to when the next one is only in that subset, or there is no
-    next; otherwise the subset changes. `plain` is the one of the two for want
-    of any reason. It is not always the shortest symbol, but it is the one a
-    ZT410 drew.
+    next; otherwise the subset changes. It is not always the shortest symbol,
+    but it is the one a ZT410 drew.
     """
     def run(at):
         """How many digits subset C could take from `at`: an FNC1 counts for
@@ -207,8 +206,8 @@ def _automatic(chars: list, gs1: bool = False, plain: str = 'B') -> list:
             at += 1
     # B with nothing yet that A has not got, which counts for A below
     either = not subset
-    before = plain if subset == 'C' else 'A'
-    subset = subset or plain
+    before = 'B' if subset == 'C' else 'A'
+    subset = subset or 'B'
     syms = [_START[subset]]
     kept = 0                        # how far a run too short for C goes
     i = 0
@@ -226,7 +225,7 @@ def _automatic(chars: list, gs1: bool = False, plain: str = 'B') -> list:
             if after == len(chars) or chars[after] == FNC1:
                 subset = before
             else:
-                subset = _only_in(chars[after]) or plain
+                subset = _only_in(chars[after]) or 'B'
             either = False
             syms.append(_CODE[subset])
         elif _is_digit(char) and i >= kept and run(i) >= 4:
@@ -337,8 +336,9 @@ def symbol(data: str, mode: str = 'N', check_digit: bool = False) -> tuple:
     return _by_hand(data, check_digit)
 
 
-def _modules(syms: list) -> list:
-    """Symbol values to the bar and space widths that draw them."""
+def encode_symbol(syms: list) -> list:
+    """Symbol values, from the start code on, to the bar and space widths that
+    draw them, with the check character and the stop."""
     check = syms[0]
     for i, value in enumerate(syms[1:], start=1):
         check += i * value
@@ -356,15 +356,53 @@ def encode(data: str, mode: str = 'N', check_digit: bool = False) -> list:
     for it - which matters because no formula covers subset C, where two digits
     share one symbol.
     """
-    return _modules(symbol(data or "", mode, check_digit)[0])
+    return encode_symbol(symbol(data or "", mode, check_digit)[0])
 
 
-def encode_gs1(data: str) -> list:
-    """^BR's GS1-128, types 11 and 12: mode A with an FNC1 straight after the
-    start code, so a reader takes it as application identifiers. None of what
-    mode D does to the data is done to it."""
-    syms = _automatic([c for c in data if '\0' < c < '\x80'], plain='A')
-    return _modules([syms[0], FNC1] + syms[1:])
+def databar_symbol(data: str) -> list:
+    """The symbol values of ^BR's GS1-128, types 11 and 12: an FNC1 straight
+    after the start code, so a reader takes the data as application
+    identifiers, though none of what mode D does to it is done here.
+
+    A ZT410 picks its subsets otherwise than it does for ^BC. Four digits or
+    more go into C, an odd one before them unless the data starts with them,
+    and so do two that are all there is. A and B are changed between, never
+    shifted, for the next character anywhere in the data that only one of them
+    has, and it is A where there is none.
+    """
+    data = ''.join(c for c in data if '\0' < c < '\x80')
+
+    def digits(at):
+        return next((i for i in range(at, len(data))
+                     if not _is_digit(data[i])), len(data)) - at
+
+    def letters(at):
+        return next(filter(None, map(_only_in, data[at:])), 'A')
+
+    subset = ('C' if digits(0) >= 4 or digits(0) == len(data) == 2
+              else letters(0))
+    syms = [_START[subset], FNC1]
+    i = 0
+    while i < len(data):
+        if subset == 'C' and digits(i) >= 2:
+            syms.append(int(data[i:i + 2]))
+            i += 2
+            continue
+        change = subset
+        if subset == 'C' or _only_in(data[i]) not in ('', subset):
+            change = letters(i)
+        elif digits(i) >= 4 and not (i and _is_digit(data[i - 1])):
+            if digits(i) % 2:
+                syms.append(_value(data[i], subset))
+                i += 1
+            change = 'C'
+        if change != subset:
+            subset = change
+            syms.append(_CODE[subset])
+            continue
+        syms.append(_value(data[i], subset))
+        i += 1
+    return syms
 
 
 def ucc_check_digit(data: str) -> str:

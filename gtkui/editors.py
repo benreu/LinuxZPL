@@ -1197,6 +1197,15 @@ def barcode_form(window, content, element) -> EditorForm:
 
     fill_extra_rows(element.symbology)
 
+    def extra_value(attribute):
+        """What a row holds now, or None before it has choices."""
+        extra = extra_rows[attribute]
+        if not isinstance(extra.widget, Gtk.ComboBoxText):
+            return int(extra.widget.get_value())
+        if extra.codes is None or extra.widget.get_active() < 0:
+            return None
+        return extra.codes[extra.widget.get_active()]
+
     ratio_spin = _make_ratio_spin(element.ratio, 2.0, 3.0)
     ratio_spin.set_name("ratio")
     ratio_row, _ratio_label = make_row("Ratio:", ratio_spin, tip='ratio')
@@ -1331,9 +1340,6 @@ def barcode_form(window, content, element) -> EditorForm:
         # A matrix symbology's size is its own grid, so it has no bar
         # height to offer and its module width is a magnification of
         # that grid - and no interpretation line either.
-        height_row.set_visible(features['height'] is not None)
-        if features['height'] is not None:
-            height_spin.set_range(*features['height'])
         module_row.set_visible(features['module_width'] is not None)
         if features['module_width'] is not None:
             module_label.set_text(features['module_width'] + ":")
@@ -1351,10 +1357,25 @@ def barcode_form(window, content, element) -> EditorForm:
         for attribute, extra in extra_rows.items():
             extra.row.set_visible(attribute in wanted)
         fill_extra_rows(chosen)
+        show_height_row()
         # Rows came and went: the window around them takes their new size
         editor.fit()
 
+    def show_height_row():
+        """Some types of GS1 DataBar have a height, and some are given one."""
+        height = model.barcode_features(
+            symbology_codes[symbology_combo.get_active()],
+            extra_value('databar_type'))['height']
+        height_row.set_visible(height is not None)
+        if height is not None:
+            height_spin.set_range(*height)
+
+    def on_type_changed(_combo):
+        show_height_row()
+        editor.fit()
+
     symbology_combo.connect('changed', on_symbology_changed)
+    extra_rows['databar_type'].widget.connect('changed', on_type_changed)
 
     def apply():
         element.symbology = symbology_codes[symbology_combo.get_active()]
@@ -1370,10 +1391,7 @@ def barcode_form(window, content, element) -> EditorForm:
         # visible widgets at all.
         for attribute, _l, _c in model.BARCODE_PARAMETERS.get(
                 element.symbology, ()):
-            extra = extra_rows[attribute]
-            setattr(element, attribute,
-                    int(extra.widget.get_value()) if extra.codes is None
-                    else extra.codes[extra.widget.get_active()])
+            setattr(element, attribute, extra_value(attribute))
         apply_field_number(element)
         apply_name(element)
         element.check_digit = check_codes[check_combo.get_active()]

@@ -29,8 +29,8 @@ from typing import Any, Callable, Optional, Sequence, Tuple
 from . import geometry
 from .model import (BarcodeElement, CircleElement, DiagonalLineElement,
                     EllipseElement, FrameElement, GraphicSymbolElement, ImageElement,
-                    TextElement, BARCODE_FEATURES, FRAME_COLOURS, ORIENTATIONS,
-                    largest_module)
+                    TextElement, FRAME_COLOURS, ORIENTATIONS,
+                    barcode_features, largest_module)
 
 
 class _Mixed:
@@ -156,7 +156,7 @@ def _settle(document, element) -> None:
 
 
 def _features(element):
-    return BARCODE_FEATURES[element.symbology]
+    return barcode_features(element.symbology, element.databar_type)
 
 
 # --- which elements have what ------------------------------------------------

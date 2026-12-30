@@ -12,6 +12,7 @@ import os
 import re
 from typing import Optional, Tuple
 
+from . import databar
 from . import fields as zpl_fields
 from . import geometry
 from . import fonts as zpl_fonts
@@ -1510,7 +1511,8 @@ def _read_barcode(cmd: str, params: str, default_height=None,
     exists to put back into one shape: the (show, above, check, mode) order
     `options` always uses regardless of symbology, plus the rest by name.
 
-    An omitted height is ^BY's, which is what its third parameter is for.
+    An omitted height is ^BY's, which is what its third parameter is for - but
+    not a ^BR's, which a ZT410 drew 25 modules high after any ^BY.
     Hard-coding 100 here turned ^BY3,3.0,150^BCN into a barcode a third
     shorter than the file asked for.
 
@@ -1582,6 +1584,14 @@ def _read_barcode(cmd: str, params: str, default_height=None,
         if symbology in symbologies.LARGEST_MODULE:
             magnification = min(magnification,
                                 symbologies.largest_module(symbology))
+    if symbology == 'databar':
+        # ^BR's height is so many of its modules, and 25 when it is left out,
+        # whatever ^BY's is
+        try:
+            height = int(fields.get('h') or 0)
+        except ValueError:
+            height = 0
+        height = (height or databar.DEFAULT_HEIGHT) * magnification
 
     # A ratio the command carries itself - ^BT's r1, 2.0 to 3.0 in tenths -
     # rather than ^BY's; None for every command that has none.

@@ -172,7 +172,7 @@ TIPS = {
     # --- a barcode
     'bar_height':
         "The bars' height in dots. For PDF417 and MicroPDF417, the height of "
-        "each row.",
+        "each row. A GS1 DataBar's goes to a whole number of modules.",
     'module_width':
         "The size of the barcode's smallest part in dots: a narrow bar, or "
         "one square of a matrix code. Bigger scans more easily (^BY).",

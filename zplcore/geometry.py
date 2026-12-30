@@ -266,8 +266,8 @@ def named_offset(element) -> tuple:
     from the point right and down, at I left of it and down, and at B left of
     it and up - every kind of bar code the same, matrix codes included. The
     dot named is in that row and not under it, so upright the bars' bottom
-    edge is a dot below y. An Aztec's is in the last column as well, where
-    the point is at that end of it. It is measured from the box each time
+    edge is a dot below y. An Aztec's or a ^BR's is in the last column as well,
+    where the point is at that end of it (symbology.END_NAMED). It is measured from the box each time
     rather than from `typeset`: an edit to the bars' height or to the line
     moves it.
 
@@ -296,7 +296,7 @@ def named_offset(element) -> tuple:
             dx -= 1
         elif angle == 0:
             dy -= 1
-        if element.symbology == 'aztec':
+        if element.symbology in symbology.END_NAMED:
             if angle == 180:
                 dx -= 1
             elif angle == 270 or angle == 90 and right:
@@ -1240,7 +1240,9 @@ def _resize_barcode(element, run: int, stack: int) -> None:
     kind, payload = element.symbol()
     if kind in ('linear', 'postal'):
         _take_module_width(element, run, kind, payload)
-        element.bar_height = max(MIN_SIZE, stack)
+        if symbology.features(element.symbology,
+                              element.databar_type)['height'] is not None:
+            element.bar_height = max(MIN_SIZE, stack)
         return
     if kind == 'grid':
         # The grid is fixed by the data, so the only thing a drag can ask for
@@ -1275,9 +1277,11 @@ def _take_module_width(element, run: int, kind: str, payload) -> None:
     proportion to it: a wide bar and a postal code's pitch are whole dots,
     rounded down, so the widths either side are measured too."""
     module = max(1, element.module_width)
-    nearest = max(1, round(run * module / element.payload_size(kind, payload)[0]))
+    most = symbology.largest_module(element.symbology)
+    nearest = min(most, max(1, round(
+        run * module / element.payload_size(kind, payload)[0])))
     lengths = {}
-    for width in range(max(1, nearest - 1), nearest + 2):
+    for width in range(max(1, nearest - 1), min(most, nearest + 1) + 1):
         element.module_width = width
         lengths[width] = element.symbol_size()[0]
     element.module_width = min(lengths, key=lambda w: (abs(lengths[w] - run),
@@ -1379,7 +1383,7 @@ def symbol_rects(element, kind: str, payload) -> list:
         module = max(1, element.module_width)
         guards = symbology.GUARD_BARS.get(element.symbology, ())
         rects = []
-        x = 0
+        x = element.quiet_modules() * module
         for index, width in enumerate(payload):
             dots = int(width * module)
             if index % 2 == 0 and width:

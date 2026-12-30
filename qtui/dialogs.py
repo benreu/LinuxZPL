@@ -40,7 +40,6 @@ from zplcore import (connection as zpl_connection,
 from zplcore.connection import Connection, PortProblem
 from zplcore.print_settings import AsWritten, PrintSettings
 from zplcore.model import (BARCODE_CHECK_DIGIT, BARCODE_CONTROL_CHARACTERS,
-                           BARCODE_FEATURES,
                            BARCODE_MODES, BARCODE_ORIENTATIONS,
                            BARCODE_PARAMETERS, BARCODE_SERIES, BarcodeSpin,
                            MAX_SERIES_ORIGINS,
@@ -54,7 +53,8 @@ from zplcore.model import (BARCODE_CHECK_DIGIT, BARCODE_CONTROL_CHARACTERS,
                            DiagonalLineElement, Document, EllipseElement,
                            FieldBlock, FrameElement, GraphicSymbolElement,
                            StoredGraphicElement, TextBlock, TextElement,
-                           graphic_symbol_choices, largest_module)
+                           barcode_features, graphic_symbol_choices,
+                           largest_module)
 
 from .busy import BusyBar
 from .canvas import to_qimage
@@ -2208,13 +2208,23 @@ def barcode_form(element) -> EditorForm:
     apply_field_number = _field_number_rows(form, element)
     apply_name = _name_row(form, element)
 
+    def _update_height_row(_index=None):
+        height = barcode_features(symbology_combo.currentData(),
+                                  _extra_value('databar_type'))['height']
+        for widget in (height_spin, height_label):
+            widget.setVisible(height is not None)
+        if height is not None:
+            height_spin.setRange(*height)
+
     def _update_visible_rows():
         # Each symbology carries a different subset of these rows - Code
         # 128's mode, a check digit only some of them have (and call
         # something different), a ratio that only matters for the two not
         # drawn at a fixed one. Showing every row for every symbology would
         # offer a Mode a Code 39 barcode has no ZPL parameter for at all.
-        features = BARCODE_FEATURES[symbology_combo.currentData()]
+        _load_extra_rows()
+        features = barcode_features(symbology_combo.currentData(),
+                                    _extra_value('databar_type'))
         for widget in (mode_combo, mode_label):
             widget.setVisible(features['mode'])
         for widget in (ratio_spin, ratio_label):
@@ -2230,10 +2240,7 @@ def barcode_form(element) -> EditorForm:
                          zpl_tips.CHECK_DIGIT[features['check_digit']], form)
         # A matrix symbology's size is its own grid, so it has no bar height
         # to offer and its module width is a magnification of that grid.
-        for widget in (height_spin, height_label):
-            widget.setVisible(features['height'] is not None)
-        if features['height'] is not None:
-            height_spin.setRange(*features['height'])
+        _update_height_row()
         for widget in (module_spin, module_label):
             widget.setVisible(features['module_width'] is not None)
         if features['module_width'] is not None:
@@ -2255,9 +2262,11 @@ def barcode_form(element) -> EditorForm:
             widget.setVisible(features['control_chars'])
         for widget in (positions_box, positions_label):
             widget.setVisible(symbology_combo.currentData() in BARCODE_SERIES)
-        _load_extra_rows()
 
     symbology_combo.currentIndexChanged.connect(_update_visible_rows)
+    # Some types of GS1 DataBar have a height and some are given one
+    extra_rows['databar_type'][0].currentIndexChanged.connect(
+        _update_height_row)
     _update_visible_rows()
     asked = {'height': font_spin.value()}
 

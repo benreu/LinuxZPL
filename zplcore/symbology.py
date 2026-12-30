@@ -10,6 +10,7 @@ again, and ^B3 - the one command whose check digit comes before the height -
 was a special case in both.
 """
 
+from . import databar
 from . import micropdf417
 
 # Every symbology this designer draws, keyed the way BarcodeElement.symbology
@@ -405,7 +406,11 @@ SERIES = frozenset(('pdf417', 'micropdf417'))
 # The turns, in degrees, at which a right justified ^FO names the last column
 # of dots of a symbol rather than the one after it, as a 203 dpi printer
 # placed them: at R alone for every symbology but these.
-RIGHT_EDGE_INSIDE = {'tlc39': (90, 270), 'aztec': ()}
+RIGHT_EDGE_INSIDE = {'tlc39': (90, 270), 'aztec': (), 'databar': ()}
+
+# The symbologies whose ^FT names the last dot along the symbol as well as the
+# last one down it, where the point is at that end.
+END_NAMED = frozenset(('aztec', 'databar'))
 
 # The symbologies drawn as bars of differing height rather than differing
 # width. Every bar is narrow and every gap the same; what carries the data is
@@ -450,10 +455,10 @@ READS_BY = frozenset(key for key, command in COMMAND.items()
                      and key not in FIXED_SIZE)
 
 # Symbologies with no interpretation line at all - the matrix and stacked
-# codes, whose commands carry no f parameter. Everything else has one, on by
+# codes and ^BR's, whose commands carry no f parameter. Everything else has one, on by
 # default or not as flag_defaults says.
 NO_TEXT = frozenset(('qr', 'datamatrix', 'pdf417', 'micropdf417', 'tlc39',
-                     'aztec', 'maxicode'))
+                     'aztec', 'maxicode', 'databar'))
 
 # The height ^BF divides among its rows when neither its own h nor a ^BY gives
 # one: the manual's "value set by ^BY or 10 (if no ^BY value exists)". Every
@@ -492,11 +497,11 @@ def default_magnification(dpi: int) -> int:
     return 6
 
 
-# The most dots a module may be. A ZT410 draws a QR code's magnification and
-# an Aztec code's as 10 whenever they ask for more, which is where the manual
+# The most dots a module may be. A ZT410 draws a QR code's magnification, an
+# Aztec code's and ^BR's as 10 whenever they ask for more, which is where the manual
 # stops them too. It draws ^BX's and ^BY's as they are asked for, past the
 # manual's 10; theirs is only somewhere for an editor's row to stop.
-LARGEST_MODULE = {'qr': 10, 'aztec': 10}
+LARGEST_MODULE = {'qr': 10, 'aztec': 10, 'databar': 10}
 WIDEST_MODULE = 100
 
 
@@ -567,7 +572,8 @@ BARCODE_FEATURES = {
     'standard2of5':     _features(ratio=True),
     # LOGMARS has no f parameter at all: the line always prints.
     'logmars':          _features(ratio=True, text='always'),
-    'databar':          _features(),
+    # Every type takes ^BR's magnification, and two its height (features())
+    'databar':          _features(module_width="Magnification", text=False),
     'postal':           _features(),
     'planet':           _features(),
     'datamatrix':       _features(height=None, module_width="Module Size",
@@ -590,6 +596,15 @@ BARCODE_FEATURES = {
     'maxicode':         _features(height=None, module_width=None, text=False,
                                   orientation=False, control_chars=True),
 }
+
+def features(symbology: str, databar_type=None) -> dict:
+    """BARCODE_FEATURES for one barcode: a GS1 DataBar whose type the printer
+    gives a height has no height to offer."""
+    found = BARCODE_FEATURES[symbology]
+    if symbology == 'databar' and databar.height_is_fixed(databar_type):
+        found = dict(found, height=None)
+    return found
+
 
 # The rows a symbology adds to the dialog for its own parameters, as
 # (attribute, label, choices), where choices is a tuple of (label, value), or
