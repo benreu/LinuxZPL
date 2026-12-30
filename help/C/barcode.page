@@ -80,7 +80,7 @@
       <p>Of GS1 DataBar's twelve types, the canvas draws the UPC, EAN and
       GS1-128 ones. The DataBar types themselves (Omnidirectional to
       Expanded) are saved and sent to the printer, but the canvas shows only
-      their box.</p>
+      their box. None of the twelve prints its value in words.</p>
     </note>
   </section>
 
@@ -93,12 +93,15 @@
         <p>The height of the bars, in dots. For PDF417 and MicroPDF417 it is
         the height of each row. QR Code, Data Matrix, Aztec Code and MaxiCode
         have none: their size comes from their data.</p>
+        <p>Of GS1 DataBar's types only the two GS1-128 ones have it, and it
+        goes to a whole number of modules. The printer gives the others a
+        height that depends on <gui>Magnification</gui> alone.</p>
       </item>
       <item>
         <title><gui>Module Width</gui></title>
         <p>The width of the narrowest bar, in dots, 1 to 100. Everything else
-        in the symbol is a multiple of it. QR Code and Aztec Code call it
-        <gui>Magnification</gui>, 1 to 10, which is as big as a printer draws
+        in the symbol is a multiple of it. QR Code, Aztec Code and GS1
+        DataBar call it <gui>Magnification</gui>, 1 to 10, which is as big as a printer draws
         them, and Data Matrix <gui>Module Size</gui>: the size of each square.
         MaxiCode has none.</p>
       </item>

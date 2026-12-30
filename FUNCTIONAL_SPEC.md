@@ -621,7 +621,7 @@ else, so a symbology that is not bars and spaces needs nothing from them.
 | `micro_mode` | `0` - which of MicroPDF417's 34 sizes `^BF` asks for, by the manual's Table 10: one to four columns, four to 44 rows, each with its own error correction. The mode fixes the size; data that does not fit it draws nothing |
 | `aztec_size` | `0` - `^B0`'s error control and symbol size in one number: `0` the default, `1`–`99` a percentage of correction, `101`–`104` a compact symbol of that many layers, `201`–`232` a full-range one, `300` a Rune |
 | `eci`, `menu`, `append_count`, `append_id` | `N`, `N`, `1`, none - `^B0`'s extended channel codes, reader-initialisation flag and structured append. All carried, none simulated |
-| `databar_type` | `1` - which of `^BR`'s twelve. `7`–`10` are UPC-A, UPC-E, EAN-13 and EAN-8, and `11`–`12` GS1-128; `1`–`6` are the DataBar family and are not drawn (§18) |
+| `databar_type` | `1` - which of `^BR`'s twelve. `7`–`10` are UPC-A, UPC-E, EAN-13 and EAN-8, and `11`–`12` GS1-128; `1`–`6` are the DataBar family and are not drawn (§18). `bar_height` is in dots here as everywhere, always a whole number of modules, since `^BR` counts it in them |
 | `separator`, `segments` | `1`, `22` - `^BR`'s separator height and segments per line. Carried; nothing draws a composite yet |
 | `postal_type` | `0` - `^BZ`'s Postnet, `1` PLANET, `3` the USPS Intelligent Mail barcode. `2` is reserved and draws nothing |
 | `maxi_mode` | `2` - `^BD`'s mode: `2` a US parcel's sorting code (numeric postal code) ahead of the message, `3` an international one (alphanumeric postal code), `4` a plain message, `5` the same with more error correction, `6` reader programming |
@@ -900,6 +900,23 @@ and a UPC-E, are outside the bars, and so outside the element's box, which is
 as wide as the bars. `^FO` and `^FT` name the ordinary bars' corner. Digits over
 the bars are one centred line like any other symbology's. A UPC/EAN extension
 has no guard bars; the feet of its digits are 4 dots over its bars.
+
+**A `^BR`'s UPC, EAN or GS1-128 is not laid out as `^BU`'s or `^BC`'s is.** The
+printer keeps blank modules at both ends of the bars, 7 of them, or 10 for
+types 11 and 12, and places the field by the whole of it, so they are inside
+the element's box (`quiet_modules()`). It gives a UPC or an EAN-13 bars 74
+modules high and an EAN-8 60, with no guard bars and whatever the command's
+height, which is why the editors offer Bar Height for types 11 and 12 alone
+(`symbology.features()`). Theirs is the command's height times the
+magnification, 25 modules when it is left out and never `^BY`'s. There is no
+line of text. A magnification over 10 is 10, and the manual's default
+orientation of `R` is wrong: it is `^FW`'s, as every command's is.
+
+Types 11 and 12 choose their subsets by rules of their own
+(`code128.databar_symbol()`): as mode `A` for digits, and subset C for two that
+are all the data, but between A and B by the next character only one of them
+has, however far on, with A where there is none and never a SHIFT. Type 12
+prints nothing for data of fewer than three symbol characters.
 
 The canvases and the preview draw the line as they draw a text field: it is
 one, `BarcodeText` - several, for digits among guard bars - which
@@ -2559,8 +2576,8 @@ Three things a printer does with that point are its own, and are followed:
 
 - Right justified, `^FO` names the dot after the bars, but the bars' own last
   column at `R` - and at `B` for a TLC39 - so they stand a dot further right
-  there. An Aztec's never does.
-- An Aztec placed by `^FT` has the dot named in its last column where the point
+  there. An Aztec's and a `^BR`'s never do.
+- An Aztec or a `^BR` placed by `^FT` has the dot named in its last column where the point
   is at that end of it, at `I` and `B`, and in its last row at `R` when right
   justified.
 - A **MicroPDF417** is placed by a box 35 modules wide whatever its own width,
@@ -4031,24 +4048,23 @@ rather than requirements:
   group boundaries, the order the standard ranks them in cannot - so an
   implementation written without the standard in hand is right for most
   values and wrong for some, which is worse than drawing nothing. Such a
-  field keeps its footprint and says which type is missing; its data,
-  including the composite half, round-trips unchanged. The six that are
-  drawn carry the bars a printer draws - types 7 and 8 were captured off a
-  ZT410 and are its symbols module for module - but not its geometry: a
-  printer indents the linear symbol 7 modules past the `^FO`, draws its bars
-  74 modules tall whatever the command's height says (222 dots at a
-  magnification of 3, 148 at 2), and prints no interpretation line. This
-  designer places it at the `^FO`, at the height the command gives, with the
-  line its symbology would show - a `^BR` field is therefore the right
-  symbol in the wrong box, and a label that depends on where a composite
-  sits should be checked on the printer.
+  field says which type is missing and keeps the footprint it prints at -
+  96 modules by 33, 96 by 13, 50 by 13, 50 by 69 and 74 by 10 for types 1 to
+  5, the stacked ones taller with a separator of 2 - but for an Expanded
+  one, whose width its data decides. Its data, including the composite half,
+  round-trips unchanged.
 - **`^BR`'s composite component is carried, not drawn.** The field data is
   the linear value, a `|`, and a component that would print above it as a
   MicroPDF417 or PDF417. Only the linear part is drawn; the rest survives a
   save untouched. A ZT410 given the type 7 example draws it: 99 modules
   wide, starting 4 modules past the `^FO` - three modules left of the linear
   symbol's own edge - over a separator, the two together pushing the linear
-  symbol 12 modules down the label.
+  symbol 12 modules down the label. So a label that depends on where a
+  composite sits should be checked on the printer.
+- **A bar code or box that would start off the label is drawn there.** A
+  ZT410 slides one back until it starts at the label's left or top edge, as a
+  right justified one longer than the room to its left does. Text it leaves
+  where it is, and cuts off. The canvas and the preview cut off everything.
 - **`^B0` and `^BO` are one symbology.** The manual lists Aztec twice under
   both spellings; a file that used `^BO` reads the same and comes back as
   `^B0`, the one this designer writes.
