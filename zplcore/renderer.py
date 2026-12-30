@@ -191,8 +191,10 @@ class ZPLRenderer:
             x = y = 0
         element = BarcodeElement(
             x, y, height, barcode_value,
-            module_width=(getattr(self, 'barcode_magnification', None)
-                          or max(1, getattr(self, 'module_width', 2))),
+            # 0 is a ^BX that gives no size, for the element to work out
+            module_width=(self.barcode_magnification
+                          if self.barcode_magnification is not None
+                          else max(1, self.module_width)),
             orientation=self.barcode_orientation,
             options=self.barcode_options,
             symbology=getattr(self, 'barcode_symbology', 'code128'),
