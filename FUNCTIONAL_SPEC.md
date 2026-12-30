@@ -2421,7 +2421,11 @@ wiping out an earlier one that had a value.
 opens a field exactly as `^FO` does; ignoring it does not misplace such a field
 but drops it, so a label written by a tool that typesets its text opens
 completely empty. Its `y` is the baseline of the first line for text, and the
-bottom-left corner of everything else.
+bottom left of everything else: the last row of a box, circle, ellipse,
+diagonal line or stored image (`^XG`, `^IM`), so its bottom edge is one dot
+below `y`, but for a `^GF` two rows under its last one. A printer placed them so
+(§18). The point is found from the element as it is when it is written, so one
+made taller, turned or given another font height opens again where it was left.
 
 For text that baseline is in the field's own frame, and turns with it. The
 manual's Field Interactions charts (Tables 45-48) put the point `^FT` names
@@ -2439,9 +2443,25 @@ starts that much before it. `^FT` is the start of the bars' last row, turned
 with them as text's baseline is: the bars stand on it upright, lie right of it
 at `R`, below and left of it at `I`, and left of and above it at `B`. The dot
 named is in that row, so upright the bars end one dot below `y`. The matrix
-codes, which have no line, are placed the same way, all but the QR code (above). Both are measured from the
-box each time (`geometry.symbol_box`), so a bar code whose height or line is
-edited is written where the canvas shows it.
+codes, which have no line, are placed the same way, all but the QR code
+(above). Both are measured from the box each time (`geometry.symbol_box`), so a
+bar code whose height or line is edited is written where the canvas shows it.
+
+Three things a printer does with that point are its own, and are followed:
+
+- Right justified, `^FO` names the dot after the bars, but the bars' own last
+  column at `R` - and at `B` for a TLC39 - so they stand a dot further right
+  there. An Aztec's never does.
+- An Aztec placed by `^FT` has the dot named in its last column where the point
+  is at that end of it, at `I` and `B`, and in its last row at `R` when right
+  justified.
+- A **MicroPDF417** is placed by a box 35 modules wide whatever its own width,
+  or 69 for mode 0, `^BF`'s default (`micropdf417.placed_width`). Upright and
+  left justified that changes nothing. Turned to `I` or `B` by `^FO`, or right
+  justified, it stands off its point by the difference: a mode 7 one, 55 modules
+  wide, right justified reaches 20 past it. Mode 0, 38 wide, can so be nearer
+  the edge of the label than any `^FO` puts it, and is written with an `^FT`
+  there.
 
 The gap between that point and the element's top is **kept on the element**, and
 a save writes the `^FT` back. Normalising it to an `^FO` would be simpler, but
@@ -3537,7 +3557,9 @@ what the printer does, and moving it would change what prints.
 
 **Barcodes cannot rescale exactly.** Module width is a whole number of dots, so
 a module of 2 becomes 3 rather than 2.96 going from 203 to 300 dpi — a width
-error of up to half a dot per module. Positions and heights scale exactly.
+error of up to half a dot per module. Positions and heights scale exactly, the
+position being the point the file names: an `^FT`'s baseline as an `^FO`'s
+corner.
 
 ---
 
@@ -4104,10 +4126,21 @@ rather than requirements:
   bars to be 13 dots longer, and font E to start for the whole UPC/EAN family
   at the width the manual gives for `^BU`. `^FO` and `^FT` were read at every
   turn, justified left and right, with the line below and above. What the
-  canvas still draws differently:
-  - a Code 128 in UCC case mode has its line in font 0 at a size of the
-    printer's own;
-  - a right justified `^FO` at `R` put the bars one dot further right;
+  canvas still draws differently: a Code 128 in UCC case mode has its line in
+  font 0 at a size of the printer's own.
+- **Where a field goes was read off the same ZT410** for every kind of bar code
+  but MaxiCode, boxes, circles, ellipses, lines and images, by `^FO` and `^FT`,
+  left and right justified, at every turn, and what is drawn agrees to the dot
+  but for these:
+  - it printed right justified text, `^GS` symbols and `^GF` images as if left
+    justified, though not a `^FB` or `^TB` block, a box or an `^XG`, and no
+    `^PA`, `^CI` or `^FW` changed that. The manual's charts have text justified,
+    and another 203 dpi printer printed it that way
+    (`tests/fixtures/ft_turned.zpl`), so it is drawn as the manual says;
+  - it put an `^IM` at the multiple of 8 dots at or left of its `x`; it is drawn
+    at `x`;
+  - a turned Code 128 that would have started above the label's top edge was
+    moved down onto the label, where it is drawn cut off.
 - **`^FB`'s indent is applied to every line**, where ZPL hangs it on the second
   and later ones. The parameter round-trips; only where it lands differs.
 - **A `^TB` is drawn as a printer printed the new_commands label, in font 0
@@ -4245,7 +4278,7 @@ rather than requirements:
   label at R, leftward at I and up at B, within 2 dots of the preview.
 
   Not printed: a box placed by `^FT`, taken to leave the pen at its `^FT`
-  point, its bottom-left; bar codes, images, `^GC`, `^GD` and `^GE`, taken
+  point, its bottom left; bar codes, images, `^GC`, `^GD` and `^GE`, taken
   to leave it where they were put as the box does; `^FP` V and R, which
   carry on the way their characters run, to where a copy of the field would
   sit (exact for a copy, close for a field of another size); a block, after
