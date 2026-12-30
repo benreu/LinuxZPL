@@ -383,6 +383,7 @@ class FieldBlock:
     overflowing, which is what the printer does with them.
     """
 
+    KIND = 'FB'
     JUSTIFICATIONS = ('L', 'C', 'R', 'J')
     # The editors' ranges, from ^FB's own: a width up to 32000 dots (the
     # manual says "to the width of the label", which the label's own size
@@ -500,10 +501,25 @@ class FieldBlock:
         spaces kept as written inside a line, as a ^TB's is."""
         return re.sub(r'[^\S ]+', ' ', paragraph).split(' ')
 
-    @staticmethod
-    def printed(text: str) -> str:
-        """The field data as it prints, which ^FB leaves as it is."""
-        return text
+    # A backslash and what is after it in the field data: a line break, a
+    # backslash, or a soft hyphen, which prints nothing
+    _ESCAPE = re.compile(r'\\(.?)', re.DOTALL)
+
+    @classmethod
+    def paragraphs(cls, text: str) -> list:
+        """The field data as it prints, in the pieces its \\& break it into:
+        \\\\ as one backslash, and none for one before anything else."""
+        # Every other piece is what one of the escapes had after its backslash
+        pieces = cls._ESCAPE.split(text)
+        found = [pieces[0]]
+        for after, plain in zip(pieces[1::2], pieces[2::2]):
+            if after == '&':
+                found.append(plain)
+            else:
+                # A letter or a digit stays, and any other goes with it
+                kept = after == '\\' or after.isalnum()
+                found[-1] += (after if kept else '') + plain
+        return found
 
     def to_zpl(self, orientation: Optional[str] = None) -> str:
         """^FB. It has no turn of its own - the field's ^A turns it - so
@@ -540,6 +556,7 @@ class TextBlock:
     soft hyphen neither prints nor breaks a line.
     """
 
+    KIND = 'TB'
     # What a ^FB has and a ^TB does not, at the values that do nothing
     line_spacing = 0
     indent = 0
@@ -648,6 +665,11 @@ class TextBlock:
         return re.sub(r'<([^<>]*|<)>',
                       lambda escape: '<' if escape.group(1) == '<' else '',
                       text).replace(cls.SOFT_HYPHEN, '')
+
+    @classmethod
+    def paragraphs(cls, text: str) -> list:
+        """The one piece a ^TB's data is, as nothing in it breaks a line."""
+        return [cls.printed(text)]
 
     def to_zpl(self, orientation: Optional[str] = None) -> str:
         """^TB, with the field's turn, since it has one of its own."""
@@ -1234,19 +1256,22 @@ class TextElement(DesignElement):
         return self.orientation in ('R', 'B')
 
     def default_block(self, default_font_path: Optional[str] = None,
-                      dpi: int = zpl_fonts.DEFAULT_DPI) -> 'FieldBlock':
+                      dpi: int = zpl_fonts.DEFAULT_DPI,
+                      block: Optional['FieldBlock'] = None) -> 'FieldBlock':
         """A block that wraps this text where it already ends.
 
         Switching wrapping on should not move anything: the width is what the
         longest line prints at now, so what the user sees first is the text
-        unchanged, ready to be narrowed.
+        unchanged, ready to be narrowed. `block` is a ^FB the text has been
+        written for already without being in one yet, where it has.
         """
         from . import textraster
         cell = self.cell(default_font_path, dpi)
         measure, _font = textraster.measurer(
             self.face(default_font_path), cell.height, cell.width,
             cell.row_gap)
-        lines = (self.text or "").split(textraster.FORCED_BREAK)
+        lines = textraster.to_editor(self.text,
+                                     block or self.block).split("\n")
         widest = max((textraster.line_need(line, measure, cell.row_gap)
                       for line in lines), default=0)
         # Rounded up, not to nearest: a block a fraction of a dot narrower than
@@ -1290,7 +1315,7 @@ class TextElement(DesignElement):
         wrapped.block = unbounded
         cell = wrapped.cell(default_font_path, dpi)
         unbounded.fit_cell(cell)
-        lines = textraster.wrap(textraster.join_lines(self.text),
+        lines = textraster.wrap(textraster.join_lines(self.text, self.block),
                                 self.face(default_font_path), cell.height,
                                 cell.width, unbounded, cell.row_gap)
         return TextBlock(wrap.width,
@@ -1345,7 +1370,7 @@ class TextElement(DesignElement):
             return False
         shown = zpl_fields.decode_hex(self.data_literal(), self.hex_indicator)
         if isinstance(self.block, FieldBlock):
-            shown = pdf417.unescape(shown)
+            shown = ''.join(self.block.paragraphs(shown))
         return '\\' in shown and shown.isascii()
 
     def parameter_zpl(self) -> str:

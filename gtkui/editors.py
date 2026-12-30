@@ -319,9 +319,9 @@ def _text_format_rows(window, editor, content, element, show_text=None):
     styled the same way a plain one is. The caller adds its own text row,
     size and orientation first, sets the element's text, then calls
     `apply()`, which reads these fields back onto the element.
-    `text_block_chosen()` says whether a ^TB is ticked, because the caller
-    must know before it sets the text: a ^TB has no line break to write a
-    typed one as. `sync()` must be called once the editor is shown, since
+    `chosen_kind()` says which block is ticked, because the caller must
+    know before it sets the text, which each writes in its own way
+    (textraster.typed_data). `sync()` must be called once the editor is shown, since
     its show_all() would otherwise re-show every row this hid.
     """
     def make_row(lbl_text, widget, tip=None):
@@ -513,9 +513,13 @@ def _text_format_rows(window, editor, content, element, show_text=None):
     wrap_check.connect("toggled", on_wrap_toggled)
     kind_combo.connect("changed", on_wrap_toggled)
 
+    def chosen_kind():
+        """'FB' or 'TB', or None for text that is not to be wrapped"""
+        return (kind_codes[kind_combo.get_active()]
+                if wrap_check.get_active() else None)
+
     def text_block_chosen():
-        return (wrap_check.get_active()
-                and kind_codes[kind_combo.get_active()] == 'TB')
+        return chosen_kind() == 'TB'
 
     def show_block(new_block):
         """Tick Wrap and show a field block the element was just given."""
@@ -560,7 +564,8 @@ def _text_format_rows(window, editor, content, element, show_text=None):
             # Unticked. A forced break left behind would print as the
             # two characters it is written with, so the lines are
             # joined rather than abandoned to the printer.
-            element.text = textraster.join_lines(element.text)
+            element.text = textraster.join_lines(element.text,
+                                                 element.block)
             element.block = None
             if show_text is not None:
                 with editor.muted():
@@ -570,7 +575,7 @@ def _text_format_rows(window, editor, content, element, show_text=None):
             # still needs one, for the same reason. Sized to the
             # longest line, so nothing moves.
             element.block = element.default_block(
-                document.font_path, document.dpi)
+                document.font_path, document.dpi, FieldBlock(1))
             show_block(element.block)
 
         window.design_canvas.sync_text_width(element)
@@ -613,7 +618,7 @@ def _text_format_rows(window, editor, content, element, show_text=None):
         if isinstance(element.block, FieldBlock):
             show_block(element.block)
 
-    return SimpleNamespace(text_block_chosen=text_block_chosen,
+    return SimpleNamespace(chosen_kind=chosen_kind,
                            apply=apply,
                            shrink_typed=shrink_typed,
                            sync=lambda: on_wrap_toggled(wrap_check))
@@ -1016,13 +1021,12 @@ def text_form(window, content, element) -> EditorForm:
 
     # Text input. Multi-line, because ZPL's forced break is two
     # characters a user should never have to spell: Enter here becomes
-    # \& on the way out.
+    # \& on the way out, and in a ^FB a \ two of them.
     text_view = Gtk.TextView()
     text_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-    # A ^TB breaks no line at \&, so its data is shown as it is
+    # A ^TB does neither, so its data is shown as it is
     text_view.get_buffer().set_text(
-        element.text if isinstance(element.block, TextBlock)
-        else textraster.to_editor(element.text))
+        textraster.to_editor(element.text, element.block))
     text_scroll = Gtk.ScrolledWindow()
     text_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
     text_scroll.set_shadow_type(Gtk.ShadowType.IN)
@@ -1041,7 +1045,8 @@ def text_form(window, content, element) -> EditorForm:
 
     fmt = _text_format_rows(window, editor, content, element,
                             show_text=lambda: text_view.get_buffer().set_text(
-                                textraster.to_editor(element.text)))
+                                textraster.to_editor(element.text,
+                                                     element.block)))
 
     apply_name = _make_name_row(content, element)
 
@@ -1051,13 +1056,10 @@ def text_form(window, content, element) -> EditorForm:
         apply_name(element)
         old_text = element.text
         buffer = text_view.get_buffer()
-        # A ^TB has no line break to write a typed one as, so it
-        # is a space
-        element.text = (textraster.from_editor_unbroken
-                        if fmt.text_block_chosen()
-                        else textraster.from_editor)(
+        element.text = textraster.typed_data(
             buffer.get_text(buffer.get_start_iter(),
-                            buffer.get_end_iter(), False))
+                            buffer.get_end_iter(), False),
+            element, fmt.chosen_kind())
         sizes.apply()
         element.orientation = orientation_codes[
             orientation_combo.get_active()]

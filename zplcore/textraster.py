@@ -304,20 +304,27 @@ def raster_directed(text, font_path, font_height, font_width, direction,
 FORCED_BREAK = '\\&'
 
 
-def to_editor(text: str) -> str:
-    """Field data as it appears in a multi-line text box.
+def to_editor(text: str, block=None) -> str:
+    """Field data as it appears in a multi-line text box: as it prints, but
+    for a ^TB's, which is shown as it is written.
 
     ZPL has no newline: a break inside ^FD is the two characters \\&, and only
-    inside a ^FB - or, taken to be the same, a ^TB - does the printer act on
-    them. Here and in from_editor() is the only place the two spellings
-    meet, so neither dialog has to know the rule.
+    inside a ^FB does the printer act on them, or on the two that are a
+    backslash there. `block` is the one the text is in, which knows how its
+    data reads. Here and in from_editor() is the only place the two spellings
+    meet, so neither dialog has to know the rule. A break in text with no
+    block shows as one too, since editing it gets it a block.
     """
-    return (text or "").replace(FORCED_BREAK, "\n")
+    if block is None:
+        return (text or "").replace(FORCED_BREAK, "\n")
+    if not block.forced_breaks:
+        return text or ""
+    return "\n".join(block.paragraphs(text or ""))
 
 
 def from_editor(text: str) -> str:
-    """A multi-line text box's contents as ZPL field data."""
-    return (text or "").replace("\r\n", "\n").replace(
+    """A multi-line text box's contents as a ^FB's field data."""
+    return (text or "").replace("\\", "\\\\").replace("\r\n", "\n").replace(
         "\r", "\n").replace("\n", FORCED_BREAK)
 
 
@@ -328,14 +335,35 @@ def from_editor_unbroken(text: str) -> str:
         "\r", "\n").split("\n"))
 
 
-def join_lines(text: str) -> str:
-    """The same text on one line, for when a block is switched off.
+def typed_data(typed: str, element, kind) -> str:
+    """The field data for `typed`, what the text box of `element` holds, when
+    its rows ask for a `kind` of block, 'FB' or 'TB', or None for none.
+
+    A box that says what the field did already leaves it as it is spelled: a
+    file may have a backslash in a ^FB that a printer drops, which the box
+    does not show. With no block asked for it is still in the one the element
+    has, which join_lines() takes it out of, or in the ^FB that a line break
+    in it is about to get it.
+    """
+    now = getattr(element.block, 'KIND', None)
+    kind = kind or now
+    if kind == now and typed == to_editor(element.text, element.block):
+        return element.text
+    if kind == 'TB':
+        return from_editor_unbroken(typed)
+    return from_editor(typed) if kind or "\n" in typed else typed
+
+
+def join_lines(text: str, block=None) -> str:
+    """The data of a field in `block` on one line, for when that is switched
+    off.
 
     Left in place, a forced break would print as the two characters it is
-    written with, since nothing outside a block reads it as a break.
+    written with, since nothing outside a block reads it as a break, and a
+    backslash as the two it is.
     """
     return " ".join(part.strip() for part in
-                    (text or "").split(FORCED_BREAK) if part.strip())
+                    to_editor(text, block).split("\n") if part.strip())
 
 
 def measurer(font_path, font_height, font_width, gap=0):
@@ -480,14 +508,14 @@ def _hyphen(font_path) -> str:
 
 def _wrap_unlimited(text, measure, block, gap=0, hyphen='-'):
     """wrap_marked's lines before the block's limit drops any of them."""
-    printed = block.printed(text or "")
+    printed = block.paragraphs(text or "")
     if block.breaks_words:
-        lines = _wrap_text_block(block.words(printed), measure, block.width,
-                                 gap)
+        lines = _wrap_text_block(block.words(printed[0]), measure,
+                                 block.width, gap)
         return [(line, Ending(row == len(lines) - 1, split, row > 0, split))
                 for row, (line, split) in enumerate(lines)]
     laid = []
-    paragraphs = [block.words(part) for part in printed.split(FORCED_BREAK)]
+    paragraphs = [block.words(part) for part in printed]
     while paragraphs:
         words = paragraphs.pop(0)
         part = _wrap_field_block(words, measure, block, gap, hyphen)

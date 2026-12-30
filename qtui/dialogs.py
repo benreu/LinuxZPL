@@ -731,9 +731,9 @@ def _text_format_rows(editor, form, element: TextElement,
     Edit Text and Edit Time Field both call this, so a clock field is styled
     the same way a plain one is. The caller adds its own text row, size and
     orientation first, sets the element's text, then calls `apply()`, which
-    reads these fields back onto the element. `text_block_chosen()` says
-    whether a ^TB is ticked, because the caller must know before it sets the
-    text: a ^TB has no line break to write a typed one as.
+    reads these fields back onto the element. `chosen_kind()` says
+    which block is ticked, because the caller must know before it sets the
+    text, which each writes in its own way (textraster.typed_data).
     """
     # ^FP: which way the characters run inside that turn, and how far apart
     direction_combo = QComboBox()
@@ -917,8 +917,12 @@ def _text_format_rows(editor, form, element: TextElement,
     wrap_check.stateChanged.connect(sync_block_fields)
     kind_combo.currentIndexChanged.connect(sync_block_fields)
 
+    def chosen_kind():
+        """'FB' or 'TB', or None for text that is not to be wrapped"""
+        return kind_combo.currentData() if wrap_check.isChecked() else None
+
     def text_block_chosen():
-        return wrap_check.isChecked() and kind_combo.currentData() == 'TB'
+        return chosen_kind() == 'TB'
 
     def show_block(new_block):
         """Tick Wrap and show a field block the element was just given."""
@@ -966,7 +970,8 @@ def _text_format_rows(editor, form, element: TextElement,
             # Unticked. A forced break left behind would print as the two
             # characters it is written with, so the lines are joined
             # rather than abandoned to the printer.
-            element.text = textraster.join_lines(element.text)
+            element.text = textraster.join_lines(element.text,
+                                                 element.block)
             element.block = None
             if show_text is not None:
                 show_text()
@@ -974,8 +979,8 @@ def _text_format_rows(editor, form, element: TextElement,
             # A break typed into an element that never had a block still
             # needs one, for the same reason. Sized to the longest line,
             # so nothing moves.
-            element.block = element.default_block(document.font_path,
-                                                  document.dpi)
+            element.block = element.default_block(
+                document.font_path, document.dpi, FieldBlock(1))
             show_block(element.block)
 
         if chosen['path'] != element.font_path or (
@@ -1022,7 +1027,7 @@ def _text_format_rows(editor, form, element: TextElement,
         if isinstance(element.block, FieldBlock):
             show_block(element.block)
 
-    return SimpleNamespace(text_block_chosen=text_block_chosen, apply=apply,
+    return SimpleNamespace(chosen_kind=chosen_kind, apply=apply,
                            shrink_typed=shrink_typed)
 
 
@@ -1174,11 +1179,10 @@ def text_form(element: TextElement, document: Document) -> EditorForm:
     form = editor.rows
 
     # Multi-line, because ZPL's forced break is two characters a user should
-    # never have to spell: Enter here becomes \& on the way out. A ^TB breaks
-    # no line at \&, so its data is shown as it is.
+    # never have to spell: Enter here becomes \& on the way out, and in a ^FB
+    # a \ two of them. A ^TB does neither, so its data is shown as it is.
     text_edit = QPlainTextEdit(
-        element.text if isinstance(element.block, TextBlock)
-        else textraster.to_editor(element.text))
+        textraster.to_editor(element.text, element.block))
     text_edit.setObjectName("text")
     text_edit.setMinimumHeight(4 * QFontMetrics(text_edit.font()).height())
     form.addRow("Text:", text_edit)
@@ -1198,7 +1202,8 @@ def text_form(element: TextElement, document: Document) -> EditorForm:
 
     fmt = _text_format_rows(
         editor, form, element, document,
-        show_text=lambda: _set_quietly(text_edit, textraster.to_editor(element.text)))
+        show_text=lambda: _set_quietly(
+            text_edit, textraster.to_editor(element.text, element.block)))
 
 
     apply_name = _name_row(form, element)
@@ -1207,11 +1212,9 @@ def text_form(element: TextElement, document: Document) -> EditorForm:
         # Where the block was, which narrowing it keeps the text at
         before = document.block_place(element)
         apply_name(element)
-        # A ^TB has no line break to write a typed one as, so it is a space
         old_text = element.text
-        element.text = (textraster.from_editor_unbroken
-                        if fmt.text_block_chosen()
-                        else textraster.from_editor)(text_edit.toPlainText())
+        element.text = textraster.typed_data(text_edit.toPlainText(), element,
+                                             fmt.chosen_kind())
         sizes.apply()
         element.orientation = orientation_combo.currentData()
         element.height = element.font_height
