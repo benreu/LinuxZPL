@@ -3533,6 +3533,23 @@ check("GTK editors take ZPL's ranges: a frame typed 3 dots tall and solid, "
       (lim_frame.height, lim_frame.thickness, lim_thick.get_adjustment().get_upper(),
        lim_bar.bar_height))
 
+# The module width a printer takes: a QR code's stops at 10, a Data Matrix's
+# goes past what the row used to.
+mod_bar = BarcodeElement(0, 0, 100, '1234', symbology='datamatrix',
+                         module_width=30)
+mod_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+mod_form = gtk_editors.barcode_form(window, mod_box, mod_bar)
+mod_form.after_show()
+mod_spin = next(w for w in _find_all(mod_box, Gtk.SpinButton)
+                if w.get_name() == 'module_width')
+mod_seen = [(mod_spin.get_value(), mod_spin.get_adjustment().get_upper())]
+next(w for w in _find_all(mod_box, Gtk.ComboBoxText)
+     if w.get_active_text() == 'Data Matrix').set_active(
+         [key for _label, key in gtk_editors.model.BARCODE_SYMBOLOGIES].index('qr'))
+mod_seen.append((mod_spin.get_value(), mod_spin.get_adjustment().get_upper()))
+check("GTK: a 30 dot Data Matrix opens at 30, and made a QR code goes to 10",
+      mod_seen == [(30, 100), (10, 10)], mod_seen)
+
 # A stored graphic's box is the size it prints: the graphic times ^XG's
 # magnification, followed through the editor, and drawn dot for dot.
 from PIL import Image as _SbImage

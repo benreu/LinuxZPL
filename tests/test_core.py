@@ -9377,6 +9377,102 @@ check("the preview draws the inherited width too",
       ink is not None and ink[2] >= 400, ink)
 
 
+def _qr_modules():
+    """A ^BQ's magnification is ^BY's module width from there on, and stops at
+    10. Each row is what a ZT410 drew for the last field: the module width,
+    and how far it runs from its ^FO."""
+    code = '^FO20,600^BCN,60,N^FDA^FS'
+    off = []
+    for zpl, module, run in (
+            ('^FO20,20^BQN,2,6^FDQA,A^FS' + code, 6, 276),
+            ('^FO20,20^BQN,2,3^FDQA,A^FS' + code, 3, 138),
+            ('^FO20,20^BQN,2,6^FS' + code, 6, 276),
+            ('^BY3^FO20,20^BQN,2,6^FDQA,A^FS' + code, 6, 276),
+            ('^BY3^FO20,20^BQN,2^FDQA,A^FS' + code, 2, 92),
+            ('^BY4^FO20,20^BQN,2,0^FS' + code, 2, 92),
+            ('^BY4^FO20,20^BQN,2,x^FS' + code, 2, 92),
+            ('^FO20,20^BQN,2,20^FS' + code, 10, 460),
+            ('^FO20,20^BQN,2,6^FDQA,A^FS^BY3' + code, 3, 138),
+            ('^FO20,20^BQN,2,6^FDQA,A^FS^BY,3' + code, 6, 276),
+            ('^BY3^FO20,600^BQN,2,6^BCN,60,N^FDA^FS', 6, 276),
+            # nothing but the width, and nothing but a ^BQ
+            ('^BY2,2^FO20,20^BQN,2,3^FDQA,A^FS'
+             '^FO20,600^B3N,N,60,N^FDA^FS', 3, 114),
+            ('^BY3^FO20,20^BXN,6,200^FDA^FS' + code, 3, 138),
+            ('^BY3^FO20,20^B0N,6^FDA^FS' + code, 3, 138),
+            # the code itself, and the two others with a size of their own
+            ('^BY4^FO20,600^BQN,2^FDQA,A^FS', 2, 42),
+            ('^FO20,600^BQN,2,11^FDQA,A^FS', 10, 210),
+            ('^FO20,600^BQN,2,200^FDQA,A^FS', 10, 210),
+            ('^FO20,600^B0N,30^FDA^FS', 10, 150),
+            ('^FO20,600^BXN,30,200^FDA^FS', 30, 300)):
+        zpl = f'^XA^PW812^LL1218{zpl}^XZ'
+        document = zpl_parser.parse_zpl(zpl)[0]
+        last = document.elements[-1]
+        ink = ZPLRenderer(812, 1218).render(
+            zpl.replace('^FO20,20^', '^FO20,2000^')).convert('L').point(
+                lambda v: 255 * (v < 128)).getbbox()
+        saved = zpl_parser.parse_zpl(document.to_zpl())[0].elements[-1]
+        got = (last.module_width, last.width, ink and ink[2] - ink[0],
+               saved.module_width)
+        if got != (module, run, run, module):
+            off.append((zpl, got, (module, run)))
+    return off
+
+
+_qr_off = _qr_modules()
+check("a QR code's magnification is the module width of the bar codes after "
+      "it, and no more than 10, as a ZT410 draws them",
+      _qr_off == [], _qr_off[:3])
+
+
+def _qr_largest():
+    """A drag, a resize with others and a change of resolution stop a QR code
+    where a printer does, and leave the rest alone."""
+    got = []
+    for command in ('^BQN,2,8^FDQA,A', '^B0N,8^FDA', '^BXN,8,200^FDA'):
+        zpl = f'^XA^PW812^LL1218^FO20,20{command}^FS^XZ'
+        dragged = zpl_parser.parse_zpl(zpl)[0]
+        dragged.select(dragged.elements[0])
+        geometry.resize_by_handle(dragged, dragged.resize_target(), 'br',
+                                  400, 400)
+        rescaled = zpl_parser.parse_zpl(zpl)[0]
+        rescaled.rescale(600 / 203)
+        got.append((dragged.elements[0].module_width,
+                    rescaled.elements[0].module_width))
+    return got
+
+
+check("dragging or rescaling a QR code or an Aztec code stops at 10 dots a "
+      "module, and a Data Matrix goes on",
+      _qr_largest()[:2] == [(10, 10)] * 2 and min(_qr_largest()[2]) > 20,
+      _qr_largest())
+
+
+def _module_rows():
+    """Where the Module Width row stops: one element's, then with another."""
+    bars, code, matrix = (
+        BarcodeElement(0, 0, 60, '1', symbology=name)
+        for name in ('code128', 'qr', 'datamatrix'))
+    row = _lim_rows['module_width']
+    return [row.limits(None, chosen)[1]
+            for chosen in ([bars], [matrix], [code], [bars, code])]
+
+
+check("the row for it stops there too, with one chosen or several",
+      _module_rows() == [100, 100, 10, 10], _module_rows())
+_qr_form = qt_dialogs.barcode_form(
+    zpl_parser.parse_zpl('^XA^FO20,20^BXN,30,200^FDA^FS^XZ')[0].elements[0])
+_qr_spin = _qr_form.body.findChild(_QSpinBox, 'module_width')
+_qr_seen = [(_qr_spin.value(), _qr_spin.maximum())]
+_qr_kind = next(c for c in _qr_form.body.findChildren(_QComboBox)
+                if c.findData('qr') >= 0)
+_qr_kind.setCurrentIndex(_qr_kind.findData('qr'))
+_qr_seen.append((_qr_spin.value(), _qr_spin.maximum()))
+check("Qt: a 30 dot Data Matrix opens at 30, and made a QR code goes to 10",
+      _qr_seen == [(30, 100), (10, 10)], _qr_seen)
+
+
 
 # --- stored formats: ^FN as a real variable field ---------------------------
 # A ^DF template is a normal design whose variable fields carry ^FN instead of
