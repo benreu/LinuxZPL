@@ -846,6 +846,13 @@ class HelpWindow(Gtk.Window):
         # cursor when it takes the focus.
         writer.buffer.place_cursor(writer.buffer.get_start_iter())
         self.page.set_buffer(writer.buffer)
+        # GTK keeps the layout of the last line it was asked about, and lets
+        # go of it with the old buffer only if that line had been measured.
+        # On a page replaced before that - Larger pressed twice, two topics
+        # at once - it is left pointing at a freed line, and Find's next
+        # change of a tag crashes on it, or never ends and takes all the
+        # memory. Asking about a line of the new page replaces it.
+        self.page.get_iter_location(writer.buffer.get_start_iter())
         self.page.decorations = writer.decorations
         self.links, self.anchors = writer.links, writer.anchors
         self.matches, self.match = [], -1
