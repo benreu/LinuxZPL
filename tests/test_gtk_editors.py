@@ -1528,6 +1528,20 @@ def _gtk_pixel(surface, x, y):
     return data[offset + 2], data[offset + 1], data[offset]
 
 
+_through = cairo.ImageSurface(cairo.FORMAT_ARGB32, 200, 100)
+_through_cr = cairo.Context(_through)
+_through_cr.set_source_rgb(1, 0, 0)
+_through_cr.paint()
+gtk_canvas.DesignCanvas(
+    document=_PlDocument(400, 400, dpi=203))._draw_barcode_element(
+        _through_cr, _PlBarcode(20, 20, 60, '1'), False)
+_through.flush()
+_through_seen = {_gtk_pixel(_through, x, y)
+                 for x in range(24, 60) for y in range(24, 70)}
+check("GTK: what a bar code is drawn over shows through it, as it prints",
+      _through_seen == {(255, 0, 0), (0, 0, 0)}, _through_seen)
+
+
 def _gtk_is_line(rgb):
     return rgb[0] > 150 and rgb[1] < 80 and rgb[2] < 80
 

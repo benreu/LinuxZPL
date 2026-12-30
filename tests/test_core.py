@@ -4403,6 +4403,36 @@ def _qt_barcode_image(element, label_font=None):
     return image
 
 
+def _shows_through():
+    """What the preview and the Qt canvas draw that is not the bar code and
+    what lies under it, one ink on the other - which is what a ZT410 printed,
+    dot for dot, whichever of the two came first."""
+    off = []
+    under = '^FO20,600^GB300,160,8^FS^FO20,680^GB300,2,2^FS'
+    for code in ('^BY2^FO60,620^BCN,100,Y^FD123456^FS',
+                 '^BY2^FO60,620^BCB,100,Y^FD12^FS', '^FO60,620^BQN,2,4^FDQA,A^FS'):
+        ink = [ImageChops.invert(ZPLRenderer(812, 1218).render(
+                   f'^XA^PW812^LL1218{fields}^XZ').convert('L'))
+               for fields in (under, code, under + code, code + under)]
+        both = ImageChops.lighter(ink[0], ink[1])
+        off += [(code, first) for first, seen in enumerate(ink[2:])
+                if ImageChops.difference(both, seen).getbbox()]
+    image = QImage(200, 100, QImage.Format_ARGB32)
+    image.fill(Qt.red)
+    painter = QPainter(image)
+    qt_canvas.DesignCanvas(Document(400, 400, dpi=203))._draw_barcode_element(
+        painter, BarcodeElement(20, 20, 60, '1'), False)
+    painter.end()
+    colours = {image.pixelColor(x, y).getRgb()[:3]
+               for x in range(24, 60) for y in range(24, 70)}
+    return off + ([] if colours == {(255, 0, 0), (0, 0, 0)} else [colours])
+
+
+_shown_off = _shows_through()
+check("what a bar code is drawn over shows through it, as it prints",
+      _shown_off == [], _shown_off)
+
+
 def _is_placeholder_line(colour):
     return colour.red() > 150 and colour.green() < 80 and colour.blue() < 80
 
