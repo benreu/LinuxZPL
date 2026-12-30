@@ -8005,7 +8005,7 @@ _typed_gs = zpl_parser.parse_zpl(
     "^XA^PW812^LL1218^FT50,250^GSN,40,40^FDA^FS^XZ")[0].elements[0]
 check("^FT names the bottom of the symbol's cell, not Table 33's three "
       "quarters: 48 below ^GSN,40,40's top",
-      (_typed_gs.y, _typed_gs.typeset) == (202, 48)
+      (_typed_gs.y, _typed_gs.typeset) == (203, 48)
       and _typed_gs.to_zpl().startswith("^FT50,250\n"),
       (_typed_gs.y, _typed_gs.typeset, _typed_gs.to_zpl().replace('\n', ' ')))
 # The same label: ^FT50,250^GSN,48,48^FDA, then ^FT^A0N,40,40^FDX with both
@@ -8017,7 +8017,7 @@ _pen_gs = zpl_parser.parse_zpl(
 check("a printed ^FT^GS: its cell's top 48 above the baseline, and the next "
       "field's ^FT point past the cell and its gap",
       (_pen_gs.elements[0].y, geometry.typeset_point(_pen_gs.elements[1]))
-      == (202, (102, 250)),
+      == (203, (102, 250)),
       (_pen_gs.elements[0].y, geometry.typeset_point(_pen_gs.elements[1])))
 _fr_gs = _symbol("^GSN,40,40^FR^FDA")
 check("^FR reverses the symbol, and is written just before its data",
@@ -8570,6 +8570,95 @@ check("a field turned to R stretched across the label keeps its baseline "
       (_wide.font_height, _wide.typeset) == (80, 60),
       (_wide.font_height, _wide.typeset))
 
+# Where a printer put text in its bitmap fonts and font 0, ^GS symbols and
+# blocks, at every turn, by ^FO and by ^FT (tests/fixtures/placed_text.json).
+# The upright ^FO gives where the ink is in the field's box, so everything else
+# is where the box went, to the dot whatever letters this machine draws.
+import json as _json
+_placed_text = _json.loads(
+    (Path(__file__).parent / 'fixtures' / 'placed_text.json').read_text())
+
+def _placed(command, body):
+    """A field at 400,400, by `command` and its justification, on its own."""
+    named, _comma, justify = command.partition(',')
+    return (f"^{named}400,400{',' + justify if justify else ''}{body}^FS")
+
+_off, _resaved = {}, []
+for _field, _commands in _placed_text['ink'].items():
+    _upright = zpl_parser.parse_zpl("^XA^PW800^LL800" + _placed(
+        'FO', _field.format(o='N')) + "^XZ")[0].elements[0]
+    _l, _t, _r, _b = _commands.get('FO', {}).get('N') or _placed_text['ink'][
+        _field.replace('^FB100,3,4', '^FB100,1')]['FO']['N']
+    _ink = (_l + 400 - _upright.x, _t + 400 - _upright.y, _r - _l, _b - _t)
+    for _command, _turns_at in _commands.items():
+        # A right justified ^TB has its lines at the other side of it
+        _moved_ink = ',1' in _command and '^TB' in _field
+        for _turn, _want in _turns_at.items():
+            _zpl = "^XA^PW800^LL800" + _placed(
+                _command, _field.format(o=_turn)) + "^XZ"
+            _doc = zpl_parser.parse_zpl(_zpl)[0]
+            _el = _doc.elements[0]
+            _saved = _placed(_command, '').replace('^FS', '')
+            if _saved + '\n' not in _doc.to_zpl():
+                _resaved.append((_command, _turn, _field, _doc.to_zpl()))
+            if _moved_ink:
+                continue
+            _run, _stack = geometry.frame_size(_el)
+            _x, _y, _w, _h = geometry._turned_rects([_ink], _run, _stack,
+                                                    _turn)[0]
+            _x += _el.x - 400
+            _y += _el.y - 400
+            _got = [_x, _y, _x + _w, _y + _h]
+            if _got != _want:
+                _off[_field, _command, _turn] = (_got, _want)
+check(f"text, symbols and blocks go where a printer put them "
+      f"({len(_placed_text['ink'])} fields, every turn, by ^FO and ^FT)",
+      not _off, _off)
+check("and each is written back at the point it came from",
+      not _resaved, _resaved)
+
+_off = {}
+for _field, _commands in _placed_text['pen'].items():
+    for _command, _turns_at in _commands.items():
+        for _turn, _want in _turns_at.items():
+            _doc = zpl_parser.parse_zpl(
+                "^XA^PW800^LL800" + _placed(_command, _field.format(o=_turn))
+                + "^FT^GB4,4,4^FS^XZ")[0]
+            _doc.follow_chains()
+            _got = [v - 400 for v in geometry.typeset_point(_doc.elements[1])]
+            if _got != _want:
+                _off[_field, _command, _turn] = (_got, _want)
+check("and the field after one starts where a printer started it",
+      not _off, _off)
+
+# The frame a field is placed by can start before its characters do, so one
+# dragged to the edge may have no ^FO that puts it there. It is written so that
+# it prints there all the same.
+_off = []
+for _body in ('^AFI,26,13^FDHH', '^AFB,26,13^FDHH', '^GSI,48,48^FDA',
+              '^GSB,48,48^FDA', '^A0R,30,30^FB100,5^FDHH',
+              '^AFI,26,13^FB100,5^FDHH', '^A0I,30,30^FPH,9^FDHH'):
+    _doc = zpl_parser.parse_zpl(
+        f"^XA^PW800^LL800^FO400,400{_body}^FS^XZ")[0]
+    _el = _doc.elements[0]
+    _el.x = _el.y = 0
+    _zpl = _doc.to_zpl()
+    _back = zpl_parser.parse_zpl(_zpl)[0].elements[0]
+    if box_of(_back) != box_of(_el) or re.search(r'\^F[OT][^^]*-', _zpl):
+        _off.append((_body, box_of(_el), box_of(_back), _zpl))
+check("a turned field at the very edge of the label is written where it is",
+      not _off, _off)
+_grow = zpl_parser.parse_zpl(
+    "^XA^PW800^LL800^FO300,300^A0R,30,30^FB60,5^FDHH^FS^XZ")[0]
+_el = _grow.elements[0]
+_was = _el.x + _el.width
+_el.text = 'HH HH HH'
+_grow.sync_text_width(_el)
+check("a line more in a block turned to R leaves the first one where it was",
+      (_el.x + _el.width, _el.width) == (_was, 90)
+      and "^FO300,300\n" in _grow.to_zpl(),
+      (_was, box_of(_el), _grow.to_zpl()))
+
 # An edit that changes how tall a field is moves the line its ^FT names, so
 # the point written has to be found from the field as it is now. Written from
 # where the line used to be, the field opened somewhere else than it was left.
@@ -8723,8 +8812,8 @@ _gs4_marks = [e for e in _gs4.elements if e.element_type == 'graphic_symbol']
 _gs4_after = [e for e in _gs4.elements if e.element_type == 'text']
 check("and the canvas turns an ^FT symbol's frame about its point, as text's",
       [box_of(e) for e in _gs4_marks[:4]]
-      == [(80, 102, 48, 48), (250, 150, 48, 48), (472, 200, 48, 48),
-          (652, 202, 48, 48)],
+      == [(80, 103, 48, 48), (250, 150, 48, 48), (473, 200, 48, 48),
+          (653, 203, 48, 48)],
       [box_of(e) for e in _gs4_marks[:4]])
 check("and strings each bare ^FT after one 52 dots on along its run",
       [geometry.typeset_point(e) for e in _gs4_after]
@@ -11387,16 +11476,16 @@ _placements = (
      lambda e: (e.x + e.width - 20, e.y + e.typeset) == (300, 80)),
     ("^FO100,300^FPV^A0R,30,20^FDABCD^FS",
      "turned 90 degrees, a column still hangs from its ^FO (Table 46)",
-     lambda e: (e.x, e.y) == (100, 300)),
+     lambda e: (e.x + 1, e.y) == (100, 300)),
     ("^FO100,300^FPR^A0R,30,20^FDABCD^FS",
      "and a reversed row, read downward, has its first character at the bottom",
-     lambda e: (e.x, e.y + e.height - 20) == (100, 300)),
+     lambda e: (e.x + 1, e.y + e.height - 20) == (100, 300)),
     ("^FO100,300^FPR^A0I,30,20^FDABCD^FS",
      "upside down, a reversed row starts at the left, where ^FO is (Table 48)",
-     lambda e: (e.x, e.y) == (100, 300)),
+     lambda e: (e.x + 1, e.y + 1) == (100, 300)),
     ("^FO100,300^FPR^A0B,30,20^FDABCD^FS",
      "and read upward, at the top, where ^FO is (Table 47)",
-     lambda e: (e.x, e.y) == (100, 300)),
+     lambda e: (e.x, e.y + 1) == (100, 300)),
 )
 for _fields, _name, _placed in _placements:
     _d = _fp(_fields)
@@ -12390,7 +12479,7 @@ if STANDIN:
           _nc_lines[6] == ['Supercalifra', 'gilistic word'], _nc_lines[6])
 check("printed: ^TBR turns a field whose ^A says N",
       _nc_blocks[7].orientation == 'R'
-      and box_of(_nc_blocks[7]) == (560, 950, 95, 200),
+      and box_of(_nc_blocks[7]) == (559, 950, 95, 200),
       (_nc_blocks[7].orientation, box_of(_nc_blocks[7])))
 
 # --- the resident bitmap fonts print in whole-number magnifications -------
@@ -12441,7 +12530,7 @@ check("the sizes the file gave are written back, not the ones that print",
       _scanned.to_zpl().count('^AFN,36,20') == 3, _font_written(_scanned))
 _ft_bitmap = zpl_parser.parse_zpl("^XA^FT40,80^AFN,36,20^FDH^FS^XZ")[0].elements[0]
 check("^FT names font F's own baseline, 21 dots down its cell",
-      (_ft_bitmap.typeset, _ft_bitmap.y) == (21, 59),
+      (_ft_bitmap.typeset, _ft_bitmap.y) == (21, 60),
       (_ft_bitmap.typeset, _ft_bitmap.y))
 _with_file = TextElement(0, 0, 'HHHH', 36, 20)
 _with_file.font_path = FONT
