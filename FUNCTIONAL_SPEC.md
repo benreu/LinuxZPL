@@ -3810,6 +3810,16 @@ once took the place of the format's real home as `(0, 0)`.
 round-trip unchanged. They are editable from the Print window (§7.3), because
 they apply to the whole label rather than to any field on it.
 
+**`^LR` is an `^FR` on every field after it**, which is how the preview and both
+canvases draw it (`Document.reverses`): under each field's own ink, never the
+finished image. A field with an `^FR` of its own is turned over once, not
+twice. The document has one switch for the label, written ahead of its fields,
+so a file whose `^LR` covers only some of them opens with an `^FR` on each of
+those instead (`parser._settle_reverse`), which prints the same. A ZT410's
+picture of five such labels - the switch on throughout, from the second field,
+until the second, after the last, and along with `^FR` - matched the preview to
+the dot.
+
 **`^FO`/`^FT`'s third parameter says which edge the origin names.** `z` is
 `0` left, `1` right, `2` auto; left is ZPL's default. The manual's Field
 Interactions chart (Table 45, Normal Orientation) is the authority: with
@@ -4578,11 +4588,6 @@ rather than requirements:
   mirror is hostile: every pointer event would have to be inverse-transformed,
   and dragging right on an inverted label would move the element left. Pointer
   input is therefore untouched by either flag.
-- **`^LR` round-trips but is not simulated.** ZPL defines it as *"identical to
-  placing an `^FR` command in all current and subsequent fields"* — a per-field
-  inversion against whatever is beneath — not a whole-image invert. Inverting
-  the finished image would turn the white background black, which is not what a
-  printer does, so nothing is drawn for it in either the canvas or the preview.
 - **`^PQ`'s pause count, RFID replicates, override-pause flag and
   cut-on-error flag are edited in the Print window but not otherwise acted
   on.** The printer pauses, replicates and cuts; the canvas and the preview
@@ -4768,9 +4773,9 @@ rather than requirements:
   `cairo.OPERATOR_DIFFERENCE`; the offline preview does the equivalent by
   cropping, inverting and pasting back under a mask of the field's own ink.
   Two residual approximations: `^GB`'s, `^GC`'s, `^GD`'s and `^GE`'s `Colour` is ignored
-  whenever `Reverse` is ticked — inferred from the same hardware description rather than itself
-  hardware-tested, since `^FR` replaces the field's normal print outright and
-  leaves nothing for `Colour` to modulate — and the font-less `^FB` fallback
+  whenever `Reverse` is ticked, as a ZT410 ignored a white `^GB`'s; for the other
+  three that is inferred, since `^FR` replaces the field's normal print outright
+  and leaves nothing for `Colour` to modulate — and the font-less `^FB` fallback
   (no TrueType file at all) inverts per line's bounding box rather than per
   glyph.
 - **Diagonal lines were read off a ZT410 at 203 dpi**, 80 of them in eight

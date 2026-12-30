@@ -72,7 +72,8 @@
         <gui>Reverse fields, white on black</gui>, and <gui>Check barcode
         data as printed</gui>, which has the printer check each barcode's data
         and print <sys>INVALID</sys> and an error code in place of one that is
-        not valid.</p>
+        not valid. A reversed label is shown that way on the canvas too:
+        each element is drawn as if its own <gui>Reverse</gui> were ticked.</p>
       </item>
       <item>
         <title><gui>Printer setup sent with the label</gui></title>
