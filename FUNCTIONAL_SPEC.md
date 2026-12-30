@@ -4273,8 +4273,11 @@ rather than requirements:
   at 203 dpi drew every hexagon in the same dots, and its rings within half a
   dot of these - some 180 dots of 12,700. It left a blank dot above the symbol and
   to its left, and right justified it by the 224 dots of the nominal width.
-  300 and 600 dpi, 10 by 9 dots and 21 by 18, are the same rule and were not
-  read off a printer.
+  One at 300 dpi laid it out 10 by 9 dots by the same rule. Its hexagon is not
+  the standard's in those dots but one that steps out a dot a row at either end
+  (`_HEXAGONS`), and is drawn so; the rings came within 88 dots of 20,200. 600
+  dpi, 21 by 18, is the same rule with the standard's hexagon, and was not read
+  off a printer.
 - **MaxiCode's module map and code sets are ISO/IEC 16023's own**
   (`zplcore/maxicode_map.py` and `zplcore/maxicode.py`), transcribed from two
   independent implementations that agree on all 990 modules and all 256
