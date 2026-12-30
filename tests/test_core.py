@@ -2610,6 +2610,30 @@ check("the symbol carries them either way, and only the line changes",
       and _c93_shown.encoded_value() == 'TEST93+6',
       (_c93.encoded_value(), _c93_shown.encoded_value()))
 
+# Read back from a ZT410: a character Code 93 has not got is left out, and the
+# line writes a shift and the character after it as the one they stand for.
+_c93_lines = {
+    ("A!B", 'N'): 'AB', ('*ab{', 'Y'): 'ABV-',
+    ("'AX'EX'FX'JX'KX'OX'PX'SX", 'N'): '\u25a0[X\u25a0_X;X?X[X_X{X~X',
+    ("'TX'UX'VX'WX'YX'1X", 'N'): '\u25a0 X\u25a0@X@X`X\u25a0 X\u25a0 X',
+    ('(AX(MX(YX(ZX(1X', 'N'): '!X-X9X:X X',
+    ('&AX&ZX&1', 'N'): '\u25a0AX\u25a0ZX\u25a01', (')AX)ZX)1', 'N'): 'aXzX1',
+    # a check character that is a shift
+    ('AO', 'Y'): 'AO~S', ('AQ', 'Y'): 'AQyY', ('AT', 'Y'): 'AT2&'}
+_c93_off = {key: got for key, line in _c93_lines.items()
+            for got in [BarcodeElement(0, 0, 60, key[0], symbology='code93',
+                                       options=('Y', 'N', key[1])).text_line()]
+            if got != f'\u25a1{line}\u25a1'}
+check("Code 93's line shows what its shifts stand for, as a printer's does",
+      not _c93_off, _c93_off)
+check("and its bars leave out a character it has not got",
+      zpl_code93.encode('A!b*') == zpl_code93.encode('AB')
+      and zpl_code93.encode('A B') != zpl_code93.encode('AB'))
+check("an MSI with no digits in it has no line of text",
+      [BarcodeElement(0, 0, 60, '-', symbology='msi',
+                      params={'msi_check': c, 'msi_show_check': 'N'}).text_line()
+       for c in 'ABCD'] == [''] * 4)
+
 # Code 11 is the one command whose e reads backwards: Y is one check
 # character and N - the default - is two.
 check("^B1's N means two check characters and Y means one",
@@ -2720,6 +2744,17 @@ check("its check digit brings the digit sum to a multiple of ten",
       zpl_postal.normalize('12345') == '123455'
       and sum(int(c) for c in zpl_postal.normalize('12345')) % 10 == 0,
       zpl_postal.normalize('12345'))
+# As a ZT410 did it, for each length up to 15: a digit more than a ZIP code has
+# is a check digit already there, so it is left out of the new one's sum and of
+# the line, though not of the bars.
+check("a POSTNET or PLANET given its own check digit works another out without it",
+      [(zpl_postal.normalize('987654321098765'[:n], kind)[-1],
+        len(zpl_postal.printed('987654321098765'[:n], kind)))
+       for kind in ('postnet', 'planet') for n in (5, 6, 9, 10, 11, 12, 13)]
+      == [('5', 5), ('5', 5), ('5', 9), ('5', 9), ('6', 11), ('6', 11),
+          ('1', 13)] * 2,
+      [zpl_postal.normalize('987654321098765'[:n])
+       for n in (5, 6, 9, 10, 11, 12, 13)])
 check("two of every digit's five bars are full height",
       all(sum(1 for top, _b in _post.symbol()[1][1 + n * 5:6 + n * 5] if top == 0.0) == 2
           for n in range(6)))
