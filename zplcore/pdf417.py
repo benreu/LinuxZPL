@@ -23,9 +23,9 @@ MAX_COLUMNS = 30
 MIN_ROWS, MAX_ROWS = 3, 90
 MAX_CODEWORDS = 929
 
-# The shape a symbol takes when the command says nothing about it: the
-# manual's "1:2 row-to-column aspect ratio".
-ASPECT = 2
+# How many modules tall a row is taken to be when the command leaves the
+# symbol's shape to the printer, whatever height it gives them
+_ROW_MODULES = 3
 
 
 def width(columns: int, truncate: bool = False) -> int:
@@ -291,23 +291,29 @@ def error_codewords(data: list, count: int) -> list:
 
 # --- the symbol -------------------------------------------------------------
 
-def _shape(count: int, columns: int, rows: int):
-    """How many columns and rows to use for `count` codewords."""
+def _shape(count: int, columns: int, rows: int, truncate: bool = False):
+    """How many columns and rows to use for `count` codewords.
+
+    With neither given, the manual's "1:2 row-to-column aspect ratio": the
+    columns that make the symbol nearest half as tall as it is wide, the
+    fewest of them where two are as near. A printer reckons that in whole
+    parts of a hundred, which decides a few of them, and it is what a ZT410
+    chose at every count of codewords tried, 4 to 928.
+    """
     if columns and rows:
         return columns, rows
     if columns:
         return columns, max(MIN_ROWS, -(-count // columns))
     if rows:
         return max(1, min(MAX_COLUMNS, -(-count // rows))), rows
-    # The manual's own default: about twice as many rows as columns.
     best = None
     for candidate in range(1, MAX_COLUMNS + 1):
         needed = max(MIN_ROWS, -(-count // candidate))
         if needed > MAX_ROWS or candidate * needed >= MAX_CODEWORDS:
-            # Too tall, or over the codeword limit: 925 to 928 codewords
-            # came out 22 by 43, which is 946, when 29 by 32 holds them.
+            # Too tall, or over the codeword limit
             continue
-        score = abs(needed - candidate * ASPECT)
+        height = 100 * 2 * _ROW_MODULES * needed // width(candidate, truncate)
+        score = abs(height - 100)
         if best is None or score < best[0]:
             best = (score, candidate, needed)
     if best is None:
@@ -333,7 +339,7 @@ def encode(data: str, columns: int = 0, rows: int = 0, security: int = 0,
         payload = fitted(payload, data,
                          columns * rows - checks - 1 - len(macro))
     columns, rows = _shape(len(payload) + 1 + len(macro) + checks,
-                           columns, rows)
+                           columns, rows, truncate)
     columns = max(1, min(MAX_COLUMNS, columns))
     rows = max(MIN_ROWS, min(MAX_ROWS, rows))
 

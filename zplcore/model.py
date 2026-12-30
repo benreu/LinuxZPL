@@ -1920,16 +1920,19 @@ class BarcodeElement(DesignElement):
         control block of one symbol of an ^FM series - as its rows of
         modules, each drawn bar_height dots tall."""
         if self.symbology == 'micropdf417':
-            return micropdf417.encode(value, self.micro_mode, macro)
-        rows = pdf417.encode(value, columns=self.columns, rows=self.rows,
-                             security=self.security,
-                             truncate=self.truncate == 'Y', macro=macro)
-        # With no height of its own, ^B7 divides ^BY's whole-symbol height
-        # by however many rows the data turned out to need - which is not
-        # known until here, so it is worked out now and kept.
+            rows = micropdf417.encode(value, self.micro_mode, macro)
+        else:
+            rows = pdf417.encode(value, columns=self.columns, rows=self.rows,
+                                 security=self.security,
+                                 truncate=self.truncate == 'Y', macro=macro)
+        # With no height of their own, ^B7 and ^BF divide ^BY's whole-symbol
+        # height by however many rows the symbol has, rounded down as a
+        # printer rounds it - which is not known until here, so it is worked
+        # out now and kept.
         if self.bar_height < 1:
-            height = self.total_height or DESIGNER_BAR_HEIGHT
-            self.bar_height = max(1, round(height / len(rows)))
+            height = self.total_height or symbologies.UNSET_HEIGHT.get(
+                self.symbology, DESIGNER_BAR_HEIGHT)
+            self.bar_height = max(1, height // len(rows))
         return rows
 
     def modules(self) -> list:
@@ -2035,7 +2038,7 @@ class BarcodeElement(DesignElement):
                 # until the data has been encoded. Kept once it is worked
                 # out, so a save writes the size being drawn.
                 self.module_width = max(
-                    1, round((self.total_height or DESIGNER_BAR_HEIGHT) / rows))
+                    1, (self.total_height or DESIGNER_BAR_HEIGHT) // rows)
             module = max(1, self.module_width)
             return (columns * module, rows * module)
         if kind == 'stacked':

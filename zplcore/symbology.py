@@ -371,7 +371,7 @@ HEIGHT_UNIT = {
 # The symbologies whose h, left out, is ^BY's whole-symbol height divided by
 # however many rows the data needs - which is not known until the data has
 # been encoded, so the parser leaves it at zero for the element to resolve.
-HEIGHT_FROM_ROWS = frozenset(('pdf417',))
+HEIGHT_FROM_ROWS = frozenset(('pdf417', 'micropdf417'))
 
 # The symbologies drawn at the one size the printer fixes. The manual says
 # ^BY "has no effect on the UPS MaxiCode", and ^BD carries no height or
@@ -450,9 +450,9 @@ READS_BY = frozenset(key for key, command in COMMAND.items()
 NO_TEXT = frozenset(('qr', 'datamatrix', 'pdf417', 'micropdf417', 'tlc39',
                      'aztec', 'maxicode'))
 
-# The height ^BF takes when neither its own h nor a ^BY gives one: the
-# manual's "value set by ^BY or 10 (if no ^BY value exists)". Every other
-# symbology falls back to the designer's own default instead.
+# The height ^BF divides among its rows when neither its own h nor a ^BY gives
+# one: the manual's "value set by ^BY or 10 (if no ^BY value exists)". Every
+# other symbology falls back to the designer's own default instead.
 UNSET_HEIGHT = {'micropdf417': 10}
 
 
