@@ -2230,6 +2230,18 @@ script"* — and which one is decided in this order:
 3. otherwise nothing. Every ASCII-only file this designer ever wrote stays
    byte-identical (§9 for why printing differs).
 
+**A QR code that would lose characters under `^CI28` is written under
+`^CI13`**, code page 850, whose ASCII is ASCII and which the manual names for a
+backslash: `^CI13` goes on the line before the field and `^CI28` is stated
+again after it, for the fields that follow. A printer leaves `\` and `~` out of
+a QR code under `^CI28` when its data is all ASCII (§18), so a Wi-Fi network's
+`\;` or the `~` of a web address would not be in the printed code, though the
+design shows it. It is done only where the label is written under `^CI28`, by a
+save or a print, for a field that has such a character
+(`qr.loses_characters`), and for the `^FN` data of a recall call that starts
+with a QR code's own switches. Reading it back changes nothing, since a
+label's `^CI` is the first one in it.
+
 `^CW` and `^FL` follow it, one line each, exactly as the file spelled them:
 `^CW` in first-seen order of letter, each letter with its last assignment,
 and every `^FL` in order, since a link and an unlink are both actions. `^FL`
@@ -2928,7 +2940,9 @@ single printer."* A job left on `^CI6` would print this label's `[` as `Ä`. So
 a label that carries no `^CI` sends `^CI28` — the bytes sent are UTF-8, and
 under it ASCII is ASCII — while one that carries a `^CI` sends that one, and
 one holding non-ASCII sends `^CI28` either way (§8.1). Save writes `^CI28`
-only in that last case, so an ASCII-only file stays as it was.
+only in that last case, so an ASCII-only file stays as it was. A QR code that
+would lose characters under `^CI28` is sent under `^CI13`, and `^CI28` stated
+again after it (§8.1).
 
 **`^PR`, `^MD`, `^MM`, `^MN` and `^MT` are sent as the label carries them, and
 not otherwise.** They are sticky at the printer too, but none has an "off" to
@@ -4201,14 +4215,18 @@ rather than requirements:
   and others for each GS inside it, which makes it shorter: 15 codewords
   where this writes 28 for one, so this can refuse a size a printer finds
   room in.
-- **A QR code loses its backslashes when its label is printed under `^CI28`.**
-  A ZT410 leaves every backslash out of a QR code whose data is all ASCII
-  under `^CI28`, doubled or written as `^FH`'s `_5C` too, and keeps them under
-  `^CI0`, `^CI13` and `^CI27`, or as soon as the data holds a character
-  outside ASCII. The canvas and the preview draw them. Printing states
-  `^CI28` for a label that carries no `^CI` (§9), so a Wi-Fi network's
-  escaped `\;` or a Windows path prints without them unless the label's file
-  has a `^CI` of its own.
+- **What a QR code loses under `^CI28` was read off a ZT410** (§8.1), 34 of
+  them sent as printing sends them and each read back whole. A ZT410 leaves
+  every `\` and `~` out of one whose data is all ASCII, doubled or written as
+  `^FH`'s escapes too, and out of one in byte mode by hand (`QM,B0005`) with a
+  comma in it most other punctuation past `:` as well; under `^CI0`, `^CI13`
+  and `^CI27`, or with a character outside ASCII in the data, it leaves out
+  nothing. No other symbology changed with the `^CI`. Two cases are not
+  covered. A save of an ASCII label states no `^CI`, so a program that sends
+  the file itself, to a printer an earlier job left under `^CI28`, loses them.
+  And a stored format's QR code goes by the `^CI` in force when its data
+  arrives, which is the recalling program's to choose where that is not this
+  one.
 - **An `^FM` series' control block is a printer's, and its file ID is one
   label's.** Both series on the new_commands label carried the file ID
   `0, 0, 36`. Whether a printer always writes that one, or counts, or
