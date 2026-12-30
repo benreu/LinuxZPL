@@ -331,8 +331,7 @@ class ZPLRenderer:
         self._put(field)
         return field.x, field.y
 
-    def _place_text(self, element: TextElement, drawn, run: int, stack: int,
-                    baseline: int):
+    def _place_text(self, element: TextElement, drawn, run: int, stack: int):
         """Put a text raster onto the label, turned to face the right way.
 
         PIL cannot rotate what has not been drawn, so text goes into its own
@@ -349,13 +348,16 @@ class ZPLRenderer:
         """
         element.width, element.height = ((stack, run) if element.rotated()
                                          else (run, stack))
-        element.typeset = baseline if self.typeset else None
+        element.placing = element.placed_in(
+            element.cell(self.custom_font_path, self.dpi), run, stack)
+        line = element.placing.line
+        element.typeset = line if self.typeset else None
         # The point the ^FO or ^FT named, placed by the rule the parser reads
         # it with: a corner, or a point on the baseline, turned with the field
         dx, dy = geometry.named_offset(element)
         left, top = self.current_x - dx, self.current_y - dy
         element.x, element.y = left, top
-        self._advance(element, baseline)
+        self._advance(element, line)
 
         # The ink alone, as the mask ^FR inverts under or black is pasted
         # through - so the space around it covers nothing already on the label.
@@ -390,7 +392,7 @@ class ZPLRenderer:
             self._draw_faceless(element, element.cell(self.custom_font_path,
                                                       self.dpi).height)
             return
-        self._place_text(element, *drawn[:4])
+        self._place_text(element, *drawn[:3])
 
     def _text_drawn(self, element: TextElement):
         """An upright line of text as (image, run, stack, baseline, rows the
@@ -491,7 +493,7 @@ class ZPLRenderer:
             # lines it holds - and is what a turn turns about
             self._place_text(
                 element, drawn, drawn.width,
-                drawn.height - textraster.headroom(cell.height), baseline)
+                drawn.height - textraster.headroom(cell.height))
             return
 
         # No usable font file, so there are no glyph metrics to raster with;

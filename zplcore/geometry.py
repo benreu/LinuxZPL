@@ -8,6 +8,8 @@ comes out of the printer, and two copies of these rules would eventually
 disagree about it without ever raising an error.
 """
 
+from typing import NamedTuple
+
 from . import micropdf417, postal, symbology
 
 # Handles are squares this many dots across, and a click within this distance
@@ -27,6 +29,33 @@ HANDLE_NAMES = ('tl', 'tm', 'tr', 'ml', 'mr', 'bl', 'bm', 'br')
 # right of where it prints. Auto is script dependent; for the Latin scripts a
 # label designer here writes it resolves to left, and is carried unchanged.
 JUSTIFY_LEFT, JUSTIFY_RIGHT, JUSTIFY_AUTO = 0, 1, 2
+
+
+class Placing(NamedTuple):
+    """How the frame a printer places a field's characters by differs from
+    the box they print in. All in dots of the field's own upright frame, as a
+    203 dpi printer placed them; FUNCTIONAL_SPEC.md section 8 has the rules.
+    """
+    # Down to the line an ^FT names
+    line: int = 0
+    # How far the frame reaches past the box, along it and down it: the point
+    # an ^FO names is that frame's corner, wherever a turn has put it
+    over: tuple = (0, 0)
+    # From the point an ^FT names to where the pen stops, along and down
+    pen: tuple = (0, 0)
+    # Whether the dot an ^FT names is the last one before the line, and in the
+    # characters, rather than the first one after
+    inside: bool = False
+    # Down to the point a right justified block's ^FO names at R, and at B
+    right: tuple = (0, 0)
+    # The character cell all this was worked out from (model.TextCell)
+    cell: object = None
+
+
+def placing(element) -> Placing:
+    """A text field's or a ^GS symbol's Placing: as it was when its box was
+    last measured, or as if the frame were the box where it never was."""
+    return getattr(element, 'placing', None) or Placing()
 
 
 def justified_origin(x: int, width: int, justify) -> int:
@@ -62,17 +91,23 @@ def field_anchor(element) -> tuple:
 
     - left justified, the top-left of the first character's cell, wherever
       the turn has put that character: the right end upright, the bottom at
-      R, and the footprint's own top-left at I and B, where the first
+      R, and about the footprint's own top-left at I and B, where the first
       character lands there anyway
     - right justified, the top-right of the cell at the footprint's left end
       (N, I) or bottom (R, B) - the last character upright and at B, the
       first at I and R
 
-    The ^FPR cells are read off the charts' drawings and are not tested on a
-    printer; FUNCTIONAL_SPEC.md section 18 says so. `ends` - the first and
-    last characters' advances - is kept on a text element by
+    The right justified ^FPR cells are read off the charts' drawings and are
+    not tested on a printer; FUNCTIONAL_SPEC.md section 18 says so. `ends` -
+    the first and last characters' advances - is kept on a text element by
     Document.sync_text_width. A block is placed as ^FPH: the manual does not
     say what ^FB does with the direction.
+
+    The corner is that of the frame the printer places the characters by,
+    which is not quite their footprint (Placing): it holds the gap after a
+    bitmap font's last character, every line a ^FB has room for, printed or
+    not, and in a scalable font is a dot short. Upright and left justified the
+    corner is the same one.
 
     The parser takes this off the point the file named and origin_zpl puts it
     back, both through named_offset, so the two are inverses by construction
@@ -89,27 +124,45 @@ def field_anchor(element) -> tuple:
             # The dot named is the bars' last one, not the one after it
             w -= 1
         return (x + w if right else x, y)
-    # Text only: a ^GD's `direction` is which way it leans, and its R is not
-    # ^FP's
-    if (getattr(element, 'element_type', None) != 'text'
-            or element.direction != 'R' or element.block is not None):
+    if getattr(element, 'element_type', None) not in ('text',
+                                                      'graphic_symbol'):
         return (width if right else 0, 0)
+    block = getattr(element, 'block', None)
+    reversed_ = (getattr(element, 'direction', 'H') == 'R' and block is None)
+    orientation = (getattr(element, 'orientation', 'N') or 'N').upper()
+    placed = placing(element)
+    along, down = placed.over
+    if right and block is not None:
+        run, _stack = frame_size(element)
+        if orientation == 'R':
+            return frame_point(element, 0, placed.right[0])
+        if orientation == 'I':
+            return (width - placed.inside, -down)
+        if orientation == 'B':
+            return (placed.right[1], -along)
+        return (run, 0)
+    if right and not reversed_:
+        return (width, 0)
 
     first, last = getattr(element, 'ends', None) or (0, 0)
-    orientation = (getattr(element, 'orientation', 'N') or 'N').upper()
     if orientation == 'R':          # reads downward, first character at the bottom
-        return (width if right else 0, max(0, height - first))
+        if right:
+            return (width, max(0, height - first))
+        return (-down, max(0, height - first) if reversed_ else 0)
     if orientation == 'B':          # reads upward, first character at the top
-        return (width, max(0, height - last)) if right else (0, 0)
+        return (width, max(0, height - last)) if right else (0, -along)
     if orientation == 'I':          # upside down, first character at the left
-        return (first, 0) if right else (0, 0)
-    return (last, 0) if right else (max(0, width - first), 0)
+        return (first, 0) if right else (-along, -down)
+    if right:
+        return (last, 0)
+    return (max(0, width - first) if reversed_ else 0, 0)
 
 
 def typeset_depth(element, font_path, dpi) -> int:
-    """Dots down an element to the line an ^FT names for it: the first
-    baseline of text - down its own frame, which turns with it
-    (named_offset) - the bottom of a ^GS symbol's cell, the bottom of a bar
+    """Dots down an element to the line an ^FT names for it: the baseline of
+    text, a block's last line's (TextElement.typeset_line) - down its own
+    frame, which turns with it (named_offset) - the bottom of a ^GS symbol's
+    cell, the bottom of a bar
     code's bars, and the bottom of everything else - the bottom-left corner
     the manual gives ^FT for boxes, bar codes and images.
 
@@ -119,9 +172,7 @@ def typeset_depth(element, font_path, dpi) -> int:
     """
     kind = getattr(element, 'element_type', None)
     if kind == 'text':
-        # A bitmap font's own baseline, magnified with it, or 3/4 of the way
-        # down a scalable font's cell
-        return element.baseline(font_path, dpi)
+        return element.typeset_line(font_path, dpi)
     if kind == 'graphic_symbol':
         return element.baseline_offset()
     if kind == 'barcode' and not element.in_series():
@@ -159,10 +210,8 @@ def typeset_point(element) -> tuple:
     return (element.x + dx, element.y + dy)
 
 
-# Which way a field's characters run in its own upright frame, by ^FP's
-# direction, and what each of ^A's turns does to that: a quarter turn
-# clockwise at R, so a line that ran right runs down.
-_RUNS = {'H': (1, 0), 'V': (0, 1), 'R': (-1, 0)}
+# What each of ^A's turns does to a way across a field's own upright frame: a
+# quarter turn clockwise at R, so a line that ran right runs down.
 _TURNS = {'N': lambda u, v: (u, v), 'R': lambda u, v: (-v, u),
           'I': lambda u, v: (-u, -v), 'B': lambda u, v: (v, -u)}
 
@@ -194,8 +243,8 @@ def named_offset(element) -> tuple:
     (dx, dy) from the footprint's top-left.
 
     ^FO names field_anchor's corner. ^FT names a line typeset_depth() down
-    the field - the first baseline of text, the bottom of a box, bar code or
-    image - and for text that line is in the field's own frame, turning with
+    the field - the baseline of text, a block's last one, the bottom of a box,
+    bar code or image - and for text that line is in the field's own frame, turning with
     it, as the manual's Field Interactions charts (Tables 45-48) draw it: ^FT
     names where the first baseline starts, which is its left end upright, its
     top at R, its right end at I and its bottom at B; where it ends when
@@ -267,7 +316,37 @@ def named_offset(element) -> tuple:
         along = last if right else max(0, run - first)
     else:
         along = run if right else 0
-    return frame_point(element, along, depth)
+    return _on_line(element, along, depth)
+
+
+def _on_line(element, along: int, depth: int) -> tuple:
+    """Where an ^FT naming the point `along` the line `depth` down a text
+    field's or a ^GS symbol's frame puts it in the footprint. In a bitmap font
+    the dot named is one of the characters', the last above the line and, at
+    I and B, the one at that end of the run - as the dot an ^FT names is in a
+    bar code's last row. A ^TB is named by the bottom of its block, which no
+    dot of it is in."""
+    dx, dy = frame_point(element, along, depth)
+    placed = placing(element)
+    angle = turn(element)['angle']
+    block = getattr(element, 'block', None)
+    cut = block is not None and block.cuts_off
+    if cut and angle == 90:
+        dx -= placed.over[1]
+    elif cut and angle == 180:
+        dy -= placed.over[1]
+    if placed.inside:
+        if angle in (180, 270):         # the end of the run
+            if angle == 180:
+                dx -= 1
+            else:
+                dy -= 1
+        if not cut and angle in (0, 270):       # the row above the line
+            if angle == 0:
+                dy -= 1
+            else:
+                dx -= 1
+    return dx, dy
 
 
 def _qr_offset(element) -> tuple:
@@ -309,11 +388,11 @@ def pen_after(element, depth, named) -> tuple:
     its justification, since the characters end there either way; the
     manual's own example strings five fields along one baseline that way.
     Every other line of text continues the same rule along the way its
-    characters run, in its own frame and turned with it (frame_point): down
-    a column, or down a line turned to R, on the baseline ^FT names there.
-    That is where a copy of the field would sit if it carried straight on,
-    which is exact for a copy and only close for a field of another size. A
-    block runs as ^FPH, as it is drawn and placed.
+    characters run, turned with it, from the point an ^FT would name for it
+    (Placing.pen): past the gap after a bitmap font's last character, and a
+    block's width along the line an ^FT names. A column or a right to left
+    line does not go on: a 203 dpi printer started the next field on the last
+    character's own cell, over it.
 
     Anything but text leaves the pen at `named`, the point its own ^FO or ^FT
     named, in absolute dots: the pen is where the field was put, and only
@@ -335,14 +414,14 @@ def pen_after(element, depth, named) -> tuple:
             return (element.x + first[0], element.y + first[1])
     if kind not in ('text', 'graphic_symbol'):
         return named
-    if kind == 'text':
-        direction = 'H' if element.block is not None else element.direction
-        run, stack = frame_size(element)
-        du, dv = _RUNS.get(direction, (1, 0))
-        dx, dy = frame_point(element, du * run, depth + dv * stack)
-        return (element.x + dx, element.y + dy)
-    dx, dy = frame_point(element, element.advance(), depth)
-    return (element.x + dx, element.y + dy)
+    start = 0
+    if (kind == 'text' and element.direction == 'R'
+            and element.block is None):
+        start = max(0, frame_size(element)[0] - element.ends[0])
+    dx, dy = _on_line(element, start, depth)
+    du, dv = _TURNS.get((element.orientation or 'N').upper(),
+                        _TURNS['N'])(*placing(element).pen)
+    return (element.x + dx + du, element.y + dy + dv)
 
 
 def following(element) -> tuple:
@@ -702,7 +781,8 @@ def resize_origin(element) -> dict:
 # The attributes a scale touches, on whichever element types have them.
 SCALED_ATTRIBUTES = ('x', 'y', 'width', 'height', 'typeset', 'font_height',
                      'font_width', 'thickness', 'diameter', 'module_width',
-                     'bar_height', 'font', 'origins', 'char_gap', 'ends')
+                     'bar_height', 'font', 'origins', 'char_gap', 'ends',
+                     'placing')
 
 
 def scale_state(element) -> dict:

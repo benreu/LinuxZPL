@@ -437,6 +437,14 @@ class FieldBlock:
         each, since that is how a ^FB's depth grows."""
         return lines * pitch
 
+    # Whether text past its depth is cut off, which is what stands on the
+    # point an ^FT names, rather than its last line
+    cuts_off = False
+
+    def lines_in(self, depth: int, pitch: int) -> int:
+        """How many lines a block this deep holds."""
+        return max(1, round(depth / max(1, pitch)))
+
     def scale(self, run: float, stack: float) -> None:
         """Scale by `run` along the lines and `stack` across them. A block
         keeps its line count: a scale is a scale, not a re-wrap."""
@@ -499,6 +507,7 @@ class TextBlock:
     # Its lines' pitch as a multiple of the font's height: font 0 at 30 dots
     # printed lines 38.3 dots apart
     LINE_PITCH = 1.277
+    cuts_off = True
     forced_breaks = False
     breaks_words = True
 
@@ -733,6 +742,9 @@ class TextElement(DesignElement):
         # Kept by Document.sync_text_width alongside the box, for the same
         # reason the box is: nothing else knows the font.
         self.ends = (0, 0)
+        # Where the printer's own frame for the field lies against that box
+        # (geometry.Placing), kept the same way; None until it is measured.
+        self.placing = None
 
     def _measure(self, font_path: str, text=None) -> float:
         """Advance width of the text at em = font_height, or 0 if unmeasurable.
@@ -865,11 +877,86 @@ class TextElement(DesignElement):
 
     def baseline(self, default_font_path: Optional[str] = None,
                  dpi: int = zpl_fonts.DEFAULT_DPI) -> int:
-        """Dots from the field's top down to its first baseline, which is
-        what ^FT names: a bitmap font's own, or 3/4 of a scalable font's
-        height."""
+        """Dots from the field's top down to its first baseline: a bitmap
+        font's own, or 3/4 of a scalable font's height."""
         from . import textraster
         return textraster.cell_baseline(self.cell(default_font_path, dpi))
+
+    def typeset_line(self, default_font_path: Optional[str] = None,
+                     dpi: int = zpl_fonts.DEFAULT_DPI) -> int:
+        """Dots from the field's top down to the line an ^FT names."""
+        run, stack = geometry.frame_size(self)
+        return self.placed_in(self.cell(default_font_path, dpi), run,
+                              stack).line
+
+    def placed_in(self, cell: TextCell, run: int, stack: int):
+        """The geometry.Placing of this field in characters of `cell`, `run`
+        by `stack` dots in its own upright frame.
+
+        Read off a 203 dpi printer, upright and at every turn. ^FO names a
+        corner of a frame that holds the gap after a bitmap font's last
+        character as well as those between, and ^FP's after any font's; and
+        that in font 0, and fonts P to V, is a dot short of the box along it
+        and down it. A column's, and a right to left line's, is as wide as the
+        font whatever is in it. A ^FB's is as deep as every line it has room
+        for, printed or not, so ^FT names the last of those lines - "from
+        bottom to top", as the manual has a block grow - and a ^TB's stands on
+        its bottom edge.
+        """
+        from . import textraster
+        bitmap = cell.baseline is not None
+        short = 0 if bitmap else -1
+        line = textraster.cell_baseline(cell)
+        block = self.block
+        if block is not None and block.cuts_off:
+            return geometry.Placing(
+                block.height, (short + 1, short), (block.width, 0), bitmap,
+                (short, block.height), cell)
+        if block is not None:
+            pitch = block.pitch(cell.height)
+            rise = (block.max_lines - 1) * pitch
+            return geometry.Placing(
+                line + rise, (short, rise + cell.height - stack + short),
+                (block.width, 0), bitmap, (short - block.line_spacing, rise),
+                cell)
+        gap = cell.spacing(self.direction)
+        if self.direction == 'V':
+            over = (cell.width - run + short, gap + short)
+            pen = (0, stack - cell.height)
+        elif self.direction == 'R':
+            over = (cell.width - self.ends[0] + short, short)
+            pen = (self.ends[0] - run, 0)
+        else:
+            over = (gap + short, short)
+            pen = (run + gap, 0)
+        return geometry.Placing(line, over, pen, bitmap, cell=cell)
+
+    def _within_reach(self) -> 'TextElement':
+        """This field, or a copy that prints the same whose ^FO or ^FT is not
+        off the label.
+
+        Turned, the frame a printer places it by can start before the
+        characters do, so a field near the edge may have no ^FO that puts it
+        there. A block does when it has room for lines that are not in it,
+        which are left out; and an ^FT names a point among the characters.
+        """
+        if self.placing is None or min(geometry.typeset_point(self)) >= 0:
+            return self
+        near = copy.copy(self)
+        run, stack = geometry.frame_size(self)
+        cell = self.placing.cell
+        if self.block is not None and not self.block.cuts_off:
+            near.block = self.block.copy()
+            near.block.max_lines = min(
+                near.block.max_lines,
+                near.block.lines_in(stack, near.block.pitch(cell.height)))
+            near.placing = near.placed_in(cell, run, stack)
+            if near.typeset is not None:
+                near.typeset = near.placing.line
+        if (near.typeset is None and near.justify != geometry.JUSTIFY_RIGHT
+                and min(geometry.typeset_point(near)) < 0):
+            near.typeset = near.placing.line
+        return near
 
     def printed_width(self, default_font_path: Optional[str] = None,
                       text=None, dpi: int = zpl_fonts.DEFAULT_DPI) -> int:
@@ -1060,9 +1147,10 @@ class TextElement(DesignElement):
                offset=(0, 0),
                font_device: str = zpl_fonts.DEFAULT_FONT_DEVICE) -> str:
         """Convert to ZPL commands."""
+        placed = self._within_reach()
         effective_font = self.printer_font_name or printer_font_name
         turn = self.orientation or 'N'
-        zpl = self.origin_zpl(offset)
+        zpl = placed.origin_zpl(offset)
         # Locked, the width is left for the font's standard matrix to give
         # the height: "If you specify only the height or width value, the
         # standard matrix for that font automatically determines the other
@@ -1086,7 +1174,7 @@ class TextElement(DesignElement):
         else:
             zpl += f"^A{self.font_code}{turn},{self.font_height},{self.font_width}\n"
         if self.block is not None:
-            zpl += self.block.to_zpl(turn) + "\n"
+            zpl += placed.block.to_zpl(turn) + "\n"
         zpl += self.parameter_zpl()
         # ^FR immediately before the data it reverses, not right after ^FO -
         # the working convention, and the one place this differed from it.
@@ -1421,6 +1509,14 @@ class GraphicSymbolElement(DesignElement):
         return graphic_symbols.advance(self.glyphs(), self.font_height,
                                        self.font_width)
 
+    @property
+    def placing(self):
+        """The frame a printer places the symbols by (geometry.Placing): a
+        bitmap font's, which holds the gap after the last one."""
+        return geometry.Placing(self.baseline_offset(),
+                                (self.advance() - self.run(), 0),
+                                (self.advance(), 0), True)
+
     def sync_box(self) -> None:
         """Resize the footprint to the symbols it holds, turned as they are."""
         was = self.width
@@ -1460,7 +1556,12 @@ class GraphicSymbolElement(DesignElement):
         """Convert to ZPL commands. All three of ^GS's parameters are always
         written: an omitted h or w is whatever ^CF last set, which the parser
         has already folded in and a save does not write."""
-        return (self.origin_zpl(offset) +
+        near = self
+        if self.typeset is None and min(geometry.typeset_point(self)) < 0:
+            # Turned, and nearer the edge than the gap after the last symbol
+            near = copy.copy(self)
+            near.typeset = self.baseline_offset()
+        return (near.origin_zpl(offset) +
                 f"^GS{self.orientation or 'N'},{self.font_height},{self.font_width}\n" +
                 self.reverse_zpl() + self.data_zpl())
 
@@ -4374,9 +4475,15 @@ class Document:
         # before this runs, and a turn changes where the point is, so the box
         # as it was cannot say where its ^FT was. The point is written from
         # wherever the corner puts it, which prints what the canvas shows.
-        if element.typeset is not None:
-            element.typeset = element.baseline(self.font_path, self.dpi)
+        placing = element.placed_in(element.cell(self.font_path, self.dpi),
+                                    run, stack)
+        if element.placing is not None:
+            element.placing = placing
         anchor = geometry.field_anchor(element)
+        # The first time, there was no frame to have pinned the corner of
+        element.placing = placing
+        if element.typeset is not None:
+            element.typeset = placing.line
         if anchor != pinned:
             element.x = max(0, element.x + pinned[0] - anchor[0])
             element.y = max(0, element.y + pinned[1] - anchor[1])
