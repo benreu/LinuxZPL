@@ -80,9 +80,8 @@ RESIDENT_FONTS = [
 # directions: the gap runs along a row and never down a column.
 #
 # Table 33 gives one gap and baseline per font, measured against the 203 dpi
-# cell. Only E and H have a bigger cell at 300 and 600 dpi, and theirs are
-# scaled from it here - inferred, not from the manual; see FUNCTIONAL_SPEC.md
-# section 18. Fonts P to V are font 0 at sizes of their own (font0.fixed), and
+# cell. Only E and H have a bigger cell at 300 and 600 dpi, and theirs were
+# read off a 300 dpi printer; see FUNCTIONAL_SPEC.md section 18. Fonts P to V are font 0 at sizes of their own (font0.fixed), and
 # GS is ^GS's own, so none of them is here.
 _BITMAP_203 = {'A': (9, 5, 1, 7), 'B': (11, 7, 2, 11), 'C': (18, 10, 2, 14),
                'D': (18, 10, 2, 14), 'E': (28, 15, 5, 23), 'F': (26, 13, 3, 21),
@@ -90,7 +89,7 @@ _BITMAP_203 = {'A': (9, 5, 1, 7), 'B': (11, 7, 2, 11), 'C': (18, 10, 2, 14),
 # The two whose backslash prints as one whatever the ^CI, where every other
 # font has a cent sign for it under ^CI28 (fields.keep_characters)
 WITH_BACKSLASH = 'EH'
-_BITMAP_LARGER = {'E': (42, 20), 'H': (34, 22)}      # at 300 and 600 dpi
+_BITMAP_LARGER = {'E': (42, 20, 6, 31), 'H': (34, 22, 6, 30)}  # at 300 and 600
 MAX_MAGNIFICATION = 10
 
 
@@ -106,16 +105,8 @@ class BitmapCell(NamedTuple):
 def _bitmap_base(code: str, dpi: int = DEFAULT_DPI):
     """A resident bitmap font's unmagnified (height, width, gap, baseline) at
     this resolution, or None for a font that is not one."""
-    base = _BITMAP_203.get((code or '').upper())
-    if base is None:
-        return None
-    base_h, base_w, gap, baseline = base
-    if dpi >= 300 and code.upper() in _BITMAP_LARGER:
-        larger_h, larger_w = _BITMAP_LARGER[code.upper()]
-        gap = int(round(gap * larger_w / base_w))
-        baseline = int(round(baseline * larger_h / base_h))
-        base_h, base_w = larger_h, larger_w
-    return base_h, base_w, gap, baseline
+    code = (code or '').upper()
+    return (dpi >= 300 and _BITMAP_LARGER.get(code)) or _BITMAP_203.get(code)
 
 
 def matrix(code: str, dpi: int = DEFAULT_DPI) -> Optional[Tuple[int, int]]:
