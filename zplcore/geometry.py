@@ -464,7 +464,7 @@ def _past_box(element, kind, named) -> tuple:
         return named[0] + along, named[1] - 2
     if kind == 'diagonal':
         # A run of dots past its corner: the line's own thickness
-        along += max(2, element.thickness) - 1
+        along += _diagonal_run(element) - 1
     if element.typeset is None:
         return named[0] + along, named[1] + element.height - 1
     return named[0] + along, named[1]
@@ -1390,26 +1390,48 @@ def turn(element) -> dict:
     return {'angle': 0, 'offset': (0, 0)}
 
 
+def _diagonal_run(element) -> int:
+    """The dots a ^GD puts on each row: its thickness, and never under 2."""
+    return max(2, element.thickness)
+
+
 def diagonal_points(element) -> list:
     """The four corners of a ^GD line, as (x, y) in dots, in the element's
     own frame with the box's top-left at 0,0.
 
-    The line is a run of `thickness` dots on every row, so its ends are
-    horizontal cuts along the top and bottom of the box: a parallelogram that
-    fills the w x h box exactly, and fills it solid once the runs are as long
-    as the box is wide. Both canvases and the preview draw from this, so none
-    of them can hold a different opinion about which way it leans or how
-    thick it is - the same reason barcode_rects exists.
+    The line is a run of dots on every row, so its ends are horizontal cuts
+    along the top and bottom of the box. The left end of the run goes from one
+    corner of the box to the opposite one, and the run lies to its right, so
+    the line reaches past the box's right edge by its own thickness - as a
+    ZT410 drew it, dot for dot. Both canvases draw from this, and the preview
+    from the rows it stands for (diagonal_rows), so none of them can hold a
+    different opinion about which way it leans or how thick it is - the same
+    reason barcode_rects exists.
 
     In order: the left and right ends of the run on one edge of the box, then
     the right and left ends of the run on the other - so the second and third
     are the two right ends.
     """
     w, h = element.width, element.height
-    t = max(1, min(element.thickness, w))
+    t = _diagonal_run(element)
     if element.direction == 'L':        # top-left to bottom-right
-        return [(0, 0), (t, 0), (w, h), (w - t, h)]
-    return [(0, h), (t, h), (w, 0), (w - t, 0)]
+        return [(0, 0), (t, 0), (w + t, h), (w, h)]
+    return [(0, h), (t, h), (w + t, 0), (w, 0)]
+
+
+def diagonal_rows(element) -> list:
+    """A ^GD line's rows from the top, as (x, length) in dots from its box's
+    left edge: the dots a printer puts down. It counts the slope in parts of
+    a dot, rounded down, so a run that would start on a whole dot after
+    others that did not starts one before it."""
+    slope = (element.width << 16) // max(1, element.height)
+    leans_left = element.direction == 'L'
+    rows = []
+    for row in range(1, element.height + 1):
+        across = row * slope >> 16
+        rows.append((across if leans_left else element.width - across,
+                     _diagonal_run(element)))
+    return rows
 
 
 def printed_border(element) -> int:

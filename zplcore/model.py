@@ -1606,10 +1606,10 @@ class DiagonalLineElement(DesignElement):
     """^GD - a straight line from one corner of its box to the opposite one.
 
     The thickness is measured across the label, not square to the line: each
-    row of dots gets a run `thickness` long, so the ends are horizontal cuts
-    and the whole line stays inside the w x h box. A shallow line is therefore
-    thinner on paper than a steep one of the same thickness. At a thickness
-    of the full width the runs meet and the box fills solid.
+    row of dots gets a run `thickness` long, so the ends are horizontal cuts.
+    A shallow line is therefore thinner on paper than a steep one of the same
+    thickness. The box holds the run's left end, and the run reaches past its
+    right edge (geometry.diagonal_points).
     """
 
     # ^GD's own range for the box, "3 to 32000" on each side
@@ -1641,7 +1641,7 @@ class DiagonalLineElement(DesignElement):
 
     @staticmethod
     def thickness_limit(width: int) -> int:
-        """Thickest useful line: at the full width the box fills solid."""
+        """The thickest an editor offers: as long a run as the box is wide."""
         return max(1, width)
 
     def max_thickness(self) -> int:

@@ -593,28 +593,22 @@ class ZPLRenderer:
             self._invert_under(mask, (element.x, element.y))
 
     def _render_diagonal(self, params: str):
-        """Draw a ^GD line through the same element and corners the canvas
-        draws, for the reason _render_frame gives."""
+        """Draw a ^GD line through the same element the canvas draws, for the
+        reason _render_frame gives, a row of dots at a time."""
         element = DiagonalLineElement(self.current_x, self.current_y,
                                       *parser._read_diagonal(params))
         self._put(element)
-        # PIL fills a polygon's edges as well as its inside, so the right end
-        # of each run and the bottom row come in a dot - as _render_frame's
-        # box does - or every ^GD would draw a dot wider and taller here than
-        # on the canvas.
-        corners = [(x - (1 if end in (1, 2) else 0), min(y, element.height - 1))
-                   for end, (x, y) in enumerate(geometry.diagonal_points(element))]
-
-        if self.current_reverse:
-            # The colour has nothing to choose between under ^FR, as for a
-            # ^GB: the line is a mask, and what is under it is inverted.
-            mask = Image.new('L', (element.width, element.height), 0)
-            ImageDraw.Draw(mask).polygon(corners, fill=255)
-            self._invert_under(mask, (element.x, element.y))
-            return
-        ink = (255, 255, 255) if element.colour == 'W' else (0, 0, 0)
-        self.draw.polygon([(element.x + x, element.y + y) for x, y in corners],
-                          fill=ink)
+        # The colour has nothing to choose between under ^FR, as for a ^GB:
+        # what is under the line is inverted.
+        mask = (Image.new('L', self.image.size, 0) if self.current_reverse
+                else None)
+        draw = self.draw if mask is None else ImageDraw.Draw(mask)
+        ink = (255 if mask is not None
+               else (255, 255, 255) if element.colour == 'W' else (0, 0, 0))
+        for y, (x, run) in enumerate(geometry.diagonal_rows(element), element.y):
+            draw.line([(element.x + x, y), (element.x + x + run - 1, y)], fill=ink)
+        if mask is not None:
+            self._invert_under(mask, (0, 0))
 
     def _render_ellipse(self, params: str):
         """Draw a ^GE ellipse through the same element and ring the canvas
