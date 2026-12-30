@@ -641,12 +641,15 @@ offered for it.
 **A PDF417's and a MicroPDF417's rows are a height in dots.** Neither's `h`
 is a multiple of the module: the manual's own `^BF` example, `^BY6^BFN,8,3`,
 is drawn with modules 6 dots wide and rows 8 dots tall, and a printer drew
-both `^BY2^BFN,4` and `^BY2^B7N,4` in rows 4 dots tall. An omitted `^B7` `h`
-is `^BY`'s whole-symbol height divided by however many rows the data needs,
-which is not known until the data has been encoded - so it is worked out
-then and written back. Its module width is
-`^BY`'s, so it writes a `^BY`; an omitted `h` is `^BY`'s height, or 10 when
-there is no `^BY` either, as the manual says. Its `m` names one of 34 fixed
+both `^BY2^BFN,4` and `^BY2^B7N,4` in rows 4 dots tall. An omitted `h`
+is `^BY`'s whole-symbol height divided by however many rows the symbol has,
+rounded down and never under 1, as a printer drew both (§18) - for a `^BF`,
+10 when there is no `^BY` either. How many rows is not known until the data
+has been encoded, so it is worked out then and written back. The module width
+is `^BY`'s, so each writes a `^BY`. A `^B7` with neither its columns nor its
+rows given takes the manual's 1:2 aspect ratio as a printer takes it: the
+fewest columns that bring the symbol nearest half as tall as it is wide,
+counting a row as 3 modules tall whatever `h` says. `^BF`'s `m` names one of 34 fixed
 sizes rather than letting the data choose one, so the Size row offers all 34
 by columns and rows, and data too long for the size draws nothing and keeps
 that size's footprint. A drag asks for a module width across and a row height
@@ -3958,6 +3961,14 @@ rather than requirements:
   `zplcore/pdf417_patterns.py`). There is no other set of them, and no
   formula that generates them; the tests check every one against the
   standard's own structural rules rather than taking the table on trust.
+- **The shape of a `^B7` that names neither columns nor rows, and the size of
+  a `^B7`, `^BF` or `^BX` that leaves it to `^BY`'s height, are a ZT410's** at
+  203 dpi, not the manual's words. It chose 1 column up to 20 codewords, 2 up
+  to 42, 3 up to 72 and so on to 16 up to 928, checked at 347 counts and at
+  fifteen truncated; `h`, the module width and `^BY` had no part in it. The
+  manual has `^BX` round the height it divides to the nearest and `^BF` take
+  `^BY`'s height for each row; the printer rounded every one down, at 24
+  heights from 1 to 65 dots, and divided `^BF`'s among its rows too.
 - **`^BF`'s `h` is each row's height in dots, as printed.** The manual's
   drawing of its own example has modules 6 dots wide and rows 8 dots tall
   for `^BY6^BFN,8`, and the new_commands label printed `h` 8, 10, 4 and 12
