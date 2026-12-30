@@ -12,10 +12,11 @@ could not establish to the standard the rest of these symbologies are held
 to; see FUNCTIONAL_SPEC.md section 18.
 """
 
+import math
+
 from . import code128
 from . import ean8
 from . import ean13
-from . import upca
 from . import upce
 
 # ^BR's b: which symbology, by the manual's own numbering.
@@ -27,9 +28,8 @@ TYPES = {
 }
 DEFAULT_TYPE = '1'
 
-# The six this module can draw, and what draws each.
-LINEAR = {'upca': upca.encode, 'upce': upce.encode, 'ean13': ean13.encode,
-          'ean8': ean8.encode}
+# The six this module can draw.
+NAMES = {'upca': "UPC-A", 'upce': "UPC-E", 'ean13': "EAN-13", 'ean8': "EAN-8"}
 GS1_128 = ('gs1_128_cc_ab', 'gs1_128_cc_c')
 
 # The six it cannot, with the name the manual gives each.
@@ -45,7 +45,7 @@ DATABAR = {
 # What a printer makes of each type's size, in modules, all read off a ZT410.
 # The blank it keeps either side of the bars is part of the symbol, which ^FO
 # and ^FT place with it in:
-QUIET = dict.fromkeys(LINEAR, 7)
+QUIET = dict.fromkeys(NAMES, 7)
 QUIET.update(dict.fromkeys(GS1_128, 10))
 # The bars' height, where the command's own height does nothing - which is
 # every type but the two GS1-128s:
@@ -62,6 +62,8 @@ WIDTH = {'omnidirectional': 96, 'truncated': 96, 'stacked': 50,
 
 # The height the bars of the other two get when the command gives none
 DEFAULT_HEIGHT = 25
+# How many digits a UPC or an EAN may be given before nothing prints
+MOST_DIGITS = 12
 # How many symbol characters a GS1-128 with CC-C needs after its FNC1, being
 # as wide as the narrowest CC-C: a printer draws nothing for fewer
 CC_C_LEAST = 3
@@ -101,28 +103,37 @@ def height(number, separator: int = 1):
     return HEIGHT[name] + SEPARATORS.get(name, 0) * separator
 
 
-def normalize(data: str, kind: str) -> str:
-    """What the interpretation line shows for this type."""
-    linear, _composite = split(data)
-    if kind == 'upca':
-        return upca.normalize(linear)
-    if kind == 'upce':
-        try:
-            return upce.normalize(linear)
-        except ValueError:
-            return linear
-    if kind == 'ean13':
-        return ean13.normalize(linear)
+def _check_digit(data: str) -> str:
+    """The check digit a printer gives a ^BR's UPC or EAN. It is over all of
+    the data, digits left out of the bars among them, and takes a character
+    that is no digit for its code past '0'."""
+    total = sum((ord(char) - ord('0')) * (1 if i % 2 else 3)
+                for i, char in enumerate(reversed(data)))
+    digit = 10 - int(math.fmod(total, 10))
+    return str(digit) if digit < 10 else '0'
+
+
+def _bars(data: str, kind: str) -> list:
+    """A UPC's or an EAN's bars from ^BR, which does not fit the data to them
+    as ^BU, ^B9, ^BE and ^B8 do. One digit too many is taken off the front, and
+    a UPC-A's then sets the parity as an EAN-13's first digit does."""
+    if len(data) > MOST_DIGITS:
+        raise ValueError(f"^BR prints no {NAMES[kind]} for more than "
+                         f"{MOST_DIGITS} digits")
+    digits, check = ean13.digits(data), _check_digit(data)
     if kind == 'ean8':
-        return ean8.normalize(linear)
-    return linear
+        return ean8.bars(digits[-ean8.LENGTH:].rjust(ean8.LENGTH, '0') + check)
+    if kind == 'upce':
+        body = upce.compress(digits[-upce.LENGTH:].rjust(upce.LENGTH, '0'))
+        return upce.bars('0' + body + check)
+    return ean13.bars(digits.rjust(12, '0') + check)
 
 
 def encode(data: str, kind: str = 'omnidirectional') -> list:
     """Module widths for ^BR's linear part, alternating bar/space."""
     linear, _composite = split(data)
-    if kind in LINEAR:
-        return LINEAR[kind](linear)
+    if kind in NAMES:
+        return _bars(linear, kind)
     if kind in GS1_128:
         # Types 11 and 12 are GS1-128: Code 128 with an FNC1 in front, so a
         # reader takes the digits as application identifiers.

@@ -19,7 +19,8 @@ def normalize(data: str) -> str:
 
     The manual: field data is "limited to exactly 11 characters. ZPL II
     automatically truncates or pads on the left with zeros" - the same
-    fitting EAN-13 does, one digit shorter.
+    fitting EAN-13 does, one digit shorter. So the twelve digits printed
+    under a UPC-A are the same symbol as the first eleven of them.
     """
     base = ean13.fit(data, LENGTH)
     return base + code128.ucc_check_digit(base)
@@ -33,4 +34,4 @@ def encode(data: str) -> list:
     the left-hand group, which is why UPC-A has no parity of its own to
     encode and only ever spells twelve digits in ninety-five modules.
     """
-    return ean13.encode('0' + ean13.fit(data, LENGTH))
+    return ean13.bars('0' + normalize(data))

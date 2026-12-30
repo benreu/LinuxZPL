@@ -25,21 +25,31 @@ EDGE = "101"
 MIDDLE = "01010"
 
 
-def fit(data: str, n: int) -> str:
-    """`data`'s digits, to exactly `n` of them.
+def digits(data: str) -> str:
+    """`data` as a printer reads a UPC's or an EAN's: a character that is no
+    digit is a 0, and still takes up its place."""
+    return ''.join(ch if '0' <= ch <= '9' else '0' for ch in data)
 
-    Longer is truncated to the last n - the most recently given, and
-    presumably most significant - and shorter is padded with zeros on the
-    left. Both are ZPL's own words for how EAN-13 and its extensions treat
-    field data that is the wrong length.
+
+def fit(data: str, n: int) -> str:
+    """The `n` digits a UPC or EAN whose check digit comes after them takes
+    from `data`.
+
+    Fewer are padded with zeros on the left. One more is taken for the check
+    digit, right or wrong: it is left off, and the printer works out its own.
+    With more than that it is the last n. All read back from a ZT410's bars -
+    ZPL only says that it "automatically truncates or pads".
     """
-    digits = ''.join(ch for ch in data if ch.isdigit())
-    return digits[-n:].rjust(n, '0')
+    found = digits(data)
+    return found[:n] if len(found) == n + 1 else found[-n:].rjust(n, '0')
 
 
 def normalize(data: str) -> str:
-    """The 12-digit value EAN-13 actually carries, plus its check digit."""
+    """The 12-digit value EAN-13 actually carries, plus its check digit. Of
+    more than 13 digits it is the first, then the last 11."""
     base = fit(data, 12)
+    if len(data) > 13:
+        base = digits(data)[0] + base[1:]
     return base + code128.ucc_check_digit(base)
 
 
@@ -63,7 +73,11 @@ def encode(data: str) -> list:
     `data` is fit to 12 digits and given a check digit exactly as
     `normalize` does, so a caller does not have to normalize it first.
     """
-    full = normalize(data)
+    return bars(normalize(data))
+
+
+def bars(full: str) -> list:
+    """Module widths for all 13 digits of an EAN-13, whatever its last is."""
     bits = EDGE
     parity = _LEFT_PARITY[int(full[0])]
     for code, digit in zip(parity, full[1:7]):

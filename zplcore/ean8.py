@@ -14,14 +14,22 @@ LENGTH = 7
 
 
 def normalize(data: str) -> str:
-    """The eight digits EAN-8 actually carries, check digit included."""
-    base = ean13.fit(data, LENGTH)
+    """The eight digits EAN-8 actually carries, check digit included.
+
+    A ZT410 took 9 to 13 digits for an EAN-13's: the sixth to the twelfth of
+    them.
+    """
+    base = ean13.fit(data[5:12] if 8 < len(data) < 14 else data, LENGTH)
     return base + code128.ucc_check_digit(base)
 
 
 def encode(data: str) -> list:
     """Module widths for an EAN-8 barcode, alternating bar/space."""
-    digits = normalize(data)
+    return bars(normalize(data))
+
+
+def bars(digits: str) -> list:
+    """Module widths for all 8 digits of an EAN-8, whatever its last is."""
     bits = ean13.EDGE
     for digit in digits[:4]:
         bits += ean13.CODES['A'][int(digit)]

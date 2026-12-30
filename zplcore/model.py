@@ -1902,7 +1902,7 @@ class BarcodeElement(DesignElement):
                 value += code128.ucc_check_digit(value)
             return i2of5.normalize(value)
         if symbology == 'databar':
-            return databar.normalize(value, databar.kind(self.databar_type))
+            return databar.split(value)[0]      # there is no line to show it in
         if symbology in symbologies.POSTAL:
             return postal.normalize(self._raw_value(), self._postal_kind())
         if symbology == 'logmars':
