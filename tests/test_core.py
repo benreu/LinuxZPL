@@ -3376,6 +3376,10 @@ for _source, _sizes in (
         for h in _sizes}
     check(f"printed: {_source[9:12]} with no size of its own rounds ^BY's "
           "height down over its rows", _drawn == _sizes, _drawn)
+    _drawn = {h: ImageOps.invert(ZPLRenderer(400, 300).render(
+        f"^XA^PW400^LL300^FO10,10{_source.format(h)}^FS^XZ").convert('L')
+        ).getbbox()[3] - 10 for h in _sizes}
+    check("and the preview draws it that size", _drawn == _sizes, _drawn)
 
 # The manual's own example, p.192: the paragraph seven times over is too
 # much for one 9 by 83 symbol, and prints as three.
