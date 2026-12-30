@@ -13744,6 +13744,18 @@ check("the scalable font 0 and a downloaded font are not bitmap fonts",
 check("E has a bigger cell at 300 dpi",
       zpl_fonts.bitmap_cell('E', 28, 15, 203)[:2] == (28, 15)
       and zpl_fonts.bitmap_cell('E', 42, 20, 300)[:2] == (42, 20))
+# Read off a ZT410 at 300 dpi: HEH in font E is 26 dots a letter and stands 31
+# down, in font H 28 and 30, and both exactly twice that at twice the size
+check("and E and H the gap and baseline a 300 dpi printer gave them",
+      [tuple(zpl_fonts.bitmap_cell(*size, 300)) for size in
+       (('E', 42, 20), ('H', 34, 22), ('E', 84, 40), ('H', 68, 44))]
+      == [(42, 20, 6, 31), (34, 22, 6, 30), (84, 40, 12, 62),
+          (68, 44, 12, 60)],
+      [tuple(zpl_fonts.bitmap_cell(*size, 300)) for size in
+       (('E', 42, 20), ('H', 34, 22), ('E', 84, 40), ('H', 68, 44))])
+check("where every other bitmap font prints as it does at 203",
+      all(zpl_fonts.bitmap_cell(code, 60, 40, 300)
+          == zpl_fonts.bitmap_cell(code, 60, 40, 203) for code in 'ABCDFG'))
 
 # The calibration label, as printed and scanned
 _scanned = zpl_parser.parse_zpl(
