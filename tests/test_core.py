@@ -11597,6 +11597,43 @@ check("and the two compose, ^LS against ^LH",
       (_both.elements[0].x, _both.elements[0].y) == (120, 150),
       (_both.elements[0].x, _both.elements[0].y))
 
+# A shift goes the other way for the fields after a ^POI, and only for those: the
+# label is turned end for end once they are placed. Each x is where a ZT410 put
+# the box, before the turn. A save writes one ^LS and one ^PO, so it has to put
+# the difference into each ^FO.
+_BOX, _BOX2 = '^FO50,50^GB40,30,30^FS', '^FO300,300^GB40,30,30^FS'
+_turned_wrong = []
+for _body, _at in ((f'^POI^LS25{_BOX}', [75]), (f'^LS25^POI{_BOX}', [75]),
+                   (f'^POI^LS-25{_BOX}', [25]), (f'^PMY^LS25{_BOX}', [25]),
+                   (f'^LS25{_BOX}^POI', [25]),
+                   (f'^POI^LS25{_BOX}^PON{_BOX2}', [75, 275]),
+                   (f'{_BOX}^LS25^POI{_BOX2}', [50, 325]),
+                   (f'^LS25{_BOX}^POI{_BOX2}', [25, 325]),
+                   (f'^LH100,100^POI^LS25{_BOX}', [175])):
+    _zpl = f"^XA^PW832^LL600{_body}^XZ"
+    _turned = zpl_parser.parse_zpl(_zpl)[0]
+    _out = _turned.to_zpl()
+    _again = zpl_parser.parse_zpl(_out)[0]
+    if ([e.x for e in _turned.elements] != _at
+            or [e.x for e in _again.elements] != _at
+            or ZPLRenderer(832, 600).render(_zpl).tobytes()
+            != ZPLRenderer(832, 600).render(_out).tobytes()):
+        _turned_wrong.append((_body, _at, [e.x for e in _turned.elements], _out))
+check("printed: ^LS shifts the fields after a ^POI to the right, and a save and "
+      "the preview agree", not _turned_wrong, _turned_wrong)
+_kept_shift = [
+    (z, _saved_body(f"^XA^PW812^LL1218{z}^GB40,30,30^FS^XZ").split(' ')[:-2])
+    for z in ('^LS30^FO50,50', '^LS60^FO50,50', '^LS-25^FO50,50',
+              '^LH100,100^LS30^FO50,50')]
+check("a ^LS and the ^FO after it are saved as the file has them, with no ^LH "
+      "made up and no ^FO below 0",
+      all(''.join(out) == z for z, out in _kept_shift), _kept_shift)
+_flip_doc = zpl_parser.parse_zpl(f"^XA^PW832^LL600^LS25{_BOX}^XZ")[0]
+_flip_doc.transform.invert = True
+check("inverting a label with a shift leaves its fields where they are on it",
+      zpl_parser.parse_zpl(_flip_doc.to_zpl())[0].elements[0].x == 25,
+      _flip_doc.to_zpl())
+
 # ^LT registers the label against the media; it does not lay fields out on it
 _lt = zpl_parser.parse_zpl(
     "^XA^PW812^LL1218^LT10^FO50,50^A0N,30,30^FDx^FS^XZ")[0]
