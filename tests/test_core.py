@@ -1375,9 +1375,10 @@ check("an image member's box scales and its bitmap re-dithers at the new size",
       and im._pil_image.size == (60, 60), (im.width, im.height))
 
 d, t, f = text_and_frame()
-t.typeset = 30; box = geometry.selection_bounds([t, f])
+t.typeset = t.baseline(); box = geometry.selection_bounds([t, f]); was = t.typeset
 geometry.resize_by_handle(d, d.resize_target(), 'bm', 0, box[3])            # x2 down
-check("a ^FT baseline offset scales down the label", t.typeset == 60, t.typeset)
+check("a ^FT baseline offset scales down the label",
+      t.typeset == t.baseline() and abs(t.typeset - 2 * was) <= 1, (was, t.typeset))
 
 d, a, b, c, e, (outer, inner) = nest()
 d.select(a); was = box_of(c)
@@ -8568,6 +8569,40 @@ check("a field turned to R stretched across the label keeps its baseline "
       "in proportion",
       (_wide.font_height, _wide.typeset) == (80, 60),
       (_wide.font_height, _wide.typeset))
+
+# An edit that changes how tall a field is moves the line its ^FT names, so
+# the point written has to be found from the field as it is now. Written from
+# where the line used to be, the field opened somewhere else than it was left.
+_moved = []
+for _body in ('^GB50,40,3', '^GC40,3', '^GE50,40,3', '^GD50,40,3',
+              '^GFA,8,8,2,F00FF00FF00FFFFF', '^BCN,40,N^FD123',
+              *(f'^GS{_t},40,40^FDA' for _t in 'NRIB'),
+              *(f'^A0{_t},30,30^FDHello' for _t in 'NRIB'),
+              '^AFN,26,13^FDHello', '^A0R,30,30^FB150,2^FDHello there'):
+    for _place in ('', ',1'):
+        _sized = zpl_parser.parse_zpl(
+            f'^XA^PW800^LL800^FT300,300{_place}{_body}^FS^XZ')[0]
+        _el = _sized.elements[0]
+        _was = box_of(_el)
+        geometry.resize_by_handle(_sized, _el, 'br', 60, 60)
+        _back = box_of(zpl_parser.parse_zpl(_sized.to_zpl())[0].elements[0])
+        if box_of(_el) == _was or _back != box_of(_el):
+            _moved.append((_body, _place, _was, box_of(_el), _back))
+check("a field placed by ^FT opens where it was left after being resized",
+      not _moved, _moved)
+
+_grown = zpl_parser.parse_zpl(
+    '^XA^PW800^LL800^FT100,300^A0N,30,30^FDAB^FS^FT^A0N,30,30^FDCD^FS'
+    '^FT^A0N,30,30^FDEF^FS^XZ')[0]
+_cd = _grown.elements[1]
+_cd.font_height = 60
+_grown.sync_text_width(_cd)
+_grown.follow_chains()
+_back = zpl_parser.parse_zpl(_grown.to_zpl())[0]
+check("so does one that follows another, and the field after it",
+      [box_of(e) for e in _back.elements] == [box_of(e) for e in _grown.elements],
+      ([box_of(e) for e in _back.elements],
+       [box_of(e) for e in _grown.elements], _grown.to_zpl()))
 
 # The third label, tests/fixtures/ft_turned.zpl, printed from the console on
 # the same printer, with tick marks at each ^FT's own coordinates. Measured
