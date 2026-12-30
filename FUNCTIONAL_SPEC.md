@@ -848,9 +848,16 @@ more or less than that:
   bars, has not - and a Codabar's its start and stop letters. A Code 93's has a
   small box at each end and a Code 11's a triangle, its bars' start and stop
   having no character;
+- a Code 93's has each shift (`&`, `'`, `(` or `)`) and the character after it
+  as the one the two stand for in the manual's tables 5 and 6, so `)A` is an
+  `a`. A control character is a solid box and the character it is Ctrl of
+  (`code93.shown()`);
 - a Plessey's check digits, when shown, are its check's bits read as the data's
   are, least significant first;
-- a POSTNET's and a PLANET's leaves out the check digit its bars carry;
+- a POSTNET's and a PLANET's leaves out the check digit its bars carry. One
+  given 6, 10 or 12 digits, a ZIP code's 5, 9 or 11 and one more, is taken to
+  have its check digit already: the line leaves that out, and so does the sum
+  for the new one, but the bars have both;
 - an Intelligent Mail barcode's is in groups: 2 digits, 3, the mailer's 6 (or 9
   when they start with a 9), the serial number's 9 (or 6), then a ZIP code's 5,
   4 and 2.
@@ -4043,8 +4050,8 @@ rather than requirements:
 - **Twenty-six symbologies** (§3.3). Code 49, Codablock
   and the GS1 DataBar family proper are still not offered, and no
   symbology's value is validated against its own character set or length - the UPC and EAN family fits whatever it is
-  given rather than rejecting it (§3.3), and Code 39 leaves an out-of-set
-  character out rather than refusing the barcode, as a printer does.
+  given rather than rejecting it (§3.3), and Code 39 and Code 93 leave an
+  out-of-set character out rather than refusing the barcode, as a printer does.
 - **A number UPC-E can't shorten is refused, where a `^B9` prints one.** The
   printer makes six digits out of whichever ones its rules would have kept,
   which read back as another product's number. The canvas shows the placeholder
