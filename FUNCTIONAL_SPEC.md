@@ -4369,6 +4369,12 @@ rather than requirements:
   where this goes by the first line's throughout. That takes letters of about
   100 dots wide or more - `P` at six times, `R` and `S` at nine, `U` at ten,
   `V` at eight.
+- **Circles and ellipses are drawn to the exact size asked for**, where a
+  ZT410's reach a dot past it or stop a dot short on some sides: a `^GC30` in
+  its memory had ink 31 dots wide and 29 high, from the row under its `^FO`.
+- **A bar code under a `^BY0` is drawn, and saved, with one dot modules.** The
+  manual's range starts at 1, and a ZT410 prints no bars for a 0, except for
+  the symbologies that take no width from `^BY`.
 - **A `^TB`'s lines are up to a tenth further apart in some large bitmap
   fonts** than the cell's height they are drawn at. It was seen where the width
   is magnified an even number of times.
