@@ -322,12 +322,22 @@ class ZPLRenderer:
         element.x, element.y = self.current_x - dx, self.current_y - dy
         self._advance(element, element.height)
 
-    def _put_image(self, kind: str, image) -> tuple:
-        """The corner to paste a field's image at (_put)."""
+    def _put_image(self, kind: str, image) -> None:
+        """Print a field's image where its ^FO or ^FT has it (_put)."""
         field = SimpleNamespace(element_type=kind, width=image.width,
                                 height=image.height)
         self._put(field)
-        return field.x, field.y
+        self._print_image(image, (field.x, field.y), self.current_reverse)
+
+    def _print_image(self, image, pos, reverse=False) -> None:
+        """Add an image's black dots to the label, or turn over what is under
+        them for ^FR. Its white ones print nothing, so whatever is already
+        there shows through, as a printer has it."""
+        ink = ImageChops.invert(image.convert('L'))
+        if reverse:
+            self._invert_under(ink, pos)
+        else:
+            self.image.paste((0, 0, 0), pos, ink)
 
     def _place_text(self, element: TextElement, drawn, run: int, stack: int):
         """Put a text raster onto the label, turned to face the right way.
@@ -682,8 +692,7 @@ class ZPLRenderer:
         # a whole number of bytes, which is exactly what mode '1' expects.
         inverted = bytes(b ^ 0xFF for b in raw[:rows * bytes_per_row])
         bitmap = Image.frombytes('1', (bytes_per_row * 8, rows), inverted)
-        self.image.paste(bitmap.convert('RGB'),
-                         self._put_image('image', bitmap))
+        self._put_image('image', bitmap)
 
     def _render_stored_graphic(self, command: str, params: str):
         """Render a ^XG/^IM field, if this session's ^IS has the image it names.
@@ -699,8 +708,7 @@ class ZPLRenderer:
         if mag_x != 1 or mag_y != 1:
             image = image.resize((max(1, image.width * mag_x),
                                   max(1, image.height * mag_y)))
-        self.image.paste(image.convert('RGB'),
-                         self._put_image('stored_graphic', image))
+        self._put_image('stored_graphic', image)
 
     def render(self, zpl_content: str) -> Image.Image:
         """
@@ -1099,7 +1107,7 @@ class ZPLRenderer:
             # whatever this format goes on to draw over it.
             image = graphic_store.recall(params)
             if image is not None:
-                self.image.paste(image.convert('RGB'), (0, 0))
+                self._print_image(image, (0, 0))
         elif command == 'IS':
             # Image Save: captured into graphic_store by the parser, which
             # runs on every open - not repeated here, so a preview render is

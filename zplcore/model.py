@@ -3226,29 +3226,20 @@ class ImageElement(DesignElement):
         return sized.convert('1')
 
     def print_rgba(self):
-        """The printed bitmap as RGBA, with white transparent.
-
-        White becomes transparent so only black dots are painted, the way the
-        printer composites. An opaque image would hide elements underneath on
-        screen that still print on paper. Returned as PIL so each frontend can
-        wrap it in its own toolkit's image type.
-        """
+        """The printed bitmap as graphics.ink_rgba gives it, for each
+        frontend to wrap in its own toolkit's image type."""
         bitmap = self.get_print_bitmap()
-        if bitmap is None:
-            return None
-        grey = bitmap.convert('L')
-        rgba = grey.convert('RGBA')
-        rgba.putalpha(grey.point(lambda v: 0 if v else 255))
-        return rgba
+        return (None if bitmap is None
+                else graphics.ink_rgba(bitmap, self.reverse_print))
 
     def get_print_render(self, convert):
         """print_rgba() passed through a frontend's `convert`, cached by size.
 
         The conversion belongs to the frontend - GdkPixbuf for GTK, QImage for
         Qt - but the cache belongs here, keyed by the size and crop the bitmap
-        was dithered at, because that is what makes it stale.
+        was dithered at, and by ^FR, because that is what makes it stale.
         """
-        key = self._cache_key()
+        key = (*self._cache_key(), self.reverse_print)
         if self._render_cache is not None and self._render_cache[0] == key:
             return self._render_cache[1]
         rgba = self.print_rgba()
@@ -3344,6 +3335,12 @@ class StoredGraphicElement(DesignElement):
     def resolve(self):
         """The real image this reference names, if this session has it."""
         return graphic_store.recall(self.device_spec)
+
+    def print_rgba(self):
+        """That image as graphics.ink_rgba gives it, or None without it."""
+        image = self.resolve()
+        return (None if image is None
+                else graphics.ink_rgba(image, self.reverse_print))
 
     def magnification(self):
         """What the printer multiplies the graphic by: ^XG's two factors, and

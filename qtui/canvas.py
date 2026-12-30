@@ -24,7 +24,8 @@ from PySide2.QtGui import (QColor, QFont, QFontMetricsF, QImage, QPainter,
                            QPainterPath, QPen, QPixmap, QPolygonF)
 from PySide2.QtWidgets import QMenu, QToolTip, QWidget
 
-from zplcore import geometry, graphic_store, graphic_symbols, snap, textraster, view
+from zplcore import (geometry, graphic_store, graphic_symbols, graphics, snap,
+                     textraster, view)
 from zplcore.model import DesignElement, Document
 
 # What a palette button carries while it is dragged onto the canvas: the kind
@@ -355,7 +356,7 @@ class DesignCanvas(QWidget):
             return
         image = graphic_store.recall(spec)
         if image is not None:
-            qimage = to_qimage(image)
+            qimage = to_qimage(graphics.ink_rgba(image))
             if qimage is not None and not qimage.isNull():
                 painter.drawImage(QPointF(0, 0), qimage)
             return
@@ -897,6 +898,9 @@ class DesignCanvas(QWidget):
             # Smoothing averages the dither dots down to the canvas the way the
             # eye does looking at a real printed label.
             painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+            if element.reverse_print:
+                # The dots are white, and turn over what is under them
+                painter.setCompositionMode(QPainter.CompositionMode_Difference)
             painter.drawImage(
                 QRectF(element.x, element.y, element.width, element.height), image)
             painter.restore()
@@ -919,14 +923,16 @@ class DesignCanvas(QWidget):
     def _draw_stored_graphic_element(self, painter, element, selected: bool):
         """Draw a ^XG/^IM reference: the real image if this session has it,
         otherwise a placeholder naming what it is waiting for."""
-        image = element.resolve()
-        qimage = to_qimage(image) if image is not None else None
+        qimage = to_qimage(element.print_rgba())
 
         if qimage is not None and not qimage.isNull():
             painter.save()
             # Each dot magnified as the printer repeats it, not smoothed: the
             # box is the graphic times ^XG's whole magnifications
             painter.setRenderHint(QPainter.SmoothPixmapTransform, False)
+            if element.reverse_print:
+                # The dots are white, and turn over what is under them
+                painter.setCompositionMode(QPainter.CompositionMode_Difference)
             painter.drawImage(
                 QRectF(element.x, element.y, element.width, element.height), qimage)
             painter.restore()

@@ -24,7 +24,8 @@ import gi
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gdk, GdkPixbuf, GObject, Gtk
 
-from zplcore import geometry, graphic_store, graphic_symbols, snap, textraster, view
+from zplcore import (geometry, graphic_store, graphic_symbols, graphics, snap,
+                     textraster, view)
 from zplcore.model import (BarcodeElement, DesignElement, Document,
                            FrameElement, ImageElement, StoredGraphicElement,
                            TextElement)
@@ -683,7 +684,7 @@ class DesignCanvas(Gtk.DrawingArea):
             return
         image = graphic_store.recall(spec)
         if image is not None:
-            pixbuf = to_pixbuf(image)
+            pixbuf = to_pixbuf(graphics.ink_rgba(image))
             if pixbuf:
                 context.save()
                 Gdk.cairo_set_source_pixbuf(context, pixbuf, 0, 0)
@@ -1196,6 +1197,9 @@ class DesignCanvas(Gtk.DrawingArea):
                           element.height / pixbuf.get_height())
             Gdk.cairo_set_source_pixbuf(context, pixbuf, 0, 0)
             context.get_source().set_filter(cairo.Filter.GOOD)
+            if element.reverse_print:
+                # The dots are white, and turn over what is under them
+                context.set_operator(cairo.OPERATOR_DIFFERENCE)
             context.paint()
             context.restore()
         else:
@@ -1221,11 +1225,7 @@ class DesignCanvas(Gtk.DrawingArea):
     def _draw_stored_graphic_element(self, context, element, selected: bool):
         """Draw a ^XG/^IM reference: the real image if this session has it,
         otherwise a placeholder naming what it is waiting for."""
-        image = element.resolve()
-        if image is not None:
-            pixbuf = to_pixbuf(image)
-        else:
-            pixbuf = None
+        pixbuf = to_pixbuf(element.print_rgba())
         if pixbuf:
             context.save()
             context.translate(element.x, element.y)
@@ -1235,6 +1235,9 @@ class DesignCanvas(Gtk.DrawingArea):
             # Each dot magnified as the printer repeats it, not smoothed: the
             # box is the graphic times ^XG's whole magnifications
             context.get_source().set_filter(cairo.Filter.NEAREST)
+            if element.reverse_print:
+                # The dots are white, and turn over what is under them
+                context.set_operator(cairo.OPERATOR_DIFFERENCE)
             context.paint()
             context.restore()
         else:
