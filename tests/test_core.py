@@ -2506,12 +2506,59 @@ for full, short in (('1230000045', '123453'), ('4210000526', '425261'),
                     ('0000000015', '000150'), ('0210000005', '020051')):
     check(f"UPC-E shortens {full} to {short}",
           zpl_upce.compress(full) == short, zpl_upce.compress(full))
+    check(f"and {short} stands for {full}", zpl_upce.expand(short) == full,
+          zpl_upce.expand(short))
 _bad = BarcodeElement(0, 0, 60, '0425000026', symbology='upce')
 check("a number UPC-E cannot shorten draws nothing and says why",
       _bad.symbol() == ('linear', []) and 'UPC-E' in (_bad.symbol_error or '')
       and geometry.barcode_layout(_bad)['rects'] == [], _bad.symbol_error)
 check("and it still has a footprint, so it can be selected and corrected",
       _bad.width > 0 and _bad.height > 0, (_bad.width, _bad.height))
+
+# Field data of any length, as a printer reads it. One digit more than the
+# symbol has room for is its check digit, so the 12 digits under a UPC-A and
+# the 13 under an EAN-13 are the same symbol as the first 11 and 12 of them;
+# UPC-E is taken in its short form too.
+from zplcore import databar as _upc_databar
+_upc_commands = {'^BU': 'upca', '^BE': 'ean13', '^B8': 'ean8', '^B9': 'upce'}
+_upc_bars = {'upca': lambda value: ean13.bars(value.rjust(13, '0')),
+             'ean13': ean13.bars, 'ean8': zpl_ean8.bars, 'upce': zpl_upce.bars}
+_upc_seen = json.loads(
+    (FIXTURES / 'upc_words.json').read_text(encoding='utf-8'))['symbols']
+_upc_off, _upc_refused = [], 0
+for _command, _data, _held in _upc_seen:
+    _kind = _upc_commands.get(_command) or _upc_databar.kind(_command[4:])
+    if _command in _upc_commands:
+        _el = BarcodeElement(0, 0, 60, _data, symbology=_kind,
+                             options=('Y', 'N', 'Y'))
+    else:
+        _el = BarcodeElement(0, 0, 60, _data, symbology='databar',
+                             params={'databar_type': _command[4:]})
+    _, _bars = _el.symbol()
+    if _command == '^B9' and not _bars:
+        # A number UPC-E can't shorten, which a printer draws another's for
+        _upc_refused += 'can shorten' in _el.symbol_error
+        continue
+    if (_bars != (_upc_bars[_kind](_held) if _held else [])
+            or _command in _upc_commands and _el.text_line() != _held):
+        _upc_off.append((_command, _data, _held, _el.text_line()))
+check(f"{len(_upc_seen)} UPCs and EANs hold the digits a printer's did, "
+      "whatever the length of their data", not _upc_off, _upc_off[:4])
+check("but for the numbers UPC-E can't shorten", 0 < _upc_refused < 40,
+      _upc_refused)
+check("a UPC-A or an EAN given its own check digit is the symbol without it",
+      [BarcodeElement(0, 0, 60, whole, symbology=name).modules()
+       == BarcodeElement(0, 0, 60, whole[:-1], symbology=name).modules()
+       for name, whole in (('upca', '036000291452'), ('ean13', '9780201379624'),
+                           ('ean8', '96385074'))] == [True] * 3)
+check("a UPC-E is taken shortened, with its number system and its check digit",
+      [BarcodeElement(0, 0, 60, data, symbology='upce').text_line()
+       for data in ('425261', '0425261', '1425261', '9425261', '04252614')]
+      == ['04252614', '04252614', '14252614', '04252614', '04252614'])
+check("a UPC/EAN extension takes the first five digits, and two or five of them",
+      [upcext.normalize(data) for data in
+       ('1', '12', '123', '1234567', '1A', 'A1', '12A')]
+      == ['01', '12', '00123', '12345', '10', '01', '00120'])
 
 # Printed: the bars of each symbol tests/test_decode.py has to read back
 # through a decoder that reports UPC and Codabar differently from one build to
