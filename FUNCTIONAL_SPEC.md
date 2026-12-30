@@ -3731,7 +3731,10 @@ in.
 | `^LT10` + `^FO50,50` | 50, 50 | `^LT10` + `^FO50,50` |
 
 `^LS` subtracts where `^LH` adds — it *"shifts all field positions to the
-left"*. **`^LT` is carried but never applied**: it is media registration, ±120
+left"*. For the fields after a `^POI` it adds: the label is turned end for end
+once they are placed, and the shift is to the left of what comes out. A ZT410 put
+`^FO50,50` at 75 under `^LS25` and `^POI`, and at 25 without the `^POI` or after
+a `^PON`; `^PM` makes no difference. **`^LT` is carried but never applied**: it is media registration, ±120
 dot rows of fine-tuning for print creeping up or down the roll, which modern
 printers set at the printer. It says nothing about where a field sits within the
 label, so folding it in would move the design on screen to describe a printer
