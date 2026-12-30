@@ -4177,12 +4177,13 @@ rather than requirements:
   cells, the gap between them and its baseline are the printer's (§3.3); the
   glyph in each cell is a screen face squeezed to it, so the letters' shapes
   differ from the print while their places and sizes do not.
-- **Fonts `E` and `H` at 300 and 600 dpi take gaps and baselines scaled from
-  their 203 dpi ones.** The manual gives their bigger cells there (42 × 20 and
-  34 × 22) but one gap and baseline per font, which match the 203 dpi cells.
-  Fonts `P` to `V`, listed in the manual's size tables with no gap, are not
-  modelled as bitmap fonts: with no font file they are estimated at
-  `len(text) × font_width`, wider than they print.
+- **Fonts `E` and `H` at 300 dpi were read off a ZT410**, in its memory. The
+  manual gives their bigger cells there (42 × 20 and 34 × 22) but one gap and
+  baseline per font, which match the 203 dpi cells. The printer left 6 dots
+  after a character of either and stood `E` 31 dots down and `H` 30, all twice
+  that at twice the size; `A` to `D`, `F` and `G` printed as they do at 203. At
+  600 dpi the manual gives the same two cells, and the same gap and baseline are
+  assumed there.
 - **Where text stands was read off a 203 dpi ZT410**, the same way as font
   `0`'s widths below. Liberation Sans, Carlito, FreeSerif and font `0` all
   stood `3 × font_height / 4` down, rounded down, at 21 to 89 dots; font `0` and
