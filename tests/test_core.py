@@ -1,4 +1,4 @@
-import base64, math, os, re, sys, tempfile, zlib
+import base64, json, math, os, re, sys, tempfile, zlib
 from pathlib import Path
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -2196,12 +2196,79 @@ check("mode A packs digit pairs, and the width follows",
 check("mode A is never wider than subset B",
       all(sum(code128.encode(v, 'A')) <= sum(code128.encode(v, 'N'))
           for v in ('123456789', 'ABC123', 'A1B2', '12', 'PART-12345678-X')))
-check("subset B is unchanged", code128.encode('12345', 'N') == code128.encode_b('12345'))
 
-checked = BarcodeElement(0, 0, 100, '12345678', 2, '', ('Y', 'N', 'Y'))
-check("the UCC check digit joins both the symbol and the text",
-      len(checked.encoded_value()) == 9
-      and checked.encoded_value()[:-1] == '12345678', checked.encoded_value())
+
+def _c128(data, mode='N', check_digit='N', module=2, font=None):
+    return BarcodeElement(0, 0, 100, data, module, '',
+                          ('Y', 'N', check_digit, mode), font=font)
+
+
+# Read back from a ZT410's own bars: every value of each symbol
+_c128_seen = json.loads(
+    (FIXTURES / 'code128_words.json').read_text(encoding='utf-8'))
+_c128_off = [(mode, digit, data, got, printed)
+             for mode, digit, data, printed in _c128_seen['symbols']
+             for got in [code128.symbol(data, mode, digit == 'Y')[0]]
+             if got != printed]
+check(f"{len(_c128_seen['symbols'])} Code 128 symbols carry what a printer put "
+      "in them, in every mode", not _c128_off, _c128_off[:3])
+check("the bars are those values, their check character and the stop",
+      sum(_c128('>;>80012345').modules()) == 11 * 6 + 13
+      and _c128('>;>80012345').modules()[:12]
+      == code128._TABLE[105] + code128._TABLE[102],
+      _c128('>;>80012345').modules())
+
+_c128_lines = {
+    # mode, check digit, data: the line of text
+    ('N', 'N', '>;382436>6CODE128>752375152'): '382436CODE128TEST',
+    ('N', 'N', '>935473637171824'): 'CODE128',
+    ('N', 'N', '>;>80012345123451234512'): '001234512345123451',
+    ('N', 'N', 'A>0B>=C>1D>8E'): 'A>B~CDE',
+    ('N', 'N', '>;12A345'): '1234',
+    ('N', 'Y', '>;1234567'): '12345670',
+    ('N', 'Y', '>;123456'): '123456',
+    ('N', 'Y', 'A1234'): 'A1234',
+    ('N', 'Y', '12345678'): '12345678',
+    ('A', 'N', 'AB>8CD1234'): 'AB>8CD1234',
+    ('A', 'Y', '1234567'): '1234567',
+    ('U', 'N', '0012345123451234512'): '00123451234512345120',
+    ('U', 'N', '12A4'): '1243',
+    ('U', 'N', '(00) 1'): '(00) 17',
+    ('U', 'N', '12345678901234567890123'): '123456789012345678901230',
+    ('D', 'N', '(00)10084423 7449200940'): '(00)10084423 7449200941',
+    ('D', 'N', '(01)12345678901230(10)AB12'): '(01)12345678901231(10)AB12',
+    ('D', 'N', '(10)AB>8(21)C 1'): '(10)AB(21)C 1',
+    ('D', 'N', '(10)AB\x1d(21)C'): '(10)AB(21)C',
+    ('D', 'N', '(02)12A45678901230'): '(02)1245678901230',
+    ('D', 'N', 'AB>;CD'): 'AB',
+    ('D', 'N', 'A\rB'): 'A B'}
+_c128_off = {key: _c128(key[2], key[0], key[1]).text_line()
+             for key, line in _c128_lines.items()
+             if _c128(key[2], key[0], key[1]).text_line() != line}
+check("and the line of text says what the printer's says", not _c128_off,
+      _c128_off)
+check("a check digit goes in the bars only to complete a subset C",
+      sum(_c128('1234567', 'N', 'Y').modules())
+      == sum(_c128('1234567').modules())
+      and sum(_c128('>;1234567', 'N', 'Y').modules())
+      == sum(_c128('>;1234567').modules()) + 11)
+
+_c128_off = []
+for _module, _data, _bars, _size in _c128_seen['lines']:
+    for _font in (None, ('0', 30, 30)):
+        _el = _c128(_data, 'D', module=_module, font=_font)
+        if (_el.width, _el.text_font(), _el.text_from_left()) != (
+                _bars, ('0', _size, _size), False):
+            _c128_off.append((_data, _module, _el.width, _el.text_font(),
+                              (_bars, _size)))
+check("a UCC/EAN line is centred in font 0 at the size a printer fills the "
+      "bars with, whatever its ^A", not _c128_off, _c128_off[:3])
+check("and an ^A it came with is written back",
+      '^A0N,30,30\n' in _c128('(10)AB', 'D', font=('0', 30, 30)).to_zpl(),
+      _c128('(10)AB', 'D', font=('0', 30, 30)).to_zpl())
+check("no value is a symbol too, in every mode",
+      [(_c128('', mode).width > 0, _c128('', mode).text_font()[1] > 0)
+       for mode in 'NUAD'] == [(True, True)] * 4)
 
 for code in ('R', 'B'):
     turned = BarcodeElement(0, 0, 100, '12345678', 2, code)
@@ -4159,6 +4226,13 @@ _gs1 = BarcodeElement(0, 0, 60, '0112345678901231', symbology='databar',
                       params={'databar_type': '11'})
 _plain = BarcodeElement(0, 0, 60, '0112345678901231', symbology='code128',
                         options=('Y', 'N', 'N', 'A'))
+check("^BR's types 11 and 12 pick subsets as mode A does, or A for want of a "
+      "reason, as a printer did",
+      [code128.encode_gs1(data)[:12] for data in ('10ABC123', 'ab12', '12345')]
+      == [code128._TABLE[start] + code128._TABLE[102]
+          for start in (103, 104, 105)]
+      and code128.encode_gs1('12345')[24:36]
+      == code128._TABLE[101] + code128._TABLE[21])
 check("^BR's types 11 and 12 are GS1-128: Code 128 with an FNC1 in front",
       sum(_gs1.modules()) == sum(_plain.modules()) + 11,
       (sum(_gs1.modules()), sum(_plain.modules())))
@@ -13436,15 +13510,15 @@ check("the box takes the line's height and its gap, whichever side it is on",
                ('BA', 'N'): (55, 0, 46), ('BA', 'Y'): (57, 17, 0)}, _got)
 
 # Which side it starts from. A Code 128's line is at the left whatever its
-# subset mode, except in UCC case mode; one whose ^A was left out, and every
-# other symbology's, is centred.
+# subset mode, except in UCC/EAN mode, which fills the bars; one whose ^A was
+# left out, and every other symbology's, is centred.
 for _what, _args, _left in (
         ('a Code 128 whose ^A names its font', {}, True),
         ('one in mode U', dict(tail=',N,U', data='1234567890123456789', module=2),
          True),
         ('one in mode A', dict(tail=',N,A'), True),
-        ('one in UCC case mode', dict(tail=',N,D', data='0123456789012345678',
-                                      module=2), False),
+        ('one in UCC/EAN mode', dict(tail=',N,D', data='0123456789012345678',
+                                     module=2), False),
         ('one with no ^A', dict(font=''), False),
         ('a Code 93', dict(kind='BA'), False)):
     _args = dict(dict(module=3, data='HE'), **_args)
@@ -13455,7 +13529,8 @@ for _what, _args, _left in (
     _gaps = (_line[0] - _bars[0], _bars[2] - _line[2])
     check(f"the line of {_what} is {'at the left' if _left else 'centred'}",
           _gaps[0] <= 4 < _gaps[1] - 4 if _left
-          else abs(_gaps[0] - _gaps[1]) <= 6 and _gaps[0] > 6, _gaps)
+          else abs(_gaps[0] - _gaps[1]) <= 6
+          and (_gaps[0] > 6 or ',D' in _args.get('tail', '')), _gaps)
 
 # A line longer than its bars runs on past them, at every turn, rather than
 # being cut off where they end - and covers only what its letters cover
