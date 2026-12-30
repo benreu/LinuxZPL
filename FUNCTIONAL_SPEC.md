@@ -3665,7 +3665,8 @@ recall one inside a field, positioned by `^FO` like any other field (`^XG` also
 takes a magnification factor, 1 to 10 on each axis; `^IM` is "identical to
 ^XG... except there are no sizing parameters", so it is always 1,1); `^IL`
 recalls one at the very start of a format, always at `^FO0,0`, for the fields
-after it to overlay.
+after it to overlay. A ZT410 put it there whatever `^LH` and `^LS` said, and
+the same when the `^IL` came later in the format.
 
 Unlike `^DF`/`^XF`, resolution here is real, not only round-tripped:
 `zplcore.graphic_store` keeps an in-memory registry, keyed on name and
@@ -4410,12 +4411,11 @@ rather than requirements:
   one; the printer took it before a `-` or a `.` too. What a downloaded font has
   for one after a word broken by letters was not read. Nothing typed into a text
   box writes one, and editing a block's text drops those a file had.
-- **An `^FM` series' control block is a printer's, and its file ID is one
-  label's.** Both series on the new_commands label carried the file ID
-  `0, 0, 36`. Whether a printer always writes that one, or counts, or
-  derives it from the data, one label cannot say; a reader returns the same
-  message whatever it is. What the printer does with a pair that is neither
-  two numbers nor `e`, read here as `e`, has not been printed.
+- **An `^FM` series' control block is a printer's, and so is its file ID.**
+  Both series on the new_commands label carried the file ID `0, 0, 36`, and so
+  did two more drawn into a ZT410's memory with other data, so it neither
+  counts nor follows the data. What the printer does with a pair that is
+  neither two numbers nor `e`, read here as `e`, has not been printed.
 - **How a TLC39 is laid out was read off a ZT410 at 203 dpi** (§3.3), not
   from the manual, whose drawing (p.135) has the Code 39 on top and the
   MicroPDF417 under it, and whose text does not account for the narrow piece
@@ -4621,7 +4621,9 @@ rather than requirements:
   each barcode's data as it prints — character set, check digit, length — and
   to print `INVALID - X` in reverse image in place of a bad one. Nothing here
   checks a barcode or draws that message: the canvas and the preview show the
-  symbol as they always did, and the printer does the checking. It is the
+  symbol as they always did, and the printer does the checking. A ZT410 did
+  less of it than the manual says: of 36 codes, good and bad, `^CVY` changed the
+  four whose data was the wrong length. It is the
   Print window's Check barcode data tick. A `^CV` toggled part-way through a format — which a printer would
   honour from that point on, and which no generator writes — is written back
   as the one state the format ended on, at the top.
@@ -4654,7 +4656,8 @@ rather than requirements:
   font, as every character does. The links are sticky at the printer
   like `^CV`, but there is no "off" to state: a link left behind by an earlier
   job only adds glyphs, so the print path sends the label's own `^FL`s and
-  nothing more.
+  nothing more. A ZT410 listed a link it was given (`^HT`) and yet drew the
+  same dots with it as without, so what one changes on paper is not known.
 - **`^PR`, `^MD`, `^MM`, `^MN` and `^MT` are edited in the Print window, not
   simulated or checked.** The preview draws at no particular speed or
   darkness and does not stretch for `^MNV`; a value the printer would reject,
@@ -4782,6 +4785,11 @@ rather than requirements:
   file; and any other resolution. One case differs: a turned `^FPV` whose text starts
   with a space is up to 14 dots off, since the printer's frame counts that
   space by its width and the column by a row.
+- **`^FPV`'s gap is drawn, though not every printer adds it.** A ZT410 at 203
+  dpi with firmware V75.20.21 puts the gap between a column's characters, as
+  the manual has it and as this draws it. One at 300 dpi with V75.20.18
+  stacked the same column with none. Which of the two makes the difference is
+  not known; the gap along a row they both add.
 - **A direction inside a `^FB` is carried, not drawn.** The manual does not
   say what `^FB` does with `^FPV` or `^FPR`, so such a block round-trips its
   `^FP` but is wrapped, drawn and placed left to right. The gap is drawn: it
@@ -4797,6 +4805,8 @@ rather than requirements:
   canvases do this live, with `QPainter.CompositionMode_Difference` /
   `cairo.OPERATOR_DIFFERENCE`; the offline preview does the equivalent by
   cropping, inverting and pasting back under a mask of the field's own ink.
+  Two ZT410s, at 203 and at 300 dpi, gave exactly that for every kind of field,
+  under `^FR` and under `^LR` alike; a field that has both is inverted once.
   Two residual approximations: `^GB`'s, `^GC`'s, `^GD`'s and `^GE`'s `Colour` is ignored
   whenever `Reverse` is ticked, as a ZT410 ignored a white `^GB`'s; for the other
   three that is inferred, since `^FR` replaces the field's normal print outright

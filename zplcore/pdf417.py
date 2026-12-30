@@ -419,8 +419,8 @@ _MACRO = 928
 _MACRO_FIELD = 923
 _MACRO_COUNT = 1                # the optional field that is the piece count
 _MACRO_LAST = 922
-# The file ID both series on the printed label carried, three codewords:
-# 000 000 036. Whether a printer always writes this one is not known.
+# The file ID a printer writes, three codewords: 000 000 036 in every series
+# read, two on one printed label and two drawn since with other data.
 FILE_ID = (0, 0, 36)
 # The codewords a control block costs, and the one more on the last piece -
 # which a printer leaves room for in every piece, not only the last.
