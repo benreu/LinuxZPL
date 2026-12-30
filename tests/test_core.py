@@ -11695,6 +11695,58 @@ _hidden_unicode.elements[0].print_enabled = False
 check("a hidden non-ASCII element does not force ^CI28: it does not print",
       '^CI' not in _hidden_unicode.to_zpl(), _hidden_unicode.to_zpl())
 
+# A ZT410 leaves every \\ and ~ out of a QR code whose data is all ASCII under
+# ^CI28, which printing states, and keeps them under ^CI13: so such a field is
+# written under that, and ^CI28 stated again after it
+def _sent(zpl, printing=True):
+    """What a label becomes, saved or sent: its lines but for the set-up."""
+    _doc = zpl_parser.parse_zpl(f"^XA{zpl}^XZ")[0]
+    _out = _doc.to_zpl(explicit_flips=printing)
+    if zpl_parser.parse_zpl(_out)[0].to_zpl(explicit_flips=printing) != _out:
+        return ['read back as something else', _out]
+    return [_l for _l in _out.split('\n') if _l.startswith(
+        ('^CI', '^BQ', '^FD', '^FH', '^FN', '^BX', '^FXDESIGNER_NOPRINT'))]
+
+_wifi = '^FO9,9^BQN,2,5^FDQA,WIFI:S:a\\;b;;^FS'
+check("a QR code with a backslash is printed under ^CI13, the rest under ^CI28",
+      _sent(_wifi + '^FO9,300^A0N,20,20^FDcaf\u00e9^FS')
+      == ['^CI28', '^CI13', '^BQN,2,5', '^FDQA,WIFI:S:a\\;b;;^FS', '^CI28',
+          '^FDcaf\u00e9^FS'],
+      _sent(_wifi + '^FO9,300^A0N,20,20^FDcaf\u00e9^FS'))
+check("one with a ~ too, however it is typed",
+      _sent('^FO9,9^BQN,2,5^FH^FDQA,x.y/_7En^FS')
+      == ['^CI28', '^CI13', '^BQN,2,5', '^FH_^FDQA,x.y/_7En^FS', '^CI28'],
+      _sent('^FO9,9^BQN,2,5^FH^FDQA,x.y/_7En^FS'))
+check("but not one that loses nothing, nor another kind of bar code",
+      [_sent(_f).count('^CI13') for _f in (
+          '^FO9,9^BQN,2,5^FDQA,https://x.y/?a=b_c^FS',
+          '^FO9,9^BQN,2,5^FDQA,caf\u00e9\\^FS',
+          '^FO9,9^BXN,5,200^FDa\\b^FS')] == [0, 0, 0])
+check("nor under a ^CI the label gives that keeps them",
+      _sent('^CI0' + _wifi)[0] == '^CI0' and '^CI13' not in _sent('^CI0' + _wifi),
+      _sent('^CI0' + _wifi))
+check("a save does so only where it writes ^CI28 itself",
+      '^CI13' not in _sent(_wifi, False) and '^CI28' not in _sent(_wifi, False)
+      and _sent('^CI28' + _wifi, False)[:2] == ['^CI28', '^CI13'],
+      (_sent(_wifi, False), _sent('^CI28' + _wifi, False)))
+check("one whose bytes are counted by hand loses other punctuation as well",
+      [zpl_qr.loses_characters(_d) for _d in (
+          'QM,B0005a,b;c', 'QM,B0005a,bcd', 'QA,a,b;c', 'a\\b', 'QA,ab',
+          'D0102C1,QA,a~b', '')]
+      == [True, False, False, True, False, True, False],
+      [zpl_qr.loses_characters(_d) for _d in (
+          'QM,B0005a,b;c', 'QM,B0005a,bcd', 'QA,a,b;c', 'a\\b', 'QA,ab',
+          'D0102C1,QA,a~b', '')])
+_two = zpl_parser.parse_zpl(f"^XA{_wifi}^XZ")[0]
+_two.elements[0].print_enabled = False
+check("one that is not printed is kept as it was, and nothing goes round it",
+      '^CI13' not in _two.to_zpl(explicit_flips=True))
+check("a recall's data for a QR code is printed so too, and not a text's, "
+      "whose switches it has not",
+      _sent('^XFE:A.ZPL^FS^FN1^FDQA,a\\b^FS^FN2^FDa\\b^FS')
+      == ['^CI28', '^CI13', '^FN1^FDQA,a\\b^FS', '^CI28', '^FN2^FDa\\b^FS'],
+      _sent('^XFE:A.ZPL^FS^FN1^FDQA,a\\b^FS^FN2^FDa\\b^FS'))
+
 _cw = zpl_parser.parse_zpl(
     "^XA^CWQ,E:MYFONT.TTF^FO20,20^AQN,30,30^FDx^FS^XZ")[0]
 check("^CW is carried by letter, verbatim",
