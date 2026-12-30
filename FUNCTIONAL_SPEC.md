@@ -552,18 +552,23 @@ frame's border.
 
 **The thickness is a run along each row, not a width square to the line.**
 Every row of dots from the top of the box to the bottom gets a run `thickness`
-dots long, moving steadily from one side of the box to the other, so the line's
-ends are horizontal cuts along the top and bottom edges and the whole line
-fills its `width × height` box exactly. The four corners, for `R`, are
-`(0, h) (t, h) (w, 0) (w − t, 0)` from the box's top-left, and `L` mirrors
-them; both canvases and the preview draw from one function that gives them.
-A consequence worth knowing: a shallow line looks thinner on paper than a steep
-one of the same thickness, since the run is measured across rather than
-square to it. This shape is inferred (§18).
+dots long, and never under 2, so the line's ends are horizontal cuts along the
+top and bottom edges. The left end of the run goes from one corner of the box to
+the opposite one, so the line reaches **past the box's right edge** by its own
+thickness. The four corners, for `R`, are `(0, h) (t, h) (w, 0) (w + t, 0)` from
+the box's top-left, and for `L` `(0, 0) (t, 0) (w, h) (w + t, h)`. The box is
+still what `^GD`'s sides say, and what the handles, a right justified origin and
+an alignment go by, as a printer places it. A consequence worth knowing: a
+shallow line looks thinner on paper than a steep one of the same thickness,
+since the run is measured across rather than square to it.
 
-Its useful maximum is the width, at which point the runs meet the far side and
-the box fills solid. Clamp to that maximum, minimum 1. A white line prints
-nothing on bare stock, as a white frame does, and `^FR` inverts under the
+Both canvases draw the four corners from one function. The preview draws the
+rows: with the slope `s = floor(65536 × w / h)`, row `r`, from 1, starts
+`floor(r × s / 65536)` from the box's left edge for `L`, and that far left of its
+right edge for `R` (§18).
+
+Its thickness is held to the width. Clamp to that maximum, minimum 1. A white
+line prints nothing on bare stock, as a white frame does, and `^FR` inverts under the
 line's own run and ignores its colour, as it does under a frame's border.
 
 #### Graphic symbol
@@ -4753,14 +4758,10 @@ rather than requirements:
   leaves nothing for `Colour` to modulate — and the font-less `^FB` fallback
   (no TrueType file at all) inverts per line's bounding box rather than per
   glyph.
-- **`^GD`'s shape is inferred, not confirmed against a printer.** The manual
-  gives the box, the thickness and the direction but never says which way the
-  thickness is measured. It is drawn here as a run of `thickness` dots on every
-  row (§3.3), which is how a row-by-row raster would lay it down and how the
-  reference renderers draw it, so a line fills its box exactly with horizontal
-  ends. If a printer measures it square to the line instead, a shallow line
-  prints thicker than the canvas shows; only the one function that gives the
-  corners would change.
+- **Diagonal lines were read off a ZT410 at 203 dpi**, 80 of them in eight
+  sizes, five thicknesses and both directions, and are drawn on the same dots
+  (§3.3). They used to be drawn inside the box, from an inference, with ends up
+  to the thickness out.
 - **Circles, ellipses and rounded boxes were read off a ZT410** at 203 dpi, and
   at 300 dpi for circles, drawn into its memory and read back. Its borders are
   what §3.3 draws: `max(3, t + 1)` dots for `^GC` and `^GE`, from a thickness of
