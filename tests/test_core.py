@@ -6493,6 +6493,47 @@ check("a wrapped block's footprint transposes too",
       (rb.width, rb.height) == (upright_box[1], upright_box[0]),
       (upright_box, (rb.width, rb.height)))
 
+# An image's white dots print nothing: a printer let what was under them show
+# through, whichever way the image was recalled, and a ^FR turned over exactly
+# what was under its black ones. All three drawings used to paint a white box.
+from zplcore import graphic_store
+graphic_store.store('R:HALVES.GRF', Image.new('1', (16, 8), 1))
+graphic_store.recall('R:HALVES.GRF').paste(0, (0, 0, 8, 8))
+_halves = '^GFA,16,16,2,' + 'FF00' * 8
+_seen_through, _through_canvas = {}, {}
+_over = qt_main.ZPLDesignerWindow()
+for _name, _image in (('^GF', _halves), ('^XG', '^XGR:HALVES.GRF,1,1'),
+                      ('^IM', '^IMR:HALVES.GRF')):
+    for _turned_over in ('', '^FR'):
+        _zpl = ("^XA^PW812^LL1218^FO100,96^GB60,4,4^FS"
+                f"^FO120,94{_turned_over}{_image}^FS^XZ")
+        # In the black half and in the white, on the rule and off it
+        _spots = [(123, 98), (123, 95), (133, 98), (133, 95)]
+        _drawn = ZPLRenderer(812, 1218).render(_zpl).convert('L')
+        _seen_through[_name, _turned_over] = [
+            _drawn.getpixel(p) < 100 for p in _spots]
+        _over.unsaved_changes = False
+        _over.canvas.set_document(zpl_parser.parse_zpl(_zpl)[0])
+        _over.canvas.set_zoom(1.0)
+        _surface = QImage(812, 1218, QImage.Format_ARGB32)
+        _surface.fill(Qt.white)
+        _over.canvas.render(_surface)
+        _through_canvas[_name, _turned_over] = [
+            (_surface.pixel(*p) & 0xFF) < 100 for p in _spots]
+_as_printed = {(name, over): [not over, True, True, False]
+               for name in ('^GF', '^XG', '^IM') for over in ('', '^FR')}
+check("the preview lets what is under an image's white dots show, and ^FR "
+      "turns over what is under its black ones",
+      _seen_through == _as_printed, _seen_through)
+check("and so does the Qt canvas", _through_canvas == _as_printed,
+      _through_canvas)
+_loaded = ZPLRenderer(812, 1218).render(
+    "^XA^PW812^LL1218^FO0,2^GB60,4,4^FS^ILR:HALVES.GRF^XZ").convert('L')
+check("an ^IL adds its dots to what is already there",
+      [_loaded.getpixel(p) < 100 for p in ((3, 3), (3, 0), (12, 3), (12, 0))]
+      == [True, True, True, False])
+graphic_store.delete('R:HALVES.GRF')
+
 # drawn, not merely stored: the ink has to land inside the turned box
 def _ink_box(image, element):
     """The bounds of the black ink inside an element's box, or None."""

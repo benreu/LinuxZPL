@@ -245,6 +245,42 @@ check("and inverts under the ring for ^FR, ignoring its colour",
       not dark(54, 100) and dark(245, 100) and dark(100, 100),
       (dark(54, 100), dark(245, 100), dark(100, 100)))
 
+# --- an image's white dots print nothing -----------------------------------
+
+from PIL import Image
+from zplcore import graphic_store
+from zplcore.model import ImageElement, StoredGraphicElement
+
+
+def _over_a_rule(element):
+    """The element drawn over a black rule: whether each of four dots is
+    dark - in its black half and its white, on the rule and off it."""
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 100, 60)
+    ctx = cairo.Context(surface)
+    ctx.set_source_rgb(1, 1, 1); ctx.paint()
+    ctx.set_source_rgb(0, 0, 0); ctx.rectangle(0, 22, 100, 4); ctx.fill()
+    window.design_canvas._draw_element(ctx, element, False)
+    surface.flush()
+    data, stride = surface.get_data(), surface.get_stride()
+    return [data[y * stride + 4 * x] < 100
+            for x, y in ((23, 24), (23, 29), (33, 24), (33, 29))]
+
+
+_halves = Image.new('1', (16, 12), 1)
+_halves.paste(0, (0, 0, 8, 12))
+graphic_store.store('R:HALVES.GRF', _halves)
+_stored = StoredGraphicElement(20, 20, 16, 12, 'XG', 'R:HALVES.GRF')
+_embedded = ImageElement(20, 20, 16, 12, _pil_image=_halves.convert('L'))
+_shown = []
+for _element in (_stored, _embedded):
+    for _element.reverse_print in (False, True):
+        _shown.append(_over_a_rule(_element))
+check("the GTK canvas lets what is under an image's white dots show, and ^FR "
+      "turns over what is under its black ones",
+      _shown == [[True, True, True, False], [False, True, True, False]] * 2,
+      _shown)
+graphic_store.delete('R:HALVES.GRF')
+
 # --- + Symbol and Edit Symbol: the five ^GS symbols ------------------------
 
 from zplcore import graphic_symbols
