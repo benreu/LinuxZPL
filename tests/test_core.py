@@ -4061,6 +4061,37 @@ for _dpi, _dots in ((203, (210, 200)), (300, (300, 299)), (600, (630, 596))):
           and abs(_placed_by - 28.14) < 1.1,
           (_sized.width, _sized.height, _placed_by))
 
+# The dots a ZT410 at 300 dpi drew, and one at 203: a hexagon row by row, how
+# far right every other row stands, and the rings' edges from their middle
+import numpy as _maxi_np
+for _dpi, _across, _down, _shift, _rows, _middle, _edges in (
+        (203, 7, 6, 3, (2, 4, 6, 6, 6, 4, 2), (102, 101), None),
+        (300, 10, 9, 4, (3, 5, 7, 9, 9, 9, 9, 7, 5, 3), (146, 151),
+         (6, 14, 22, 30, 38, 46))):
+    _grid = [[False] * 30 for _row in range(33)]
+    _grid[0][3] = _grid[1][20] = True
+    _drawn = zpl_maxicode.raster(_grid, _dpi)[:3 * _down]
+    _half = 12 * _across
+    _hexes = [_drawn[:, :_half], _drawn[:, _half:]]
+    _at = [[int(_maxi_np.flatnonzero(_hex.any(axis=axis)).min())
+            for axis in (0, 1)] for _hex in _hexes]
+    check(f"at {_dpi} dpi a MaxiCode's hexagon has the dots a printer gave it",
+          [tuple(int(n) for n in _hex.sum(axis=1) if n) for _hex in _hexes]
+          == [_rows, _rows], [list(_hex.sum(axis=1)) for _hex in _hexes])
+    check("and every other row stands as far right as it printed",
+          _at == [[1 + 3 * _across, 1],
+                  [1 + 20 * _across + _shift - _half, 1 + _down]], _at)
+    if _edges:
+        _x, _y = _middle
+        _ringed = zpl_maxicode.raster([[False] * 30 for _row in range(33)], _dpi)
+        for _line, _at, _way in ((_ringed[_y], _x, "across"),
+                                 (_ringed[:, _x], _y, "down")):
+            _turns = [int(turn) + 1 - _at for turn in _maxi_np.flatnonzero(
+                _maxi_np.diff(_line.astype(int)))]
+            check(f"and its rings the edges it gave them, {_way}",
+                  _turns == [-edge for edge in reversed(_edges)] + list(_edges),
+                  _turns)
+
 # What a printer put in the symbol for a message, codeword for codeword: which
 # of the codings that carry it is its own affair, and every module follows.
 import json as _json
