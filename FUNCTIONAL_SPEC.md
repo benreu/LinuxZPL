@@ -2757,17 +2757,32 @@ along one baseline. Reading the missing coordinates as 0, as `^FO`'s are, put
 four of its five fields above the label's top edge, and a save wrote them
 there as `^FT0,0`.
 
-Only characters move the pen on. After a line of text or a `^GS` it is at the
+After a line of text or a `^GS` it is at the
 line's end: for an upright line, its right end on its baseline, whatever its
 justification - and after a `^GS`, past the gap that follows its last
 symbol, as after every symbol before it. A line that runs another way - turned by `^A`, or top to bottom
-or right to left by `^FP` - carries on the way it runs. Anything else, a box, a
-bar code or an image, leaves the pen at the point its own `^FO` or `^FT` named,
-so a field after a box starts at the box's corner, not past it. Which of this
-a printer has shown is in §18.
+or right to left by `^FP` - carries on the way it runs. What anything else
+does was read off a ZT410 (`tests/fixtures/pen.json`, §18):
+
+| After | Placed by `^FT` | Placed by `^FO` |
+|---|---|---|
+| Box, circle, ellipse | its other end: its width along from the point | its `^FO`, not past it |
+| Diagonal line | the same, and its thickness less a dot further | its `^FO` |
+| Bar code, `^XG`, `^IM` | its other end, on the line the `^FT` names | its other end, on its bars' last row |
+| QR code | past the margin that fills it out to a multiple of 8 modules | the same, but on a row counted from the top of the label: that filled height less a dot |
+| MaxiCode | its other end; right justified, the point itself | its `^FO` |
+| TLC39 | up at the end of its MicroPDF417 | its `^FO` |
+| `^GF` | its other end, on its own last row | wherever it was before: the `^GF` does not count as a field |
+| Right justified block | its other end | the same; on the frame's edge at `I` and `B` |
+
+A right justified field's other end is back to the left, or whichever way a turn
+takes that. A bar code's line of text is not part of its run. Only characters
+were taken to move the pen on before, so a field strung after a bar code was
+drawn on top of it.
+
 In the file, the last field is the last one sent to the printer, so a
-hidden one (§6.6) is skipped, and before the first the pen is at the label
-home, `^LH` and `^LS` included. Each coordinate follows on its own: `^FT,300` takes x from the
+hidden one (§6.6) is skipped, and before the first the pen is at the label's
+own top left corner, whatever `^LH` and `^LS` say. Each coordinate follows on its own: `^FT,300` takes x from the
 chain and puts the baseline at 300. A field with no origin of its own after
 such an `^FT` follows too, since the running origin it opens at is that
 `^FT`.
@@ -2790,7 +2805,7 @@ brought forward or to the front, sent back, deleted, cut, hidden, or with
 another put between them - it stays where it is and is written there, while
 every field after it goes on following its own. Following the new field
 moved it, and after a first field was brought to front, deleted or hidden,
-the four others in the manual's example followed the label home to a
+the four others in the manual's example went to a
 baseline at 0, above the top edge, and printed there too. Undo puts the
 chain back along with the field. A copy is not the field it was copied from,
 to anything that follows that one. Fitting `^LH` to
@@ -4637,8 +4652,8 @@ rather than requirements:
     edge, its first letter at x = 301.4 - not past the box, and not after
     the text before the box either. Page 200 says the position following the
     last formatted field; page 199's table says the last formatted *text*
-    field, and the printer is page 199's: a box leaves the pen where it was
-    put;
+    field, and neither is quite what a printer does (§8.3): a box placed by
+    `^FO` leaves the pen where it was put;
   - `^FT400` kept the baseline before it, and `^FT,420` took x from where the
     line before it ended: its first letter at 139.0, that line's ink ending
     at 138.3;
@@ -4659,13 +4674,13 @@ rather than requirements:
   after a block it is at the end of the block's width, on the line an `^FT`
   names for it; and after `^FPV` and `^FPR` it does not go past the last
   character but stops at its own cell, so the next field prints over it. All
-  are followed, at every turn. After a block of two lines placed by `^FO` at
-  `I` or `B` it stopped up to 7 dots from there, which is not.
+  are followed, at every turn. So is where every kind of bar code, box and image
+  leaves it, by `^FO` and `^FT`, justified left and right, and a block right
+  justified: 500 fields, each to the dot.
 
-  Not printed: a box placed by `^FT`, taken to leave the pen at its `^FT`
-  point, its bottom left; bar codes, images, `^GC`, `^GD` and `^GE`, taken
-  to leave it where they were put as the box does; and a right justified field,
-  taken to end where its characters do.
+  Not followed: that printer puts right justified text and `^GF` images as if
+  left justified (below), and the pen past them. They are drawn justified, as
+  the manual says, and the pen is taken to end with them.
 - **Where a field turned by `^A` and placed by `^FT` goes has been printed
   at every turn.** `^FT100,500^A0R,40,40^FDROTATED^FS` printed its first
   character from y = 502.5 and its ink from x = 97.7 to 129.5, running down:
