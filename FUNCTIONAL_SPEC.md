@@ -2435,6 +2435,35 @@ at `B`. Right justified, it is where the baseline ends. So at `R` the field's
 box starts at `y`, not a baseline's depth above it, and left of `x` by as
 much of the cell as lies below the baseline. A printer agrees at all four (§18).
 
+**The frame a printer places characters by is not quite the box they print
+in** (`geometry.Placing`, worked out by `TextElement.placed_in`). Upright and
+by `^FO` the two start at the same corner, so nothing shows; turned, `^FO`
+names another corner of that frame, and the characters stand off the point by
+the difference. As read off a printer (§18):
+
+- in a bitmap font, and for `^GS`, the frame holds the gap after the last
+  character as well as those between, and `^FP`'s added gap in any font: at
+  `I` the characters start that far right of `x`, and at `B` that far below `y`
+- in font 0, and any other scalable font, it is one dot short along the line
+  and one down it: turned characters start a dot nearer the point at `R`, `I`
+  and `B`
+- a column (`^FPV`) or a reversed line (`^FPR`) is in a frame as wide as the
+  font's own width, whatever its characters take
+- a `^FB`'s frame holds every line it has room for, printed or not. Turned to
+  `R` by `^FO`, one line in a block of three starts two lines' depth further
+  from `x`. Right justified, at `R` it stands a further line spacing left of
+  `x`, and at `B` it is the top of the last line that is on `x`
+- `^FT` names the baseline of a `^FB`'s **last possible line** - the manual:
+  "from bottom to top" - and a `^TB`'s bottom edge
+- in a bitmap font, and for `^GS`, the dot `^FT` names is one of the
+  characters' own: the row above the baseline, and at `I` and `B` the first
+  column of the line. In a scalable font it is the row under them.
+
+A field nearer the edge of the label than an `^FO` can put it - a coordinate
+cannot be negative - is written so that it prints there all the same: a `^FB`
+with room for lines it does not have is written with only those it has, and
+otherwise the field with an `^FT`.
+
 **A bar code's `^FO` and `^FT` name its bars**, never the line of text with
 them. `^FO` is the bars' top-left corner, or top-right when right justified,
 at every turn, so a line printed above upright bars, left of bars at `R` or
@@ -4277,14 +4306,18 @@ rather than requirements:
   X after each carried on along the symbol's run the same 52 dots, down the
   label at R, leftward at I and up at B, within 2 dots of the preview.
 
+  A ZT410 at 203 dpi then drew the rest into its memory: after a bitmap font's
+  line the pen is past the gap after the last character, as after a symbol;
+  after a block it is at the end of the block's width, on the line an `^FT`
+  names for it; and after `^FPV` and `^FPR` it does not go past the last
+  character but stops at its own cell, so the next field prints over it. All
+  are followed, at every turn. After a block of two lines placed by `^FO` at
+  `I` or `B` it stopped up to 7 dots from there, which is not.
+
   Not printed: a box placed by `^FT`, taken to leave the pen at its `^FT`
   point, its bottom left; bar codes, images, `^GC`, `^GD` and `^GE`, taken
-  to leave it where they were put as the box does; `^FP` V and R, which
-  carry on the way their characters run, to where a copy of the field would
-  sit (exact for a copy, close for a field of another size); a block, after
-  which it starts at the right end of the block's width, on its first
-  baseline; and a right justified field, taken to end where its characters
-  do.
+  to leave it where they were put as the box does; and a right justified field,
+  taken to end where its characters do.
 - **Where a field turned by `^A` and placed by `^FT` goes has been printed
   at every turn.** `^FT100,500^A0R,40,40^FDROTATED^FS` printed its first
   character from y = 502.5 and its ink from x = 97.7 to 129.5, running down:
@@ -4316,6 +4349,15 @@ rather than requirements:
   and B the cell hung below the line and stood left of it, each within 2 dots
   of the preview. Keeping the offset down the label, as this did before, drew
   each 48 dots away.
+- **Where text, `^GS` symbols and blocks go was read off a ZT410** at 203 dpi,
+  drawn into its memory (`^IS`) and read back dot for dot; nothing was printed.
+  624 fields - fonts A to H in up to three sizes, font 0 in seven, `^GS` in four, `^FP`'s
+  directions and gap, and blocks of one to three lines - by `^FO` and `^FT` at
+  every turn, and right justified for blocks, are where this puts them to the
+  dot (`tests/fixtures/placed_text.json`, §8). Not read: right justified text
+  outside a block, which that printer does not justify at all (above); fonts P
+  to V, two of which had a frame two dots short rather than one; a font file;
+  and any other resolution.
 - **A direction inside a `^FB` is carried, not drawn.** The manual does not
   say what `^FB` does with `^FPV` or `^FPR`, so such a block round-trips its
   `^FP` but is wrapped, drawn and placed left to right. The gap is drawn: it
