@@ -235,7 +235,7 @@ maximum number of lines, extra spacing between them, a justification
 
 - breaks first at `\&`, a forced line break inside the field data. `\\` there
   is one backslash. A lone one is dropped, and what is after it is not, but for
-  a `(` (`FieldBlock.paragraphs`). Two codes the manual does not have print
+  a `(` (`FieldBlock.paragraphs`); it is a soft hyphen, below. Two codes the manual does not have print
   nothing: `\#` with the character after it, and `\(` with two and a `)`
 - then wraps greedily to the block width, measured with the same metrics as
   above, so the wrap and the box that holds it cannot disagree
@@ -273,6 +273,16 @@ Where the lines break, and where each one lies, is as a ZT410 had them
 - a word that fits the block but not beside its indent is not broken, and the
   rest of its paragraph runs on after it past the edge, where it is cut off
   here
+- a soft hyphen - a `\` before anything but a `&`, a `\`, a space or the codes
+  above - divides a word that does not fit into parts. As many as fit with a
+  hyphen after them stay on the line, and the next part starts another. A part
+  that ends in a `-` takes no second one, and one with no room for its hyphen
+  prints without. If the first part has no room for its hyphen, the line it
+  would have started is ended before it, even where nothing is on it yet
+- a part too long for a line is broken by letters, as a word is, starting where
+  the parts before it end. The soft hyphen straight after what is left of it is
+  then a character like any other: `-` in font `0` and a blank in a bitmap font,
+  or nothing where the line ends there
 
 **A text block (`^TB`) is a box of fixed width and height.** Its text wraps
 as a field block's does, with these differences - from the manual's one page
@@ -4368,12 +4378,12 @@ rather than requirements:
 - **A `\` and a space at the start of a `^FB`'s line lose the word after them**
   on a ZT410: `\ bcd ef` printed `ef`. It is drawn whole here. Nothing typed
   into a text box writes one.
-- **A `^FB`'s soft hyphen is not drawn.** The manual gives a backslash before a
-  letter or a digit as one: a place the word may break, with a hyphen if it
-  does. A ZT410 printed nothing for it where the word did not break, and that is
-  all this does with one; where a printer breaks at one has not been measured,
-  so such a word may break elsewhere here. Nothing typed into a text box writes
-  one.
+- **Where a `^FB` breaks at a soft hyphen was read off a ZT410** at 203 dpi, in
+  300 blocks in font `D` and font `0` (`tests/fixtures/soft_hyphens.json`), and
+  is what §3.3 does. The manual gives a backslash before a letter or a digit as
+  one; the printer took it before a `-` or a `.` too. What a downloaded font has
+  for one after a word broken by letters was not read. Nothing typed into a text
+  box writes one, and editing a block's text drops those a file had.
 - **An `^FM` series' control block is a printer's, and its file ID is one
   label's.** Both series on the new_commands label carried the file ID
   `0, 0, 36`. Whether a printer always writes that one, or counts, or
