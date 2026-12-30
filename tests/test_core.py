@@ -2212,6 +2212,15 @@ _c128_off = [(mode, digit, data, got, printed)
              if got != printed]
 check(f"{len(_c128_seen['symbols'])} Code 128 symbols carry what a printer put "
       "in them, in every mode", not _c128_off, _c128_off[:3])
+check("a new line is written \\& in mode A, and in no other",
+      [code128.symbol('a\\&b', _m)[0] for _m in 'AN']
+      == [code128._automatic(list('a\r\nb')), [104, 65, 60, 6, 66]],
+      [code128.symbol('a\\&b', _m)[0] for _m in 'AN'])
+_c128_typed = '^BCN,60,Y,N,N,A\n^FDC:\\dir\\\\x\\&^FS'
+check("the escapes stay in the file as they were typed",
+      _c128_typed in zpl_parser.parse_zpl(
+          f'^XA^FO9,9^BY2{_c128_typed}^XZ')[0].to_zpl(),
+      zpl_parser.parse_zpl(f'^XA^FO9,9^BY2{_c128_typed}^XZ')[0].to_zpl())
 check("the bars are those values, their check character and the stop",
       sum(_c128('>;>80012345').modules()) == 11 * 6 + 13
       and _c128('>;>80012345').modules()[:12]
@@ -2225,6 +2234,14 @@ _c128_lines = {
     ('N', 'N', '>;>80012345123451234512'): '001234512345123451',
     ('N', 'N', 'A>0B>=C>1D>8E'): 'A>B~CDE',
     ('N', 'N', '>;12A345'): '1234',
+    ('N', 'N', 'a~b^c'): 'abc',
+    ('N', 'N', 'a>=b><c'): 'a~b^c',
+    ('N', 'N', 'C:\\dir'): 'C:\\dir',
+    ('A', 'N', 'a~b^c'): 'a~b^c',
+    ('A', 'N', 'C:\\dir'): 'C:dir',
+    ('A', 'N', 'C:\\\\dir'): 'C:\\dir',
+    ('A', 'N', 'a\\&b'): 'ab',
+    ('D', 'N', '(10)a~b^\\c'): '(10)a~b^\\c',
     ('N', 'Y', '>;1234567'): '12345670',
     ('N', 'Y', '>;123456'): '123456',
     ('N', 'Y', 'A1234'): 'A1234',
@@ -11146,6 +11163,7 @@ check("reopened, the literal is what was typed, so the editor shows ^ and ~",
       and _caret_back.elements[0].hex_indicator == '_',
       (_caret_back.elements[0].text, _caret_back.elements[0].hex_indicator))
 _caret_bc = BarcodeElement(50, 50, barcode_value='A^B')
+_caret_bc.mode = 'A'
 check("a barcode's value is escaped the same way and still encodes the caret",
       '^FH_^FDA_5EB^FS' in _caret_bc.to_zpl()
       and _caret_bc.encoded_value() == 'A^B', _caret_bc.to_zpl())
