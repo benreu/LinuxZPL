@@ -935,8 +935,8 @@ class ZPLRenderer:
                 pass
         elif command in ('LH', 'LS', 'LT', 'PO', 'PM', 'LR'):
             if command == 'LH':
-                home = transforms.read_home(params)
-                if home is None:        # prose in an ^FX comment, not an origin
+                home = transforms.read_home(params, self.transform.home)
+                if home is None:        # no position; the home stays put
                     return
                 self.transform.home = home
             elif command == 'LS':
@@ -950,11 +950,14 @@ class ZPLRenderer:
                     return
                 self.transform.top = top
             elif command == 'PO':
-                self.transform.invert = transforms.read_flag(params, 'I')
+                self.transform.invert = transforms.read_flag(
+                    params, 'I', self.transform.invert)
             elif command == 'PM':
-                self.transform.mirror = transforms.read_flag(params)
+                self.transform.mirror = transforms.read_flag(
+                    params, current=self.transform.mirror)
             else:
-                self.transform.reverse = transforms.read_flag(params)
+                self.transform.reverse = transforms.read_flag(
+                    params, current=self.transform.reverse)
             # ^LH is a running origin - it affects only the fields after it,
             # which includes one that will open at the last ^FO without one
             # of its own.

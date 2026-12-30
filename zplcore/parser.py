@@ -696,9 +696,10 @@ def parse_zpl(zpl_content: str, renderer=None) -> Tuple[Document, Optional[int]]
             # keeps the first one to write back; later ones still land every
             # field in the right absolute place.
             if cmd == '^LH':
-                home = zpl_transforms.read_home(params)
-                if home is None:        # not a position; not an origin
+                moved = zpl_transforms.read_home(params, home)
+                if moved is None:       # no position; the home stays put
                     continue
+                home = moved
                 if not seen_home:
                     doc.transform.home, seen_home = home, True
             elif cmd == '^LS':
@@ -712,11 +713,14 @@ def parse_zpl(zpl_content: str, renderer=None) -> Tuple[Document, Optional[int]]
                     continue
                 doc.transform.top = top
             elif cmd == '^PO':
-                doc.transform.invert = zpl_transforms.read_flag(params, 'I')
+                doc.transform.invert = zpl_transforms.read_flag(
+                    params, 'I', doc.transform.invert)
             elif cmd == '^PM':
-                doc.transform.mirror = zpl_transforms.read_flag(params)
+                doc.transform.mirror = zpl_transforms.read_flag(
+                    params, current=doc.transform.mirror)
             else:
-                doc.transform.reverse = zpl_transforms.read_flag(params)
+                doc.transform.reverse = zpl_transforms.read_flag(
+                    params, current=doc.transform.reverse)
             if cmd in ('^LH', '^LS'):
                 # ^LT is not in the offset: it registers the label against the
                 # media rather than laying fields out on it, so applying it

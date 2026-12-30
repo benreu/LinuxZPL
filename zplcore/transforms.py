@@ -20,52 +20,56 @@ arrangement ^FB, ^GB, ^GF and ^FN already have.
 
 import re
 
-# A position or a number, and nothing else. ^FX comments run only to the next
-# caret, so prose mentioning ^LH becomes a real ^LH command carrying words -
-# treating that as (0, 0) let it take the place of the format's actual home.
-_POSITION = re.compile(r'\s*[-+]?\d*\s*(?:,\s*[-+]?\d*\s*)?$')
-_NUMBER = re.compile(r'\s*[-+]?\d*\s*$')
+# What a printer makes of each value of these commands: the number it starts
+# with, whatever follows it. One left out, or that starts with no number, is
+# no value, and leaves what was in force: after ^LH30,20 a ZT410 took ^LH as
+# 30,20, ^LH,50 and ^LHx,50 as 30,50 and ^LH50 as 50,20. So a ^LH that is
+# really prose - an ^FX comment runs only to the next caret - is no origin.
+_WHOLE = re.compile(r'\s*\+?(\d+)')         # ^LH's range starts at 0
+_SIGNED = re.compile(r'\s*([-+]?\d+)')
 
 
-def _number(text, fallback=0):
-    try:
-        return int(str(text).strip())
-    except (TypeError, ValueError):
-        return fallback
+def _value(pattern, text):
+    """The number `text` starts with, or None."""
+    match = pattern.match(text or '')
+    return int(match.group(1)) if match else None
 
 
-def read_home(params):
+def read_home(params, current=(0, 0)):
     """^LHx,y - the origin every later ^FO is measured from, or None.
 
-    None when the parameters are not a position at all, so junk cannot pass
-    itself off as an origin of (0, 0).
+    A coordinate it does not give stays as it is in `current`, the home in
+    force. None when it gives neither, and so changes nothing.
     """
-    if not _POSITION.match(params or ''):
-        return None
     parts = (params or '').split(',')
-    x = _number(parts[0]) if parts and parts[0].strip() else 0
-    y = _number(parts[1]) if len(parts) > 1 and parts[1].strip() else 0
-    return (x, y)
+    given = [_value(_WHOLE, part) for part in (parts + [''])[:2]]
+    if given == [None, None]:
+        return None
+    return tuple(now if new is None else new
+                 for new, now in zip(given, current))
 
 
 def read_shift(params):
-    """^LSa - dots every field moves to the left, or None if not a number."""
-    return _number(params) if _NUMBER.match(params or '') else None
+    """^LSa - dots every field moves to the left, or None for no number, which
+    changes nothing."""
+    return _value(_SIGNED, params)
 
 
 def read_top(params):
-    """^LTx - dot rows the label moves down the media, or None if not a number."""
-    return _number(params) if _NUMBER.match(params or '') else None
+    """^LTx - dot rows the label moves down the media, or None for no number,
+    which changes nothing."""
+    return _value(_SIGNED, params)
 
 
-def read_flag(params, on='Y'):
+def read_flag(params, on='Y', current=False):
     """^LRa / ^PMa / ^POa - a one-letter switch.
 
     `on` is the letter that means yes, which is Y for ^LR and ^PM and I - for
-    invert - for ^PO.
+    invert - for ^PO. Any letter but that and N, or none, leaves the switch as
+    it is in `current`: a ZT410 went on reversing after ^LRY^LR and ^LRY^LRX.
     """
     letter = (params or '').strip()[:1].upper()
-    return letter == on.upper()
+    return letter == on.upper() or (letter != 'N' and current)
 
 
 def field_offset(home, shift) -> tuple:
