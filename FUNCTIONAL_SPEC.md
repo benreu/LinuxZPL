@@ -232,8 +232,9 @@ maximum number of lines, extra spacing between them, a justification
 (left / centre / right / justified) and a hanging indent. Text in a block:
 
 - breaks first at `\&`, a forced line break inside the field data. `\\` there
-  is one backslash. A lone one is dropped, and so is a sign after it such as
-  `(`, but not a letter or a digit (`FieldBlock.paragraphs`)
+  is one backslash. A lone one is dropped, and what is after it is not, but for
+  a `(` (`FieldBlock.paragraphs`). Two codes the manual does not have print
+  nothing: `\#` with the character after it, and `\(` with two and a `)`
 - then wraps greedily to the block width, measured with the same metrics as
   above, so the wrap and the box that holds it cannot disagree
 - prints lines past the maximum **over the last one**, as the manual has it,
@@ -319,7 +320,10 @@ and `\&` read from a file appears in the box as a line break. A backslash typed
 into a `^FB` is likewise written as `\\`, and that shown as one. A box that still
 says what it did leaves the data as the file spelled it, so a lone backslash,
 which prints nothing and does not show, stays until the text itself is edited
-(`textraster.typed_data`). Three rules keep the two in step, because outside a
+(`textraster.typed_data`) - unless it ends the data. No `^FB` is written so,
+or with a `\#` ending it, by a save or a print, since either can stop a printer
+until it is restarted (`fields.without_unfinished_code`, §18). Leaving them out
+changes nothing that prints. Three rules keep the two in step, because outside a
 block, and in a `^TB`, `\&` and `\\` print as the two characters they are
 written with:
 
@@ -2245,31 +2249,35 @@ script"* — and which one is decided in this order:
    byte-identical (§9 for why printing differs).
 
 **A field that would not print as it is under `^CI28` has a `^CI` of its own**
-(`Document._keeping`, `fields.keep_characters`), and the label's `^CI28` stated
-again after it for the fields that follow. A printer does three things under
-`^CI28` that the design does not show (§18):
+(`Document._prints_otherwise`, `fields.keep_characters`), and the label's
+`^CI28` stated again after it for the fields that follow. A printer does three
+things under `^CI28` that the design does not show (§18):
 
 - it leaves `\` and `~` out of a QR code whose data is all ASCII
   (`qr.loses_characters`), so a Wi-Fi network's `\;` or the `~` of a web address
-  would not be in the code. Such a one goes under `^CI27`;
-- it prints a `\` in text as `¢`. Text with one goes under `^CI27`, whose ASCII
-  is ASCII in every font - `^CI13`, which the manual names for a backslash, has
-  another `0` in fonts `A` to `D`, `F` and `G` too;
+  would not be in the code;
+- it prints a `\` in text as `¢`;
 - it prints a `\` in a Code 128's line of text as `¢`, and that under any `^CI`:
-  the line is always out of `^CI0`'s characters. They have a backslash at 31, so
-  `^CI0,31,92` puts that one where the `¢` is, ahead of the field, and
-  `^CI0,92,92` puts the `¢` back after it. The second is as needed as the first:
-  a printer goes on with a remap after the label is over.
+  the line is always out of `^CI0`'s characters.
+
+One thing settles all three. `^CI0` leaves nothing out of a QR code, and its
+characters are `^CI28`'s but for a place of their own for a backslash, at 31. So
+`^CI0,31,92` ahead of the field puts that one where the `¢` is, and `^CI0,92,92`
+puts the `¢` back after it. The second is as needed as the first: a printer goes
+on with a remap after the label is over. Two others have a backslash in text
+without a remap, and neither will do: `^CI27` prints a `ð` for the hyphen a
+`^FB` breaks a word with, and `^CI13`, which the manual names for a backslash,
+has another `0` in fonts `A` to `D`, `F` and `G`.
 
 It is done only where the label is written under `^CI28`, by a save or a print,
 and only for a field that has such a character. Fonts `E` and `H` print a `\`
 as one already and are left alone, unless a `^CW` has given their letter to
 another font. Nor is it done where it would not help: in a serial number's or a
-clock's text, or beside a character outside ASCII, whose UTF-8 bytes `^CI27`
+clock's text, or beside a character outside ASCII, whose UTF-8 bytes `^CI0`
 would print as others (§18). In a `^FB` only a `\\` is a backslash. The data of
-a recall call does not say what kind of field it fills, so a pair with a `\` in
-it has both the `^CI27` and the remap, and one that starts with a QR code's
-switches the first. Reading it back changes nothing, since a label's `^CI` is
+a recall call does not say what kind of field it fills, so it is done for any
+pair with a `\` in it, and for one that starts with a QR code's switches and
+would lose characters. Reading it back changes nothing, since a label's `^CI` is
 the first one in it.
 
 `^CW` and `^FL` follow it, one line each, exactly as the file spelled them:
@@ -4255,13 +4263,13 @@ rather than requirements:
 - **Where a `\` prints as `¢` was read off the same ZT410** (§8.1): in text
   under `^CI28` and `^CI0`, in every font but `E` and `H`, and in a bar code's
   line of text under every `^CI` there is. What is written round such a field
-  has it print a `\`, checked in 14 fonts, blocks, turned text and a recalled
-  format; the fields and the label after it are as they were. Other head
+  has it print a `\`, and nothing else in it changes, checked in 15 fonts,
+  blocks, turned text and a recalled format; the fields and the label after it are as they were. Other head
   densities were not. Remapping takes firmware x.14 or later, as `^CI28` does.
 - **A `\` still prints as `¢` in two places, and the canvas and the preview
   show it as a `\`.** Neither is fixed yet:
   - **text that also holds a character outside ASCII**, `café\dir`: the `é` needs
-    `^CI28` and the `\` needs `^CI27`;
+    `^CI28` and the `\` needs the remap of `^CI0`;
   - **a serial number's text (`^SN`) and a clock's (`^FC`)**, which have the `¢`
     under every `^CI` and remap tried.
 
@@ -4278,6 +4286,23 @@ rather than requirements:
   characters from its QR codes. And a stored format's data goes by the `^CI` in
   force when it arrives, which is the recalling program's to choose where that
   is not this one.
+- **A `^FB` whose data ends partway through a backslash code can lock a printer
+  up**, and none is written (§3.3). Two do on a ZT410, firmware V75.20.21: a
+  backslash with nothing after it, and `\#` without the character that is part
+  of it - it takes `\#` and the next one, and prints neither. Its data light
+  went on blinking slowly, its web page and `ping` still answered, and it took no
+  label until it was restarted, in any font, width and number of lines. A line
+  ending after the backslash is no help, as a printer passes over those. `a\`,
+  `ab\`, `a\&\` and `\\\` printed, where `a \`, `\&\` and `\` alone did not; what
+  tells them apart is not known, so all are left out. Every other character
+  after a backslash at the end is safe, and so are a `\` at the end of a `^TB`,
+  of text in no block and of a bar code's data. Two are not in reach of this:
+  data that a recall call sends to a `^FB` in a stored format, which locks it
+  too, since what kind of field it fills is not known here and the backslash may
+  be one that prints; and a label another program sends.
+- **A `\` and a space at the start of a `^FB`'s line lose the word after them**
+  on a ZT410: `\ bcd ef` printed `ef`. It is drawn whole here. Nothing typed
+  into a text box writes one.
 - **A `^FB`'s soft hyphen is not drawn.** The manual gives a backslash before a
   letter or a digit as one: a place the word may break, with a hyphen if it
   does. A ZT410 printed nothing for it where the word did not break, and that is
