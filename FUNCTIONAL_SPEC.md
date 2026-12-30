@@ -2957,13 +2957,17 @@ already in force.
    error and stop.
 3. Send the document's ZPL as UTF-8 bytes and close the connection.
 
-**`^PO`, `^PM` and `^LR` are always sent explicitly in step 3, whatever their
-value.** A real printer keeps these three after the job that set them —
-`^XA...^XZ` does not reset them — so a label that does not invert, mirror or
-reverse-print still sends `^PON`, `^PMN` and `^LRN`, clearing whatever an
-earlier job (from this app or elsewhere) left in effect. A saved `.zpl` file
-is never sent to a printer and has no such state to correct, so Save keeps
-omitting them at ZPL's own default (§8.1).
+**`^LH`, `^LS`, `^PO`, `^PM` and `^LR` are always sent explicitly in step 3,
+whatever their value.** A real printer keeps these five after the job that set
+them — `^XA...^XZ` does not reset them — so a label with no home or shift of its
+own, that does not invert, mirror or reverse-print still sends `^LH0,0`, `^LS0`,
+`^PON`, `^PMN` and `^LRN`, clearing whatever an earlier job (from this app or
+elsewhere) left in effect. After another job's `^LH30,20` a ZT410 put every
+field of a label that sent no `^LH` 30 dots right and 20 down, and after its
+`^LS25` 25 left. A home saved at the printer is overridden the same way: what
+prints is what the design shows. `^LT` is not stated, being the printer's own
+adjustment (§11). A saved `.zpl` file is never sent to a printer and has no such
+state to correct, so Save keeps omitting them at ZPL's own default (§8.1).
 
 **`^CV` is sent explicitly for the same reason.** The manual: *"Once turned
 on, the ^CV command remains active from format to format until turned off by
