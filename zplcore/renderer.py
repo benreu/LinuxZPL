@@ -554,7 +554,7 @@ class ZPLRenderer:
             element = FrameElement(self.current_x, self.current_y,
                                    *parser._read_frame(params))
         self._put(element)
-        thickness = max(1, element.thickness)
+        thickness = geometry.printed_border(element)
         radius = element.corner_radius()
 
         if self.current_reverse:

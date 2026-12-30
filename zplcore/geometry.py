@@ -1412,20 +1412,29 @@ def diagonal_points(element) -> list:
     return [(0, h), (t, h), (w, 0), (w - t, 0)]
 
 
+def printed_border(element) -> int:
+    """How thick the border of a box, circle or ellipse prints, in dots. A
+    ZT410 at 203 and at 300 dpi made a circle's or an ellipse's a dot thicker
+    than asked and never under 3, and a rounded box's never under 2; only a
+    square cornered box's is the thickness it is given."""
+    thickness = max(1, element.thickness)
+    if element.element_type in ('circle', 'ellipse'):
+        return max(3, thickness + 1)
+    return max(2, thickness) if element.corner_radius() > 0 else thickness
+
+
 def ellipse_hole(element):
     """The box of a ^GE's inner ellipse, as (x, y, width, height) in the
     element's own frame with the box's top-left at 0,0 - or None when the
     border meets in the middle and the ellipse is solid.
 
     The ring is the outer ellipse less this one: the outer box inset by the
-    thickness on every side, so the border is `thickness` dots deep at the
-    ends of both axes. Both canvases and the preview cut the ring with this,
-    so none of them can draw a different border - the same reason
-    diagonal_points exists. That it is an inset ellipse rather than a true
-    constant-width offset curve is inferred (FUNCTIONAL_SPEC.md section 18).
+    border on every side, which is how a printer cut it. Both canvases and
+    the preview cut the ring with this, so none of them can draw a different
+    border - the same reason diagonal_points exists.
     """
     w, h = element.width, element.height
-    t = max(1, element.thickness)
+    t = printed_border(element)
     if 2 * t >= min(w, h):
         return None
     return (t, t, w - 2 * t, h - 2 * t)

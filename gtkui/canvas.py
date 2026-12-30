@@ -889,7 +889,7 @@ class DesignCanvas(Gtk.DrawingArea):
         # Always draw at the real thickness. Using the frame's own stroke as the
         # selection highlight would hide the thickness setting exactly when it
         # is being changed, since editing leaves the element selected.
-        t = max(1, element.thickness)
+        t = geometry.printed_border(element)
 
         # Selection outline first, on the element bounds where the resize handles
         # are: offsetting it by the stroke width would leave a gap from the
