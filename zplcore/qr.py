@@ -99,18 +99,14 @@ def read_switches(data: str) -> dict:
 
 # What a ZT410 leaves out of a QR code under ^CI28, and only of one whose data
 # is all ASCII: these two always, and the rest from data in byte mode by hand,
-# after a comma. Every one of them is in the symbol under KEEPS_ALL.
+# after a comma. Every one of them is in the symbol under fields.KEEPS_ASCII.
 _DROPPED = frozenset('\\~')
 _DROPPED_BY_HAND = _DROPPED | frozenset(';<=>?@[]^_`{|}')
-
-# The ^CI a QR code is written under to keep them: code page 850, whose ASCII
-# is ASCII, and the one the manual names for a backslash.
-KEEPS_ALL = '13'
 
 
 def loses_characters(data: str) -> bool:
     """Whether a printer would leave characters out of this ^BQ field data
-    under ^CI28 (KEEPS_ALL)."""
+    under ^CI28 (fields.keep_characters)."""
     if not data.isascii():
         return False
     read = read_switches(data)

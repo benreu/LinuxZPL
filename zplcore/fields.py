@@ -270,6 +270,32 @@ def clock_display(base: str) -> str:
     return f"{OPEN}{base}{CLOSE}"
 
 
+# The ^CI a field goes under where a printer would leave out some of its ASCII,
+# or print another character for it, under the ^CI28 over the label: code page
+# 1252, whose ASCII is ASCII in every font. ^CI13, which the manual names for a
+# backslash, has another 0 in fonts A to D, F and G.
+KEEPS_ASCII = '27'
+
+# The line of text under a bar code is out of ^CI0's characters whatever the
+# label's ^CI, and they have a cent sign where a backslash is, at 92. The
+# backslash is at 31. A printer goes on with what it is told here when the
+# label is over, so it is always told to put it back.
+_LINE_BACKSLASH = '0,31,92'
+_LINE_AS_IT_WAS = '0,92,92'
+
+
+def keep_characters(zpl: str, encoding: str, data: bool = True,
+                    line: bool = False) -> str:
+    """`zpl`, one field's, with what has a printer print its characters as
+    they are round it, and `encoding`, the label's own ^CI, after it for the
+    fields that follow. `data` is for the field itself, all of it ASCII, and
+    `line` for the line of text a bar code has."""
+    zpl = (f"^CI{KEEPS_ASCII}\n" if data else encoding) + zpl
+    if line:
+        zpl = f"^CI{_LINE_BACKSLASH}\n{zpl}^CI{_LINE_AS_IT_WAS}\n"
+    return zpl + encoding
+
+
 class FieldTable:
     """The data and prompts belonging to a format's numbered fields.
 
@@ -384,10 +410,11 @@ class FieldTable:
         ~ in a value is written as an escape, as data_zpl() writes an
         element's, under a ^FH_ supplied for it if the pair had none.
 
-        `encoding` is the ^CI they are written under, where that is ^CI28: a
-        QR code's data goes under another where it would lose characters
-        (qr.loses_characters). What kind of field a pair fills is not known
-        here, so only data that starts with a QR code's switches is.
+        `encoding` is the ^CI they are written under, where that is ^CI28.
+        What kind of field a pair fills is not known here, so one with a
+        backslash in it goes under what has it printed in any, and so does
+        one that starts with a QR code's switches and would lose characters
+        (keep_characters).
         """
         lines = []
         for n, value in self.pairs():
@@ -397,9 +424,11 @@ class FieldTable:
             verb = 'FV' if n in self._variable else 'FD'
             pair = f"^FN{n}{escapes}^{verb}{literal}^FS\n"
             data = decode_hex(value, self._indicators.get(n))
-            if (encoding and qr.read_switches(data)['ecc']
-                    and qr.loses_characters(data)):
-                pair = f"^CI{qr.KEEPS_ALL}\n{pair}{encoding}"
+            backslash = '\\' in data
+            if encoding and data.isascii() and (backslash or (
+                    qr.read_switches(data)['ecc']
+                    and qr.loses_characters(data))):
+                pair = keep_characters(pair, encoding, line=backslash)
             lines.append(pair)
         return ''.join(lines)
 

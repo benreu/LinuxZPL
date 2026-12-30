@@ -87,6 +87,9 @@ RESIDENT_FONTS = [
 _BITMAP_203 = {'A': (9, 5, 1, 7), 'B': (11, 7, 2, 11), 'C': (18, 10, 2, 14),
                'D': (18, 10, 2, 14), 'E': (28, 15, 5, 23), 'F': (26, 13, 3, 21),
                'G': (60, 40, 8, 48), 'H': (21, 13, 6, 21)}
+# The two whose backslash prints as one whatever the ^CI, where every other
+# font has a cent sign for it under ^CI28 (fields.keep_characters)
+WITH_BACKSLASH = 'EH'
 _BITMAP_LARGER = {'E': (42, 20), 'H': (34, 22)}      # at 300 and 600 dpi
 MAX_MAGNIFICATION = 10
 

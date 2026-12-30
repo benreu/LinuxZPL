@@ -1335,6 +1335,19 @@ class TextElement(DesignElement):
         zpl += self.data_zpl()
         return zpl
 
+    def prints_backslash(self) -> bool:
+        """Whether a backslash is in this field, and a ^CI round it would
+        have it print as one (Document._keeping). None would in a serial
+        number or in the clock's text, which have a cent sign under them all,
+        nor with anything outside ASCII beside it. A ^FB has \\\\ for one, and
+        drops one before anything else."""
+        if self.serial_increment is not None or self.clock_format:
+            return False
+        shown = zpl_fields.decode_hex(self.data_literal(), self.hex_indicator)
+        if isinstance(self.block, FieldBlock):
+            shown = pdf417.unescape(shown)
+        return '\\' in shown and shown.isascii()
+
     def parameter_zpl(self) -> str:
         """^FP, or nothing for ZPL's own default of left to right with no gap
         - so a label that never used it is written exactly as it always was."""
@@ -1932,6 +1945,12 @@ class BarcodeElement(DesignElement):
         ^CI28, which a QR code alone does (qr.loses_characters)."""
         return self.symbology == 'qr' and qr.loses_characters(
             self._raw_value())
+
+    def line_has_backslash(self) -> bool:
+        """Whether there is a backslash in the line of text, which only a
+        Code 128's data can put there."""
+        return (self.symbology == 'code128' and self.show_text
+                and '\\' in self.text_line())
 
     def encoded_value(self) -> str:
         """The value as the interpretation line gives it, less any start and
@@ -5189,7 +5208,7 @@ class Document:
         body = self._body_zpl(placed.field_offset())
         encoding = self._encoding_zpl(explicit=explicit_flips,
                                       unicode=not body.isascii())
-        if self._qr_codes_lose(encoding):
+        if self._prints_otherwise(encoding):
             body = self._body_zpl(placed.field_offset(), encoding)
 
         zpl = "^XA\n"
@@ -5224,23 +5243,46 @@ class Document:
         zpl += "^XZ"
         return zpl
 
-    def _qr_codes_lose(self, encoding: str) -> bool:
-        """Whether `encoding`, the ^CI this label is written under, is one
-        that leaves characters out of a QR code (qr.loses_characters) and
-        there may be such a one here."""
+    def _prints_otherwise(self, encoding: str) -> bool:
+        """Whether `encoding`, the ^CI this label is written under, is ^CI28
+        and there may be a field here that would not print as it is under
+        that (_keeping)."""
         return (re.match(r'\^CI28\b', encoding) is not None
                 and (not self.elements
-                     or any(element.loses_characters()
-                            for element in self.elements
-                            if element.element_type == 'barcode')))
+                     or any(self._keeping(element)
+                            for element in self.elements)))
+
+    def _keeping(self, element) -> dict:
+        """What fields.keep_characters has to do for a printer to print
+        `element` as it is under ^CI28, or {} for nothing: a QR code loses
+        characters, and a backslash prints as a cent sign in text and in the
+        line of text a bar code has."""
+        def has_cent(code):
+            """Whether that font has a cent sign for it: all but two do,
+            unless a ^CW has put another in the place of one of those."""
+            return (code not in zpl_fonts.WITH_BACKSLASH
+                    or code in self.font_identifiers)
+
+        if element.element_type == 'text':
+            named = element.printer_font_name or self.printer_font_name
+            if element.prints_backslash() and (
+                    named or has_cent(element.font_code)):
+                return {'data': True}
+        elif element.element_type == 'barcode':
+            if element.loses_characters():
+                return {'data': True}
+            if element.line_has_backslash() and has_cent(
+                    element.text_font()[0]):
+                return {'data': False, 'line': True}
+        return {}
 
     def _body_zpl(self, offset, encoding: str = '') -> str:
         """Everything between the format's header and its ^XZ: the elements
         in z-order, then the recalls, the ^IS saves, ^PQ and, for a format
         with no elements, the field table.
 
-        `encoding` is the ^CI over it all where a QR code would lose
-        characters under that one: such a field goes under qr.KEEPS_ALL, and
+        `encoding` is the ^CI over it all where some of it would not print as
+        it is under that one: such a field has what it needs round it, and
         `encoding` is stated again after it for the fields that follow.
         """
         zpl = ""
@@ -5260,32 +5302,29 @@ class Document:
                                       font_device=self.font_device)
             else:
                 body = element.to_zpl(offset=offset)
-            kept = (encoding and body and element.print_enabled
-                    and element.element_type == 'barcode'
-                    and element.loses_characters())
-            if kept:
-                zpl += f"^CI{qr.KEEPS_ALL}\n"
+            before = ""
             # The marker flags the next field the parser builds, so it goes
             # only in front of a field that will be there - an element with
             # nothing to write would hand its group to whatever came next.
             if body:
                 # Ahead of the group marker, which has to sit directly in
                 # front of the field it flags.
-                zpl += _comment_lines(orphaned + list(element.comments))
+                before = (_comment_lines(orphaned + list(element.comments))
+                          + self._group_marker(element, groups))
                 orphaned = []
-                zpl += self._group_marker(element, groups)
             else:
                 orphaned += element.comments
             if element.print_enabled:
-                zpl += body
-                if kept:
-                    zpl += encoding
+                keeping = encoding and body and self._keeping(element)
+                body = before + body
+                zpl += (zpl_fields.keep_characters(body, encoding, **keeping)
+                        if keeping else body)
             elif body:
                 # ^FX comments only until the NEXT CARET, so the body has to be
                 # base64'd - inlining it raw would leave its ^FO/^FD to execute
                 # and print anyway, which is the whole point of hiding it.
                 blob = _b64.b64encode(body.encode('utf-8')).decode('ascii')
-                zpl += f"^FXDESIGNER_NOPRINT:{blob}\n"
+                zpl += f"{before}^FXDESIGNER_NOPRINT:{blob}\n"
         # A recall call is data, not geometry: the design it fills lives on
         # the printer. Re-emitting the ^XF and the pairs is the whole of it, and
         # is what stops opening such a file and saving it from emptying it.
