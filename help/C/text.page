@@ -96,8 +96,9 @@
         <title><gui>Direction</gui> and <gui>Character Gap</gui></title>
         <p>Lay the characters out <gui>Left to right</gui>,
         <gui>Top to bottom</gui> or <gui>Right to left</gui>, with extra dots
-        between them. Top to bottom stacks the characters upright, one font
-        height apart, in a column as wide as its widest character.</p>
+        between them, though not after a space. Top to bottom stacks the
+        characters upright, one font height apart, in a column as wide as its
+        widest character; a space there is only as deep as it is wide.</p>
       </item>
       <item>
         <title><gui>Reverse</gui></title>
@@ -147,16 +148,17 @@
         <p>Wraps to <gui>Wrap Width</gui>, up to <gui>Max Lines</gui> lines,
         with <gui>Line Spacing</gui>, a <gui>Justification</gui> of
         <gui>Left</gui>, <gui>Centred</gui>, <gui>Right</gui> or
-        <gui>Justified</gui>, and an <gui>Indent</gui> for every line after
-        the first. The block is as tall as the lines the text needs, up to
-        the maximum. A word too long for the width stays whole, on a line of
-        its own.</p>
+        <gui>Justified</gui>, and an <gui>Indent</gui> for the lines the text
+        wraps onto. The block is as tall as the lines the text needs, up to
+        the maximum. A word too long for the width is broken with a
+        hyphen.</p>
       </item>
       <item>
         <title><gui>Text block (^TB)</gui></title>
         <p>A box <gui>Wrap Width</gui> wide and <gui>Block Height</gui>
-        tall. Its lines are spaced by the printer, about 1.28 times the font
-        height apart, and text past the bottom is cut off. A word too long
+        tall. Its lines are spaced by the printer, about 1.26 times the font
+        height apart, or right under each other in a built-in font made of
+        dots, and text past the bottom is cut off. A word too long
         for the width is broken where it runs out of room. It breaks lines
         only at spaces, so a line break you type becomes a space. Its lines
         are left or right justified; a right justified block keeps its right
@@ -179,9 +181,15 @@
     an <gui>ID</gui>, a numbered field, a serial number and the printer's
     clock. So does a text block, whose size is fixed.</p>
     <note>
-      <p>LinuxZPL leaves out lines past <gui>Max Lines</gui>. Zebra's manual
-      says a printer prints the extra text over the last line instead, so
-      set <gui>Max Lines</gui> high enough for all the text.</p>
+      <p>Lines past <gui>Max Lines</gui> print on top of the last one, and the
+      canvas shows them there. Set <gui>Max Lines</gui> high enough for all
+      the text.</p>
+    </note>
+    <note>
+      <p>Press <key>Enter</key> straight after the last word of a line, with no
+      space before it. If the line is full, a printer starts a new line at
+      that space and another at the line break, which leaves an empty one
+      between.</p>
     </note>
     <p>Dragging a block's handles makes its text bigger or smaller, as it
     does for a single line, and the block grows or shrinks with it, so the

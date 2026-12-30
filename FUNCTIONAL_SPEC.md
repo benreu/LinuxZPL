@@ -207,18 +207,48 @@ maximum number of lines, extra spacing between them, a justification
 - breaks first at `\&`, a forced line break inside the field data
 - then wraps greedily to the block width, measured with the same metrics as
   above, so the wrap and the box that holds it cannot disagree
-- **drops** lines past the maximum rather than overflowing, as the printer does
+- prints lines past the maximum **over the last one**, as the manual has it,
+  none of them justified
 - takes its `width` from the block and its `height` from
-  `lines × (font_height + line spacing)`
+  `lines × (font_height + line spacing)`, up to the maximum
 
-A word too long for the block is left on its own line rather than split.
+Where the lines break, and where each one lies, is as a ZT410 had them
+(`textraster._wrap_field_block`, `textraster.placements`; §18):
+
+- the gap after a character - a bitmap font's, or `^FP`'s - counts after the
+  last one too, so a line has to have room for it
+- one space goes with a break. In a run of them the others stay on the line
+  that ends, where they push right justified text along, if the whole run fits
+  there; if not, the whole run goes
+- the indent hangs on the lines a wrap started, not on the first of the text
+  or the first after a `\&`, and those lines have that much less to print in;
+  a right justified line is not moved by it
+- a word too long for the block starts where the line has got to, and as much
+  of it as leaves a dot to spare is printed with a hyphen after it. In font `0`
+  that is not its own `-` but one 16/54 of the font width wide
+- a `\&` straight after what is left of such a word prints as a space, and
+  breaks nothing
+- the space after a line is a break itself where it reaches the edge, so a
+  space before a `\&` there costs an empty line, and the last line of a
+  justified block is stretched when it is that full
+- a last word that did not fit, with its `\&` straight after it, goes on a
+  line with no indent, and the line above it is not justified
+- a centred line counts the space it broke at, and so sits half a space to the
+  left, unless there is no room for it or the line ended at a `\&` with no
+  space before it - the manual's reason to end a centred block with one
+- justified, the slack is shared evenly among the spaces, and the dots over go
+  one each to the first of them
+- a word that fits the block but not beside its indent is not broken, and the
+  rest of its paragraph runs on after it past the edge, where it is cut off
+  here
 
 **A text block (`^TB`) is a box of fixed width and height.** Its text wraps
 as a field block's does, with these differences - from the manual's one page
 on it, and from a printed label (§18):
 
 - its `height` is the block's own, in dots, however many lines the text takes;
-  lines are 1.277 × `font_height` apart, rounded to a dot - 38 at 30 - and
+  lines are 1.26 × `font_height` apart, each rounded to a dot from the top - 38,
+  76 and 113 down at 30 - or in a bitmap font its cell's own height, and
   every line that starts inside the height is drawn, the last cut off at it
 - it has no justification of its own: its lines align by the field's own
   (`^FO` or `^FT`'s `z`, §11) - right when that is right, left otherwise,
@@ -228,8 +258,8 @@ on it, and from a printed label (§18):
   as written
 - a soft hyphen (U+00AD) neither prints nor breaks a line, and a line breaks
   at a space only, so a no-break space holds its words together; a word too
-  long for the block breaks where it runs out of room, and the rest goes on
-  with the next word
+  long for the block goes on a line of its own and breaks, with no hyphen,
+  where it runs out of room, and the rest goes on with the next word
 - `\&` breaks no line: it prints as the two characters it is
 - its rotation turns the whole field: a `^TB` that gives one sets the
   element's `orientation`, before or after the `^A`; one that gives none
@@ -285,8 +315,8 @@ is the editor's business: Wrap Width, Max Lines and Block Height.
 editor's text changes and the block no longer holds every line, the font
 height and width shrink by one factor - the largest size at which every line
 fits - rather than the printer dropping the lines past the bottom or past a
-`^FB`'s last line. A line fits when no line is wider than the block (a `^FB`
-keeps a word too long for it whole) and the lines fit its depth: a `^FB`'s
+`^FB`'s last line. A line fits when it is no wider than the block and no word
+in it had to be broken with a hyphen, and the lines fit its depth: a `^FB`'s
 depth is its maximum lines at the font it had, which it keeps in dots, so the
 smaller font gets more lines; a `^TB`'s is its height, and its last line needs
 only the font's height rather than a whole pitch. A bitmap font lands on one
@@ -315,7 +345,8 @@ one re-wrapped the text past a `^FB`'s last line.
 **A `^FB` is as wide as its widest line, up to its Wrap Width.** The Wrap
 Width the editor shows is the most the block may be (`FieldBlock.wrap_width`),
 and the lines break at it; the `^FB` width written is the widest of those
-lines (`Document.hug_block`), plus the indent for `L` and `J`, never narrower
+lines (`Document.hug_block`), with the indent of those that hang by it and,
+centred, the space each is centred with, never narrower
 than the font's cell - a printer prints nothing of a `^FB` narrower than its
 font - and kept as `FieldBlock.limit` while it is below the Wrap Width. Every
 editor's apply rebuilds the block at the Wrap Width and then narrows it, so
@@ -363,11 +394,15 @@ it - the manual's *combining semantic clusters* - so an accent shares its
 letter's cell.
 
 - `H`: a row, left to right, `char_gap` extra dots between each character and
-  the next (none after the last). `width` is the advances plus the gaps.
-- `R`: the same row, run right to left: the first character at the right end.
+  the next (none after the last), but none after a space, as printed. `width`
+  is the advances plus the gaps.
+- `R`: run right to left: the first character at the right end, and each with
+  its gap to the right of it still.
 - `V`: a column, top to bottom, each character centred on it. The column is as
   wide as its widest character; each row is `font_height` tall with `char_gap`
   between rows, so `height` is `rows × font_height + (rows − 1) × char_gap`.
+  A space is no row: it goes down by its own width, and the gap, unless it
+  comes first.
   Dragging a column's top or bottom sets the row height and its sides the
   font width, each from the one side the handle moves, since a column one
   character wide is often narrower than the minimum a resize clamps to.
@@ -379,7 +414,8 @@ places it: the canvases and the preview all draw from one layout
 (`textraster.layout`), so none of them can put a character somewhere the box
 does not. Without a font file each character is a bitmap font's magnified
 cell, or as wide as font `0` prints it. Inside a block the gap widens every
-line and so wraps it sooner; the direction is carried but a block is always laid out left to right
+line and so wraps it sooner - in a `^TB` in a scalable font it follows the
+spaces as well; the direction is carried but a block is always laid out left to right
 (§18).
 
 #### Frame
@@ -4170,18 +4206,29 @@ rather than requirements:
     at `x`;
   - a turned Code 128 that would have started above the label's top edge was
     moved down onto the label, where it is drawn cut off.
-- **`^FB`'s indent is applied to every line**, where ZPL hangs it on the second
-  and later ones. The parameter round-trips; only where it lands differs.
+- **Where a block's lines break was read off a ZT410** at 203 dpi, as the
+  placing of text was (below): some 4,400 `^FB`s and `^TB`s of the letter H, in
+  fonts `0`, A, D and F, more than half of them written at random - long words,
+  runs of spaces, `\&`, `^FP`'s gap, every justification, indents - and their
+  lines break and lie as §3.3 says (`tests/fixtures/block_lines.json` has about
+  a thousand). What still differs is in blocks with little room beside their
+  indent. There a word that fits the block but not beside the indent runs on
+  past the edge: the printer goes on over whatever is beside the block, and
+  puts the line off the label altogether when it is centred, where it is cut
+  off at the block here. And where there is not room for two characters, some
+  lines hold a letter or a hyphen more or less.
+- **A `^TB`'s lines are up to a tenth further apart in some large bitmap
+  fonts** than the cell's height they are drawn at. It was seen where the width
+  is magnified an even number of times.
 - **A `^TB` is drawn as a printer printed the new_commands label, in font 0
-  at 30 dots.** It printed lines 38.3 dots apart and cut the last one off at
+  at 30 dots.** It cut the last line off at
   the block's height rather than dropping it; broke a word too long for the
   block where it ran out of room; printed `\&` as `¢&` - no break, and its
   backslash, in font 0 under `^CI28`, as a cent sign, which this app draws as
   a backslash; dropped an unknown `<...>` and kept the spaces either side of
   it; and justified, turned and treated a soft hyphen and a no-break space as
-  §3.3 says. Only font 0 at 30 dots has been printed, so the pitch is that
-  size's ratio to the font's height, for every font and size; the line height
-  of Nimbus Sans Narrow Bold, which draws font 0, is 37.35 at that size.
+  §3.3 says. On paper its lines measured 38.3 dots apart; a ZT410's memory has
+  them at 38, 76 and 113, and at 1.26 of the height from 20 dots to 60.
 
   The manual also names `^FN` as a source of the justification, which has
   none; it is read from `^FO` and `^FT` only. It gives `^TB` only on firmware
@@ -4357,7 +4404,9 @@ rather than requirements:
   dot (`tests/fixtures/placed_text.json`, §8). Not read: right justified text
   outside a block, which that printer does not justify at all (above); fonts P
   to V, two of which had a frame two dots short rather than one; a font file;
-  and any other resolution.
+  and any other resolution. One case differs: a turned `^FPV` whose text starts
+  with a space is up to 14 dots off, since the printer's frame counts that
+  space by its width and the column by a row.
 - **A direction inside a `^FB` is carried, not drawn.** The manual does not
   say what `^FB` does with `^FPV` or `^FPR`, so such a block round-trips its
   `^FP` but is wrapped, drawn and placed left to right. The gap is drawn: it
