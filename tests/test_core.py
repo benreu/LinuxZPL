@@ -7387,8 +7387,8 @@ check("a ^FR after the ^GC reverses the circle, and is written before it",
       _fr_circle.to_zpl().replace('\n', ' '))
 _typed_circle = zpl_parser.parse_zpl(
     "^XA^PW812^LL1218^FT50,250^GC100,4^FS^XZ")[0].elements[0]
-check("^FT gives a circle its bottom-left corner, as it does a frame",
-      (_typed_circle.y, _typed_circle.y + _typed_circle.height) == (150, 250)
+check("^FT gives a circle the dot at its bottom left, as it does a frame",
+      (_typed_circle.y, _typed_circle.y + _typed_circle.height) == (151, 251)
       and "^FT50,250\n" in _typed_circle.to_zpl(),
       (_typed_circle.y, _typed_circle.to_zpl().replace('\n', ' ')))
 _hidden_doc = Document(400, 400)
@@ -7568,8 +7568,8 @@ check("a ^FR after the ^GD reverses the line, and is written before it",
       _fr_diagonal.to_zpl().replace('\n', ' '))
 _typed_diagonal = zpl_parser.parse_zpl(
     "^XA^PW812^LL1218^FT50,250^GD100,50,4^FS^XZ")[0].elements[0]
-check("^FT gives a diagonal its bottom-left corner, as it does a frame",
-      (_typed_diagonal.y, _typed_diagonal.y + _typed_diagonal.height) == (200, 250)
+check("^FT gives a diagonal the dot at its bottom left, as it does a frame",
+      (_typed_diagonal.y, _typed_diagonal.y + _typed_diagonal.height) == (201, 251)
       and "^FT50,250\n" in _typed_diagonal.to_zpl(),
       (_typed_diagonal.y, _typed_diagonal.to_zpl().replace('\n', ' ')))
 _unplaced = zpl_parser.parse_zpl("^XA^FO10,20^FS^GD100,50,4^FS^XZ")[0].elements
@@ -7767,8 +7767,8 @@ check("a ^FR after the ^GE reverses the ellipse, and is written before it",
       _fr_ellipse.to_zpl().replace('\n', ' '))
 _typed_ellipse = zpl_parser.parse_zpl(
     "^XA^PW812^LL1218^FT50,250^GE100,50,4^FS^XZ")[0].elements[0]
-check("^FT gives an ellipse its bottom-left corner, as it does a frame",
-      (_typed_ellipse.y, _typed_ellipse.y + _typed_ellipse.height) == (200, 250)
+check("^FT gives an ellipse the dot at its bottom left, as it does a frame",
+      (_typed_ellipse.y, _typed_ellipse.y + _typed_ellipse.height) == (201, 251)
       and "^FT50,250\n" in _typed_ellipse.to_zpl(),
       (_typed_ellipse.y, _typed_ellipse.to_zpl().replace('\n', ' ')))
 _unplaced = zpl_parser.parse_zpl("^XA^FO10,20^FS^GE100,50,4^FS^XZ")[0].elements
@@ -8264,8 +8264,8 @@ check("written back as the ^FT it came from, at the same y",
 
 typed_frame = zpl_parser.parse_zpl(
     "^XA^PW812^LL1218^FT50,250^GB300,200,4^FS^XZ")[0].elements[0]
-check("^FT gives everything but text its bottom-left corner",
-      (typed_frame.y, typed_frame.y + typed_frame.height) == (50, 250),
+check("^FT gives everything but text the dot at its bottom left",
+      (typed_frame.y, typed_frame.y + typed_frame.height) == (51, 251),
       (typed_frame.y, typed_frame.height))
 
 # the baseline is where the file said, not merely somewhere above the y
@@ -12973,8 +12973,7 @@ _BARS = {
                  'I': (0, 0, 57, 40), 'B': (0, 0, 40, 57)},
     ('FT', ''): {'N': (0, -39, 57, 1), 'R': (0, 0, 40, 57),
                  'I': (-57, 0, 0, 40), 'B': (-39, -57, 1, 0)},
-    # The turn to R printed one dot further right, (-39, 0, 1, 57)
-    ('FO', ',1'): {'N': (-57, 0, 0, 40), 'R': (-40, 0, 0, 57),
+    ('FO', ',1'): {'N': (-57, 0, 0, 40), 'R': (-39, 0, 1, 57),
                    'I': (-57, 0, 0, 40), 'B': (-40, 0, 0, 57)},
     ('FT', ',1'): {'N': (-57, -39, 0, 1), 'R': (0, -57, 40, 0),
                    'I': (0, 0, 57, 40), 'B': (-39, 0, 1, 57)}}
@@ -13580,8 +13579,7 @@ _printed = {
     ('FO', 'I'): (3, 0, 85, 40), ('FO', 'B'): (0, 3, 40, 85),
     ('FT', 'N'): (0, -39, 82, 1), ('FT', 'R'): (0, 0, 40, 82),
     ('FT', 'I'): (-82, 0, 0, 40), ('FT', 'B'): (-39, -82, 1, 0),
-    # The turn to R printed one dot further right, as a Code 128 does
-    ('FO,1', 'N'): (-85, 0, -3, 40), ('FO,1', 'R'): (-40, 0, 0, 82),
+    ('FO,1', 'N'): (-85, 0, -3, 40), ('FO,1', 'R'): (-39, 0, 1, 82),
     ('FO,1', 'I'): (-82, 0, 0, 40), ('FO,1', 'B'): (-40, 3, 0, 85),
     ('FT,1', 'N'): (-85, -39, -3, 1), ('FT,1', 'R'): (0, -85, 40, -3),
     ('FT,1', 'I'): (3, 0, 85, 40), ('FT,1', 'B'): (-39, 3, 1, 85)}
@@ -13595,6 +13593,98 @@ check("a postal code's ^FO and ^FT put its bars where they printed",
       _got == _printed,
       {key: (_got[key], _printed[key]) for key in _got
        if _got[key] != _printed[key]})
+
+def _placed_off(fields, printed, width=600, height=400):
+    """What of `printed`, a printer's boxes from the point named, the canvas,
+    the preview or a save has somewhere else. Each of `fields` is the text of
+    a field with its ^FO or ^FT to go in front, at 200,200."""
+    off = {}
+    for key, want in printed.items():
+        command, _comma, place = key[0].partition(',')
+        field = (f"^{command}200,200{',' + place if place else ''}"
+                 f"{fields(*key[1:])}^FS")
+        element = _barcode_of(field)
+        box = (_bars_on_label(element) if element.element_type == 'barcode'
+               else (element.x, element.y, element.x + element.width,
+                     element.y + element.height))
+        canvas = tuple(v - 200 for v in box)
+        preview = tuple(v - 200 for v in _inked(field, width, height).getbbox())
+        again = _barcode_of(element.to_zpl())
+        if canvas != want or preview != want or (again.x, again.y) != (
+                element.x, element.y):
+            off[key] = (want, canvas, preview, element.to_zpl())
+    return off
+
+# A MicroPDF417 is placed by a box 35 modules wide whatever the symbol's own
+# width, or 69 for mode 0, so a turned or right justified one is off its point
+_printed = {
+    ('FO', 0, 'N'): (0, 0, 38, 44), ('FO', 0, 'R'): (0, 0, 44, 38),
+    ('FO', 0, 'I'): (31, 0, 69, 44), ('FO', 0, 'B'): (0, 31, 44, 69),
+    ('FO,1', 0, 'N'): (-69, 0, -31, 44), ('FO,1', 0, 'R'): (-43, 0, 1, 38),
+    ('FO,1', 0, 'I'): (-38, 0, 0, 44), ('FO,1', 0, 'B'): (-44, 31, 0, 69),
+    ('FT', 0, 'N'): (0, -43, 38, 1), ('FT', 0, 'R'): (0, 0, 44, 38),
+    ('FT', 0, 'I'): (-38, 0, 0, 44), ('FT', 0, 'B'): (-43, -38, 1, 0),
+    ('FT,1', 0, 'N'): (-69, -43, -31, 1), ('FT,1', 0, 'R'): (0, -69, 44, -31),
+    ('FT,1', 0, 'I'): (31, 0, 69, 44), ('FT,1', 0, 'B'): (-43, 31, 1, 69),
+    ('FO', 7, 'N'): (0, 0, 55, 44), ('FO', 7, 'R'): (0, 0, 44, 55),
+    ('FO', 7, 'I'): (-20, 0, 35, 44), ('FO', 7, 'B'): (0, -20, 44, 35),
+    ('FO,1', 7, 'N'): (-35, 0, 20, 44), ('FO,1', 7, 'R'): (-43, 0, 1, 55),
+    ('FO,1', 7, 'I'): (-55, 0, 0, 44), ('FO,1', 7, 'B'): (-44, -20, 0, 35),
+    ('FT', 7, 'I'): (-55, 0, 0, 44), ('FT', 7, 'B'): (-43, -55, 1, 0),
+    ('FT,1', 7, 'N'): (-35, -43, 20, 1), ('FT,1', 7, 'R'): (0, -35, 44, 20),
+    ('FT,1', 7, 'I'): (-20, 0, 35, 44), ('FT,1', 7, 'B'): (-43, -20, 1, 35),
+    ('FO', 13, 'I'): (-47, 0, 35, 24), ('FO', 13, 'B'): (0, -47, 24, 35),
+    ('FO,1', 13, 'N'): (-35, 0, 47, 24), ('FT,1', 13, 'R'): (0, -35, 24, 47)}
+_off = _placed_off(lambda mode, turn: f"^BY1^BF{turn},4,{mode}^FDAB", _printed)
+check("a MicroPDF417 goes where it printed, at every turn, justified left and "
+      "right", not _off, _off)
+_near = _barcode_of("^FO300,300^BY1^BFI,4,0^FDAB^FS")
+_near.x, _near.y = 5, 0
+_again = _barcode_of(_near.to_zpl())
+check("and one dragged nearer the edge than an ^FO can put it is written with "
+      "an ^FT", box_of(_again) == box_of(_near) and '^FT43,0\n' in _near.to_zpl(),
+      (box_of(_near), box_of(_again), _near.to_zpl()))
+
+_printed = {
+    ('FO', 'I'): (0, 0, 60, 60), ('FO', 'B'): (0, 0, 60, 60),
+    ('FO,1', 'N'): (-60, 0, 0, 60), ('FO,1', 'R'): (-60, 0, 0, 60),
+    ('FO,1', 'I'): (-60, 0, 0, 60), ('FO,1', 'B'): (-60, 0, 0, 60),
+    ('FT', 'N'): (0, -59, 60, 1), ('FT', 'R'): (0, 0, 60, 60),
+    ('FT', 'I'): (-59, 0, 1, 60), ('FT', 'B'): (-59, -59, 1, 1),
+    ('FT,1', 'N'): (-60, -59, 0, 1), ('FT,1', 'R'): (0, -59, 60, 1),
+    ('FT,1', 'I'): (1, 0, 61, 60), ('FT,1', 'B'): (-59, 1, 1, 61)}
+_off = _placed_off(lambda turn: f"^B0{turn},4,N,0,N,1,0^FDABCD", _printed)
+check("an Aztec goes where it printed at every turn", not _off, _off)
+
+# An ^FT names the last row of a shape, and of a ^GF the second row below it
+_printed = {
+    ('FO', '^GB50,30,3'): (0, 0, 50, 30), ('FT', '^GB50,30,3'): (0, -29, 50, 1),
+    ('FT', '^GB50,31,5'): (0, -30, 50, 1), ('FT', '^GB50,1,1'): (0, 0, 50, 1),
+    ('FT', '^GB3,40,3'): (0, -39, 3, 1),
+    ('FT,1', '^GB50,30,3'): (-50, -29, 0, 1),
+    ('FO', '^GFA,8,8,2,F00FF00FF00FFFFF'): (0, 0, 16, 4),
+    ('FT', '^GFA,8,8,2,F00FF00FF00FFFFF'): (0, -5, 16, -1),
+    ('FT', '^GFA,2,2,1,FFFF'): (0, -3, 8, -1),
+    ('FT', '^GFA,16,16,1,' + 'FF' * 16): (0, -17, 8, -1)}
+_off = _placed_off(lambda body: body, _printed)
+check("a box and an image placed by ^FT go where they printed", not _off, _off)
+_off = [body for body in ('^GC30,3', '^GE50,30,3', '^GD50,30,3,B,L')
+        if [_barcode_of(f'^FT200,200{body}^FS').y + _barcode_of(
+            f'^FT200,200{body}^FS').height,
+            _inked(f'^FT200,200{body}^FS', 600, 400).getbbox()[3]] != [201, 201]]
+check("and so do a circle, an ellipse and a line", not _off, _off)
+
+graphic_store.store('R:PLACED.GRF', Image.new('RGB', (16, 4), 'black'))
+_off = _placed_off(lambda body: body, {
+    ('FO', '^XGR:PLACED.GRF,2,3'): (0, 0, 32, 12),
+    ('FT', '^XGR:PLACED.GRF,1,1'): (0, -3, 16, 1),
+    ('FT', '^XGR:PLACED.GRF,2,3'): (0, -11, 32, 1),
+    ('FT,1', '^XGR:PLACED.GRF,2,3'): (-32, -11, 0, 1),
+    ('FT', '^IMR:PLACED.GRF'): (0, -3, 16, 1)})
+check("a stored image placed by ^FT stands on its point, as printed",
+      not _off, _off)
+graphic_store.clear()
+
 _got = {}
 for _height in (5, 9, 10, 14, 19, 33, 38, 43, 83):
     _el = _barcode_of(f"^FO20,20^BZN,{_height},N,N,0^FD12^FS")
