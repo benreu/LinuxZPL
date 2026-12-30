@@ -419,7 +419,7 @@ class DesignCanvas(QWidget):
     # --- text ----------------------------------------------------------------
 
     def _draw_text_element(self, painter, element, selected: bool):
-        reverse = element.reverse_print
+        reverse = self.document.reverses(element)
 
         def draw_affordance():
             # Translucent background: a designer affordance must not hide
@@ -650,7 +650,7 @@ class DesignCanvas(QWidget):
             painter.setBrush(Qt.NoBrush)
             painter.drawRect(QRectF(element.x, element.y, element.width, element.height))
 
-        reverse = element.reverse_print
+        reverse = self.document.reverses(element)
         if reverse:
             # ^FR replaces the field's own print outright, so colour has
             # nothing left to choose between - white drawn under a
@@ -711,7 +711,7 @@ class DesignCanvas(QWidget):
             painter.setBrush(Qt.NoBrush)
             painter.drawRect(QRectF(element.x, element.y, element.width, element.height))
 
-        reverse = element.reverse_print
+        reverse = self.document.reverses(element)
         if reverse:
             # ^FR inverts under the ring's own ink, ignoring its colour, as
             # it does under a frame's border.
@@ -748,7 +748,7 @@ class DesignCanvas(QWidget):
             painter.setBrush(Qt.NoBrush)
             painter.drawRect(QRectF(element.x, element.y, element.width, element.height))
 
-        reverse = element.reverse_print
+        reverse = self.document.reverses(element)
         if reverse:
             # ^FR inverts under the line's own ink, ignoring its colour, as
             # it does under a frame's border.
@@ -773,7 +773,7 @@ class DesignCanvas(QWidget):
     def _draw_graphic_symbol_element(self, painter, element, selected: bool):
         """A ^GS field: the raster zplcore.graphic_symbols draws, which the
         GTK canvas and the preview blit too, turned the way the field faces."""
-        reverse = element.reverse_print
+        reverse = self.document.reverses(element)
 
         def draw_affordance():
             # The same translucent box a text field has, and for the same
@@ -829,7 +829,7 @@ class DesignCanvas(QWidget):
         if layout['angle']:
             painter.rotate(layout['angle'])
 
-        reverse = element.reverse_print
+        reverse = self.document.reverses(element)
         if reverse:
             # ^FR: white bars drawn under a Difference composition invert
             # whatever the canvas already has under them, rather than a
@@ -891,14 +891,15 @@ class DesignCanvas(QWidget):
         if self.active_handle is not None and self.document.is_selected(element):
             image = element.peek_print_render()
         if image is None:
-            image = element.get_print_render(to_qimage)
+            image = element.get_print_render(
+                to_qimage, self.document.reverses(element))
 
         if image is not None and not image.isNull():
             painter.save()
             # Smoothing averages the dither dots down to the canvas the way the
             # eye does looking at a real printed label.
             painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
-            if element.reverse_print:
+            if self.document.reverses(element):
                 # The dots are white, and turn over what is under them
                 painter.setCompositionMode(QPainter.CompositionMode_Difference)
             painter.drawImage(
@@ -923,14 +924,14 @@ class DesignCanvas(QWidget):
     def _draw_stored_graphic_element(self, painter, element, selected: bool):
         """Draw a ^XG/^IM reference: the real image if this session has it,
         otherwise a placeholder naming what it is waiting for."""
-        qimage = to_qimage(element.print_rgba())
+        qimage = to_qimage(element.print_rgba(self.document.reverses(element)))
 
         if qimage is not None and not qimage.isNull():
             painter.save()
             # Each dot magnified as the printer repeats it, not smoothed: the
             # box is the graphic times ^XG's whole magnifications
             painter.setRenderHint(QPainter.SmoothPixmapTransform, False)
-            if element.reverse_print:
+            if self.document.reverses(element):
                 # The dots are white, and turn over what is under them
                 painter.setCompositionMode(QPainter.CompositionMode_Difference)
             painter.drawImage(

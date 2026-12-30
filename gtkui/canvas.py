@@ -706,7 +706,7 @@ class DesignCanvas(Gtk.DrawingArea):
     
     def _draw_text_element(self, context, element, selected: bool):
         """Draw a text element."""
-        reverse = element.reverse_print
+        reverse = self.document.reverses(element)
 
         def draw_affordance():
             # Translucent background: it is a designer affordance, and must
@@ -900,7 +900,7 @@ class DesignCanvas(Gtk.DrawingArea):
             context.rectangle(element.x, element.y, element.width, element.height)
             context.stroke()
 
-        reverse = element.reverse_print
+        reverse = self.document.reverses(element)
         if reverse:
             # ^FR replaces the field's own print outright, so colour has
             # nothing left to choose between - white drawn under
@@ -948,7 +948,7 @@ class DesignCanvas(Gtk.DrawingArea):
             context.stroke()
 
         context.save()
-        if element.reverse_print:
+        if self.document.reverses(element):
             # ^FR inverts under the ring's own ink, ignoring its colour, as
             # it does under a frame's border.
             context.set_operator(cairo.OPERATOR_DIFFERENCE)
@@ -982,7 +982,7 @@ class DesignCanvas(Gtk.DrawingArea):
             context.rectangle(element.x, element.y, element.width, element.height)
             context.stroke()
 
-        reverse = element.reverse_print
+        reverse = self.document.reverses(element)
         if reverse:
             # ^FR inverts under the line's own ink, ignoring its colour, as
             # it does under a frame's border.
@@ -1007,7 +1007,7 @@ class DesignCanvas(Gtk.DrawingArea):
     def _draw_graphic_symbol_element(self, context, element, selected: bool):
         """A ^GS field: the raster zplcore.graphic_symbols draws, which the
         Qt canvas and the preview blit too, turned the way the field faces."""
-        reverse = element.reverse_print
+        reverse = self.document.reverses(element)
 
         def draw_affordance():
             # The same translucent box a text field has, and for the same
@@ -1116,7 +1116,7 @@ class DesignCanvas(Gtk.DrawingArea):
         if layout['angle']:
             context.rotate(math.radians(layout['angle']))
 
-        reverse = element.reverse_print
+        reverse = self.document.reverses(element)
         if reverse:
             # ^FR: white bars drawn under OPERATOR_DIFFERENCE invert
             # whatever the canvas already has under them, rather than a
@@ -1185,7 +1185,8 @@ class DesignCanvas(Gtk.DrawingArea):
         if self.active_handle is not None and self.document.is_selected(element):
             pixbuf = element.peek_print_render()
         if pixbuf is None:
-            pixbuf = element.get_print_render(to_pixbuf)
+            pixbuf = element.get_print_render(
+                to_pixbuf, self.document.reverses(element))
         if pixbuf:
             # The pixbuf is at label resolution, the same coordinate space this
             # context is scaled into, so normally this scale is 1:1. GOOD
@@ -1197,7 +1198,7 @@ class DesignCanvas(Gtk.DrawingArea):
                           element.height / pixbuf.get_height())
             Gdk.cairo_set_source_pixbuf(context, pixbuf, 0, 0)
             context.get_source().set_filter(cairo.Filter.GOOD)
-            if element.reverse_print:
+            if self.document.reverses(element):
                 # The dots are white, and turn over what is under them
                 context.set_operator(cairo.OPERATOR_DIFFERENCE)
             context.paint()
@@ -1225,7 +1226,7 @@ class DesignCanvas(Gtk.DrawingArea):
     def _draw_stored_graphic_element(self, context, element, selected: bool):
         """Draw a ^XG/^IM reference: the real image if this session has it,
         otherwise a placeholder naming what it is waiting for."""
-        pixbuf = to_pixbuf(element.print_rgba())
+        pixbuf = to_pixbuf(element.print_rgba(self.document.reverses(element)))
         if pixbuf:
             context.save()
             context.translate(element.x, element.y)
@@ -1235,7 +1236,7 @@ class DesignCanvas(Gtk.DrawingArea):
             # Each dot magnified as the printer repeats it, not smoothed: the
             # box is the graphic times ^XG's whole magnifications
             context.get_source().set_filter(cairo.Filter.NEAREST)
-            if element.reverse_print:
+            if self.document.reverses(element):
                 # The dots are white, and turn over what is under them
                 context.set_operator(cairo.OPERATOR_DIFFERENCE)
             context.paint()

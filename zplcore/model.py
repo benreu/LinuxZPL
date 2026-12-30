@@ -3230,24 +3230,28 @@ class ImageElement(DesignElement):
             return None
         return sized.convert('1')
 
-    def print_rgba(self):
+    def print_rgba(self, reverse=None):
         """The printed bitmap as graphics.ink_rgba gives it, for each
-        frontend to wrap in its own toolkit's image type."""
+        frontend to wrap in its own toolkit's image type. `reverse` is what
+        Document.reverses says of it, and its own ^FR where that is not
+        given."""
         bitmap = self.get_print_bitmap()
-        return (None if bitmap is None
-                else graphics.ink_rgba(bitmap, self.reverse_print))
+        reverse = self.reverse_print if reverse is None else reverse
+        return None if bitmap is None else graphics.ink_rgba(bitmap, reverse)
 
-    def get_print_render(self, convert):
+    def get_print_render(self, convert, reverse=None):
         """print_rgba() passed through a frontend's `convert`, cached by size.
 
         The conversion belongs to the frontend - GdkPixbuf for GTK, QImage for
         Qt - but the cache belongs here, keyed by the size and crop the bitmap
-        was dithered at, and by ^FR, because that is what makes it stale.
+        was dithered at, and by whether it is reversed, because that is what
+        makes it stale.
         """
-        key = (*self._cache_key(), self.reverse_print)
+        reverse = self.reverse_print if reverse is None else reverse
+        key = (*self._cache_key(), reverse)
         if self._render_cache is not None and self._render_cache[0] == key:
             return self._render_cache[1]
-        rgba = self.print_rgba()
+        rgba = self.print_rgba(reverse)
         if rgba is None:
             return None
         try:
@@ -3341,11 +3345,12 @@ class StoredGraphicElement(DesignElement):
         """The real image this reference names, if this session has it."""
         return graphic_store.recall(self.device_spec)
 
-    def print_rgba(self):
-        """That image as graphics.ink_rgba gives it, or None without it."""
+    def print_rgba(self, reverse=None):
+        """That image as graphics.ink_rgba gives it, or None without it.
+        `reverse` as ImageElement.print_rgba has it."""
         image = self.resolve()
-        return (None if image is None
-                else graphics.ink_rgba(image, self.reverse_print))
+        reverse = self.reverse_print if reverse is None else reverse
+        return None if image is None else graphics.ink_rgba(image, reverse)
 
     def magnification(self):
         """What the printer multiplies the graphic by: ^XG's two factors, and
@@ -3637,6 +3642,12 @@ class Document:
 
     def is_selected(self, element) -> bool:
         return element in self.selection
+
+    def reverses(self, element) -> bool:
+        """Whether a field prints in reverse: by its own ^FR, or by the
+        label's ^LR, which is one on every field and turns nothing over a
+        second time."""
+        return element.reverse_print or self.transform.reverse
 
     def _expand(self, elements, direct: bool = False) -> List[DesignElement]:
         """These elements, each grouped one widened to its outermost group.

@@ -68,8 +68,10 @@ class ZPLRenderer:
         self.typeset = False
         # Whether the current field is a symbology this designer cannot draw
         self.unsupported_field = False
-        # ^FR: the current field prints in reverse
+        # ^FR: the current field prints in reverse. ^LR says so for every field
+        # after it - see _reversed.
         self.current_reverse = False
+        self.transform = transforms.LabelTransform()
         # ^FP: the current field's direction and extra dots between characters
         self.current_direction = 'H'
         self.current_char_gap = 0
@@ -270,7 +272,7 @@ class ZPLRenderer:
         aside, over = {90: (bottom, left), 180: (right, bottom),
                        270: (top, right)}.get(layout['angle'], (left, top))
         pos = (x - aside, y - over)
-        if self.current_reverse:
+        if self._reversed:
             # ^FR paints no background - it inverts whatever is already there
             # under the field's own bars and line of text.
             self._invert_under(panel, pos)
@@ -278,6 +280,13 @@ class ZPLRenderer:
         # Ink alone, as a printer lays it down: a line through a symbol
         # prints through it.
         self.image.paste((0, 0, 0), pos, panel)
+
+    @property
+    def _reversed(self) -> bool:
+        """Whether the current field prints in reverse: by its own ^FR, or by
+        the ^LR in force, which is one on every field after it. Both together
+        turn it over once."""
+        return self.current_reverse or self.transform.reverse
 
     def _invert_under(self, mask, pos) -> None:
         """Invert the label wherever `mask` ('L', 0-255) is non-zero.
@@ -330,7 +339,7 @@ class ZPLRenderer:
         field = SimpleNamespace(element_type=kind, width=image.width,
                                 height=image.height)
         self._put(field)
-        self._print_image(image, (field.x, field.y), self.current_reverse)
+        self._print_image(image, (field.x, field.y), self._reversed)
 
     def _print_image(self, image, pos, reverse=False) -> None:
         """Add an image's black dots to the label, or turn over what is under
@@ -383,7 +392,7 @@ class ZPLRenderer:
         shift = {90: (-below, 0), 180: (run - wide, -below),
                  270: (-above, run - wide)}.get(angle, (0, -above))
         pos = (left + shift[0], top + shift[1])
-        if self.current_reverse:
+        if self._reversed:
             self._invert_under(mask, pos)
         else:
             self.image.paste((0, 0, 0), pos, mask)
@@ -524,7 +533,7 @@ class ZPLRenderer:
             for piece, x in textraster.placements(line, measure, block,
                                                   ending, cell.row_gap):
                 left = self._left(block.width) + x
-                if self.current_reverse:
+                if self._reversed:
                     box = self.draw.textbbox((0, 0), piece, font=font)
                     w = max(1, box[2] - box[0])
                     h = max(1, box[3] - box[1])
@@ -559,7 +568,7 @@ class ZPLRenderer:
         thickness = geometry.printed_border(element)
         radius = element.corner_radius()
 
-        if self.current_reverse:
+        if self._reversed:
             # ^FR replaces the field's own print outright, so colour has
             # nothing left to choose between - the box is drawn into a mask,
             # local to its own top-left, and _invert_under() inverts
@@ -591,7 +600,7 @@ class ZPLRenderer:
         else:
             draw.rectangle(box, outline=ink, width=thickness)
 
-        if self.current_reverse:
+        if self._reversed:
             self._invert_under(mask, (element.x, element.y))
 
     def _render_diagonal(self, params: str):
@@ -602,7 +611,7 @@ class ZPLRenderer:
         self._put(element)
         # The colour has nothing to choose between under ^FR, as for a ^GB:
         # what is under the line is inverted.
-        mask = (Image.new('L', self.image.size, 0) if self.current_reverse
+        mask = (Image.new('L', self.image.size, 0) if self._reversed
                 else None)
         draw = self.draw if mask is None else ImageDraw.Draw(mask)
         ink = (255 if mask is not None
@@ -631,7 +640,7 @@ class ZPLRenderer:
             hx, hy, hw, hh = hole
             draw.ellipse([(hx, hy), (hx + hw - 1, hy + hh - 1)], fill=0)
 
-        if self.current_reverse:
+        if self._reversed:
             # The colour has nothing to choose between under ^FR, as for a
             # ^GB: what is under the ring is inverted.
             self._invert_under(mask, (element.x, element.y))
@@ -667,7 +676,7 @@ class ZPLRenderer:
         pos = (self.current_x - dx, self.current_y - dy)
         element.x, element.y = pos
         self._advance(element, baseline)
-        if self.current_reverse:
+        if self._reversed:
             self._invert_under(mask, pos)
         else:
             self.image.paste((0, 0, 0), pos, mask)
@@ -760,9 +769,7 @@ class ZPLRenderer:
         # ^PO and ^PM describe how the finished label is laid down, so they
         # apply to the whole image once every field is on it. ^LR is not here:
         # it is "identical to placing an ^FR command in all current and
-        # subsequent fields", a per-field inversion against what is beneath,
-        # and inverting the finished image would turn the white background
-        # black - see FUNCTIONAL_SPEC.md section 18.
+        # subsequent fields", which is how each is drawn (_reversed).
         if self.transform.invert:
             self.image = self.image.rotate(180)
         if self.transform.mirror:

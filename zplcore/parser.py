@@ -646,6 +646,8 @@ def parse_zpl(zpl_content: str, renderer=None) -> Tuple[Document, Optional[int]]
     # The last font ^A@ named by path, as (name, spec): the one a later ^A@
     # that gives no path means - see read_font.
     named_font = None
+    # How many elements came before each ^LR that turned reversing on or off
+    turned = []
 
     def open_field(own_origin):
         opened = _new_field(0, 0, default_font, default_barcode,
@@ -719,8 +721,11 @@ def parse_zpl(zpl_content: str, renderer=None) -> Tuple[Document, Optional[int]]
                 doc.transform.mirror = zpl_transforms.read_flag(
                     params, current=doc.transform.mirror)
             else:
-                doc.transform.reverse = zpl_transforms.read_flag(
-                    params, current=doc.transform.reverse)
+                was = doc.transform.reverse
+                doc.transform.reverse = zpl_transforms.read_flag(params,
+                                                                 current=was)
+                if doc.transform.reverse != was:
+                    turned.append(len(doc.elements))
             if cmd in ('^LH', '^LS', '^PO'):
                 # ^PO is here because a shift goes the other way under ^POI.
                 # ^LT is not in the offset: it registers the label against the
@@ -993,6 +998,7 @@ def parse_zpl(zpl_content: str, renderer=None) -> Tuple[Document, Optional[int]]
             field['variable_data'] = True
 
     _flush(field, doc, renderer, pending, comments)
+    _settle_reverse(doc, turned)
     doc.trailing_comments = comments
     # Every field is built, so each one whose ^FT left a coordinate out can
     # be put where the one before it ends.
@@ -1617,6 +1623,25 @@ def _read_barcode(cmd: str, params: str, default_height=None,
                         fields.get('e', ''), fields.get('m', '')),
             'params': {name: fields.get(name, '') for name in names
                        if name not in symbologies.SHARED_PARAMS}}
+
+
+def _settle_reverse(doc, turned) -> None:
+    """Give a label whose ^LR covers only some of its fields an ^FR on each of
+    those instead, which prints the same.
+
+    ^LR is for the fields after it, and the document has the one switch,
+    written ahead of them all: with it on for the last field alone, a save
+    reversed the whole label, and with it off again at the end, none of it.
+    `turned` is how many elements came before each change of it.
+    """
+    under = [element for number, element in enumerate(doc.elements)
+             if sum(before <= number for before in turned) % 2]
+    if len(under) == len(doc.elements):
+        doc.transform.reverse = bool(under) or doc.transform.reverse
+        return
+    doc.transform.reverse = False
+    for element in under:
+        element.reverse_print = True
 
 
 def _flush(field, doc, renderer, pending, comments) -> tuple:
