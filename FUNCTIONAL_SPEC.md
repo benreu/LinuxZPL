@@ -4432,12 +4432,25 @@ rather than requirements:
   decodes them; 200 is what the manual recommends "for new applications". The
   parameter round-trips, as does `format_id`, which only applies to the
   levels that are not drawn.
-- **`^BX`'s encodation is the shortest of four schemes tried over the whole
-  message**, rather than the look-ahead ISO 16022 Annex P defines. Both are
-  valid and any reader accepts either; for label data, which is usually all
-  of one kind, they reach the same symbol size. A message whose last
-  characters do not fill a C40 triple returns to ASCII for them instead of
-  using the end-of-symbol rules, which can cost one size class.
+- **`^BX`'s encodation is the look-ahead of ISO 16022's Annex P, as a printer
+  applies it** (`datamatrix._next_scheme`), and so is what each scheme does at
+  the end of the message. It was read off a ZT410 at 203 dpi, 2,900 messages
+  drawn into its memory: digits, both cases, punctuation, accents, FNC1s, squares,
+  rectangles, forced sizes, and up to 500 characters. The symbols drawn here have
+  the same codewords (`tests/fixtures/datamatrix_words.json`), and so are the
+  same size. Three things in it are not in the standard: EDIFACT is chosen three
+  quarters of a codeword ahead rather than a whole one, one character always
+  goes in ASCII after it, and it can be entered and left again at once. Two more
+  the printer does are not followed:
+  - where a symbol ends in EDIFACT, or in digits after it, that one character in
+    ASCII is the first of the *next* Data Matrix on the label, if it has not
+    been spent. Both carry the same data;
+  - an accented letter that is the last character of a message, straight after a
+    run in C40 or Text, is written without going back to ASCII, and the printed
+    symbol reads as something else. It is drawn as it should be.
+- **A Data Matrix with a character outside Latin-1 is a placeholder**, such as
+  `€` or `Ł`. A ZT410 left each one out and put a NUL at the end of the data for
+  it.
 - **`^BX`'s structured append and code page escapes are read and dropped.**
   `_2` and `_5NNN` change what a reader reports rather than what is drawn,
   and neither is simulated. `_1` to `_3`, `__`, `_dNNN` and the `_X` control
