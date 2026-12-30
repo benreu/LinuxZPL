@@ -11714,7 +11714,7 @@ check("a hidden non-ASCII element does not force ^CI28: it does not print",
       '^CI' not in _hidden_unicode.to_zpl(), _hidden_unicode.to_zpl())
 
 # A ZT410 leaves every \\ and ~ out of a QR code whose data is all ASCII under
-# ^CI28, which printing states, and keeps them under ^CI13: so such a field is
+# ^CI28, which printing states, and keeps them under ^CI27: so such a field is
 # written under that, and ^CI28 stated again after it
 def _sent(zpl, printing=True):
     """What a label becomes, saved or sent: its lines but for the set-up."""
@@ -11726,26 +11726,26 @@ def _sent(zpl, printing=True):
         ('^CI', '^BQ', '^FD', '^FH', '^FN', '^BX', '^FXDESIGNER_NOPRINT'))]
 
 _wifi = '^FO9,9^BQN,2,5^FDQA,WIFI:S:a\\;b;;^FS'
-check("a QR code with a backslash is printed under ^CI13, the rest under ^CI28",
+check("a QR code with a backslash is printed under ^CI27, the rest under ^CI28",
       _sent(_wifi + '^FO9,300^A0N,20,20^FDcaf\u00e9^FS')
-      == ['^CI28', '^CI13', '^BQN,2,5', '^FDQA,WIFI:S:a\\;b;;^FS', '^CI28',
+      == ['^CI28', '^CI27', '^BQN,2,5', '^FDQA,WIFI:S:a\\;b;;^FS', '^CI28',
           '^FDcaf\u00e9^FS'],
       _sent(_wifi + '^FO9,300^A0N,20,20^FDcaf\u00e9^FS'))
 check("one with a ~ too, however it is typed",
       _sent('^FO9,9^BQN,2,5^FH^FDQA,x.y/_7En^FS')
-      == ['^CI28', '^CI13', '^BQN,2,5', '^FH_^FDQA,x.y/_7En^FS', '^CI28'],
+      == ['^CI28', '^CI27', '^BQN,2,5', '^FH_^FDQA,x.y/_7En^FS', '^CI28'],
       _sent('^FO9,9^BQN,2,5^FH^FDQA,x.y/_7En^FS'))
 check("but not one that loses nothing, nor another kind of bar code",
-      [_sent(_f).count('^CI13') for _f in (
+      [_sent(_f).count('^CI27') for _f in (
           '^FO9,9^BQN,2,5^FDQA,https://x.y/?a=b_c^FS',
           '^FO9,9^BQN,2,5^FDQA,caf\u00e9\\^FS',
           '^FO9,9^BXN,5,200^FDa\\b^FS')] == [0, 0, 0])
 check("nor under a ^CI the label gives that keeps them",
-      _sent('^CI0' + _wifi)[0] == '^CI0' and '^CI13' not in _sent('^CI0' + _wifi),
+      _sent('^CI0' + _wifi)[0] == '^CI0' and '^CI27' not in _sent('^CI0' + _wifi),
       _sent('^CI0' + _wifi))
 check("a save does so only where it writes ^CI28 itself",
-      '^CI13' not in _sent(_wifi, False) and '^CI28' not in _sent(_wifi, False)
-      and _sent('^CI28' + _wifi, False)[:2] == ['^CI28', '^CI13'],
+      '^CI27' not in _sent(_wifi, False) and '^CI28' not in _sent(_wifi, False)
+      and _sent('^CI28' + _wifi, False)[:2] == ['^CI28', '^CI27'],
       (_sent(_wifi, False), _sent('^CI28' + _wifi, False)))
 check("one whose bytes are counted by hand loses other punctuation as well",
       [zpl_qr.loses_characters(_d) for _d in (
@@ -11758,12 +11758,66 @@ check("one whose bytes are counted by hand loses other punctuation as well",
 _two = zpl_parser.parse_zpl(f"^XA{_wifi}^XZ")[0]
 _two.elements[0].print_enabled = False
 check("one that is not printed is kept as it was, and nothing goes round it",
-      '^CI13' not in _two.to_zpl(explicit_flips=True))
-check("a recall's data for a QR code is printed so too, and not a text's, "
-      "whose switches it has not",
-      _sent('^XFE:A.ZPL^FS^FN1^FDQA,a\\b^FS^FN2^FDa\\b^FS')
-      == ['^CI28', '^CI13', '^FN1^FDQA,a\\b^FS', '^CI28', '^FN2^FDa\\b^FS'],
-      _sent('^XFE:A.ZPL^FS^FN1^FDQA,a\\b^FS^FN2^FDa\\b^FS'))
+      '^CI27' not in _two.to_zpl(explicit_flips=True))
+
+# Text has a cent sign for a \ under ^CI28, and ^CI27 has it print as one. The
+# line of text under a bar code has one under every ^CI: it is out of ^CI0's
+# characters, where a \ is put for as long as the field lasts, and taken out
+_ON, _OFF = ['^CI0,31,92', '^CI28'], ['^CI0,92,92', '^CI28']
+_path = '^FO9,9^A0N,40,40^FDC:\\dir^FS'
+check("text with a backslash is printed under ^CI27, the rest under ^CI28",
+      _sent(_path + '^FO9,99^A0N,40,40^FDab^FS')
+      == ['^CI28', '^CI27', '^FDC:\\dir^FS', '^CI28', '^FDab^FS'],
+      _sent(_path + '^FO9,99^A0N,40,40^FDab^FS'))
+_plain_text = [
+    '^A0N,40,40^FDcaf\u00e9\\b^FS',             # ^CI27 has not the bytes of
+    '^A0N,40,40^FH^FDcaf_C3_A9\\b^FS',
+    '^AEN,28,15^FDa\\b^FS', '^AHN,21,13^FDA\\B^FS',     # print one anyway
+    '^A0N,30,30^FB200,2^FDa\\&b\\c^FS',         # a new line, and one dropped
+    '^A0N,40,40^FDA\\1^SNA\\1,1,N^FS',          # none does whatever is done
+    '^FC%,{,#^A0N,40,40^FDa\\%Y^FS']
+check("but not one beside a letter ^CI27 would spell otherwise, in a font that "
+      "prints one anyway, that no backslash prints in, or that nothing would help",
+      [_f for _f in _plain_text if '^CI27' in _sent('^FO9,9' + _f)] == [],
+      [_sent('^FO9,9' + _f) for _f in _plain_text])
+check("a block's is where the printer finds one, and a ^CW'd E is not font E",
+      ['^CI27' in _sent(_f) for _f in (
+          '^FO9,9^A0N,30,30^FB200,2^FDa\\\\b^FS',
+          '^FO9,9^A0N,30,30^TBN,200,60^FDa\\&b^FS',
+          '^CWE,E:MINE.TTF^FO9,9^AEN,28,15^FDa\\b^FS',
+          '^FO9,9^A@N,30,30,E:MINE.TTF^FDa\\b^FS')] == [True] * 4)
+check("the line under a Code 128 has ^CI0's cent sign turned to a backslash, "
+      "and turned back",
+      _sent('^FO9,9^BY2^BCN,60,Y,N,N,A^FDC:\\\\dir^FS' + '^FO9,99^A0N,40,40^FDab^FS')
+      == ['^CI28'] + _ON + ['^FDC:\\\\dir^FS'] + _OFF + ['^FDab^FS'],
+      _sent('^FO9,9^BY2^BCN,60,Y,N,N,A^FDC:\\\\dir^FS^FO9,99^A0N,40,40^FDab^FS'))
+check("but not with no line, no backslash in it, or in font E",
+      [_f for _f in ('^BCN,60,N^FDa\\b^FS', '^BCN,60,Y,N,N,A^FDa\\b^FS',
+                     '^AEN,28,15^BCN,60^FDa\\b^FS')
+       if '^CI0,31,92' in _sent('^FO9,9^BY2' + _f)] == [])
+check("nor is any of it done under a ^CI of the label's own, or in a save "
+      "that writes none",
+      [_sent(_c + _path)[:2] for _c in ('^CI0', '^CI13', '^CI27')]
+      == [[_c, '^FDC:\\dir^FS'] for _c in ('^CI0', '^CI13', '^CI27')]
+      and _sent(_path, False) == ['^FDC:\\dir^FS']
+      and _sent('^CI28' + _path, False)[:2] == ['^CI28', '^CI27'],
+      [_sent(_c + _path) for _c in ('^CI0', '^CI13', '^CI27')])
+_grouped = zpl_parser.parse_zpl(
+    f'^XA^FXmine^FXDESIGNER_GROUP:1\n{_path}^FXDESIGNER_GROUP:1\n{_wifi}^XZ')[0]
+_grouped_out = _grouped.to_zpl(explicit_flips=True)
+check("a comment and a group marker stay directly in front of their field",
+      '^CI27\n^FX' in _grouped_out
+      and [_e.group for _e in zpl_parser.parse_zpl(_grouped_out)[0].elements]
+      == [_e.group for _e in _grouped.elements], _grouped_out)
+check("a recall's data does not say what it is for, so with a backslash it "
+      "has what any field needs, and a QR code's switches with a ~ what that does",
+      _sent('^XFE:A.ZPL^FS^FN1^FDa\\b^FS^FN2^FH^FDQA,a_7Eb^FS^FN3^FDab^FS'
+            '^FN4^FDcaf\u00e9\\^FS')
+      == ['^CI28', '^CI0,31,92', '^CI27', '^FN1^FDa\\b^FS'] + _OFF
+      + ['^CI27', '^FN2^FH_^FDQA,a_7Eb^FS', '^CI28', '^FN3^FDab^FS',
+         '^FN4^FDcaf\u00e9\\^FS'],
+      _sent('^XFE:A.ZPL^FS^FN1^FDa\\b^FS^FN2^FH^FDQA,a_7Eb^FS^FN3^FDab^FS'
+            '^FN4^FDcaf\u00e9\\^FS'))
 
 _cw = zpl_parser.parse_zpl(
     "^XA^CWQ,E:MYFONT.TTF^FO20,20^AQN,30,30^FDx^FS^XZ")[0]
@@ -13323,6 +13377,11 @@ check("the Qt canvas draws a row of font F across the whole of its box",
 # Characters whose width comes to half a dot, as a ZT410 spaced them: some are
 # rounded down and some up.
 from zplcore import font0 as _font0_table
+check("a backslash is the printer's own, not the cent sign ^CI28 has for it",
+      [_font0_table.char_width('\\', _w) for _w in (54, 40)]
+      + [_font0_table.char_width('\u00a2', _w) for _w in (54, 40)] == [16, 12, 26, 19],
+      [_font0_table.char_width(_c, 54) for _c in '\\\u00a2'])
+
 _half_dots = [
     (char, size, _font0_table.char_width(char, size), printed)
     for size, widths in (
