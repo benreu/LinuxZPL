@@ -734,7 +734,7 @@ def _trimmed_options(given, defaults) -> str:
 
 
 # What a follower's `leader` is when no field comes before it, and its pen
-# starts at the label home
+# starts at the label's corner
 LABEL_HOME = 0
 _element_keys = itertools.count(LABEL_HOME + 1)
 
@@ -4661,8 +4661,9 @@ class Document:
         the printer goes on placing it after that field whatever it becomes,
         and the design has to follow too: an edit that lengthens a line moves
         the fields strung after it, as it will on the label. The field before
-        is the last one that prints - a hidden one is never sent - and before
-        the first, the pen is at the label's home, ^LH and ^LS included.
+        is the last one that prints and moves the pen (geometry.moves_pen) -
+        a hidden one is never sent - and before the first, the pen is at the
+        label's corner.
 
         A coordinate goes on following while the field sits where the chain
         last put it, or where it puts it now - so a field dragged along with
@@ -4675,22 +4676,23 @@ class Document:
         it followed stops coming right before it - brought to front, deleted,
         hidden, or another put between them - it stays where it is and is
         written there: following the new one moved it, and after a first
-        field brought to front the rest went to the label home, above the top
+        field brought to front the rest went to the label's corner, above the top
         edge. Undo puts the chain back with the field.
         """
         before = None
         for element in self.elements:
             if element.follows and element.typeset is not None:
                 self._follow(element, before)
-            if element.print_enabled:
+            if element.print_enabled and geometry.moves_pen(element):
                 before = element
 
     def _pen_after(self, element) -> tuple:
-        """Where the printer's pen stops after `element`, or the label home
-        for None. Asked only of a field something follows, since a text
-        field placed by ^FO has its baseline measured from its face."""
+        """Where the printer's pen stops after `element`, or the label's own
+        corner for None, whatever its ^LH, as on a ZT410. Asked only of a
+        field something follows, since a text field placed by ^FO has its
+        baseline measured from its face."""
         if element is None:
-            return self.transform.field_offset()
+            return (0, 0)
         depth = geometry.typeset_depth(element, self.font_path, self.dpi)
         return geometry.pen_after(element, depth,
                                   geometry.typeset_point(element))

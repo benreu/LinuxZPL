@@ -352,6 +352,13 @@ def _on_line(element, along: int, depth: int) -> tuple:
     return dx, dy
 
 
+def _qr_margin(element) -> int:
+    """The dots a printer leaves right of a QR code, and below one by ^FT:
+    what fills it out to a multiple of 8 modules."""
+    module = max(1, element.module_width)
+    return -(element.width // module) % 8 * module
+
+
 def _qr_offset(element) -> tuple:
     """named_offset for a QR code, which a printer does not put at its point.
 
@@ -364,8 +371,7 @@ def _qr_offset(element) -> tuple:
     the same margin at every turn, whatever ^BY said. Read at 1 to 7 dots a
     module, 21 to 77 modules, and ^BY heights of 1 to 100.
     """
-    module = max(1, element.module_width)
-    margin = -(element.width // module) % 8 * module
+    margin = _qr_margin(element)
     right = getattr(element, 'justify', None) == JUSTIFY_RIGHT
     across = element.width + margin if right else 0
     if element.typeset is not None:
@@ -393,19 +399,18 @@ def pen_after(element, depth, named) -> tuple:
     Every other line of text continues the same rule along the way its
     characters run, turned with it, from the point an ^FT would name for it
     (Placing.pen): past the gap after a bitmap font's last character, and a
-    block's width along the line an ^FT names. A column or a right to left
+    block's width along the line an ^FT names, or back along it when right
+    justified. A column or a right to left
     line does not go on: a 203 dpi printer started the next field on the last
     character's own cell, over it.
 
-    Anything but text leaves the pen at `named`, the point its own ^FO or ^FT
-    named, in absolute dots: the pen is where the field was put, and only
-    characters move it on. Page 199's table says the last formatted *text*
-    field, and a 203 dpi printer agrees: `^FT` after `^FO300,120^GB60,60,4`
-    put its baseline on the box's top edge at x = 300, not after the box nor
-    after the text before it. A ^GS symbol is characters, and moves it on
-    along its run, in its own frame as text's, past the gap after its last
-    cell - as a printer showed upright and at R, I and B.
-    FUNCTIONAL_SPEC.md section 18 says which of this has been printed.
+    A bar code leaves it at the other end of its bars from the point it was
+    placed by, on the line an ^FT names or on the bars' last row, and an image
+    the same (_past_bars). `named` is the point the field's own ^FO or ^FT
+    named, in absolute dots, and is where a box, circle, ellipse or diagonal
+    line leaves it by ^FO; by ^FT, one of those leaves it at its other end
+    too. Page 199's table says only a text field moves it on, but this is what
+    a ZT410 did at every turn. FUNCTIONAL_SPEC.md section 8.3 has the table.
     """
     kind = getattr(element, 'element_type', None)
     if kind == 'barcode' and element.in_series():
@@ -415,16 +420,93 @@ def pen_after(element, depth, named) -> tuple:
         first = next((p for p in element.origins if p is not None), None)
         if first is not None:
             return (element.x + first[0], element.y + first[1])
+    if kind == 'barcode':
+        return _past_bars(element, named)
     if kind not in ('text', 'graphic_symbol'):
-        return named
+        return _past_box(element, kind, named)
     start = 0
-    if (kind == 'text' and element.direction == 'R'
-            and element.block is None):
+    block = element.block if kind == 'text' else None
+    if kind == 'text' and element.direction == 'R' and block is None:
         start = max(0, frame_size(element)[0] - element.ends[0])
     dx, dy = _on_line(element, start, depth)
-    du, dv = _TURNS.get((element.orientation or 'N').upper(),
-                        _TURNS['N'])(*placing(element).pen)
-    return (element.x + dx + du, element.y + dy + dv)
+    facing = (element.orientation or 'N').upper()
+    du, dv = _TURNS.get(facing, _TURNS['N'])(*placing(element).pen)
+    if block is None:
+        return element.x + dx + du, element.y + dy + dv
+    right = element.justify == JUSTIFY_RIGHT
+    if right:
+        # The other end of a block from the point: where its line starts
+        du = dv = 0
+    x, y = element.x + dx + du, element.y + dy + dv
+    if element.typeset is None and facing == 'I':
+        return named
+    if element.typeset is None and facing == 'B':
+        return (named[0], y) if right else (x, named[1])
+    return x, y
+
+
+def moves_pen(element) -> bool:
+    """Whether a field moves the printer's pen at all. A ^GF placed by ^FO
+    does not: on a ZT410 the next one started where the field before the ^GF
+    had left it, as if the ^GF were not there."""
+    return not (getattr(element, 'element_type', None) == 'image'
+                and element.typeset is None)
+
+
+def _past_box(element, kind, named) -> tuple:
+    """pen_after for an image, or a box, circle, ellipse or diagonal line."""
+    right = element.justify == JUSTIFY_RIGHT
+    if element.typeset is None and kind != 'stored_graphic':
+        return named
+    along = -element.width if right else element.width
+    if kind == 'image':
+        # On its own last row, two above the point its ^FT names
+        return named[0] + along, named[1] - 2
+    if kind == 'diagonal':
+        # A run of dots past its corner: the line's own thickness
+        along += max(2, element.thickness) - 1
+    if element.typeset is None:
+        return named[0] + along, named[1] + element.height - 1
+    return named[0] + along, named[1]
+
+
+def _past_bars(element, named) -> tuple:
+    """pen_after for a bar code: the other end of its bars from the one it was
+    placed by."""
+    right = element.justify == JUSTIFY_RIGHT
+    if element.symbology == 'qr':
+        # Past the margin that fills it out, and by ^FO on a row counted from
+        # the top of the label, whatever its ^FO's y
+        filled = element.width + _qr_margin(element)
+        if element.typeset is not None:
+            return named[0] + (-filled if right else filled), named[1]
+        return element.x + filled, filled - 1
+    if (element.symbology == 'maxicode' and (right or element.typeset is None)
+            or element.symbology == 'tlc39' and element.typeset is None):
+        return named
+    facing = (element.orientation or 'N').upper()
+    # Two whose last dot along is the one named, a dot of it still in the way
+    inside = element.symbology in symbology.END_NAMED
+    if element.typeset is not None:
+        along, down = placed_run(element), 0
+        if right:
+            along = inside * (facing == 'R') - along
+        if element.symbology == 'tlc39':
+            # Up at its MicroPDF417, which a printer reckons 35 modules wide
+            narrow, micro = element.module_width, 35 * element.micro_width
+            along = -micro - 89 * narrow if right else micro + narrow
+            down = -element.bar_height - narrow
+        du, dv = _TURNS.get(facing, _TURNS['N'])(along, down)
+        return named[0] + du, named[1] + dv
+    x, y, w, h = symbol_box(element)
+    x, y = element.x + x, element.y + y
+    if facing == 'R':
+        return x, y if right else y + h
+    if facing == 'I':
+        return x + w if right else x, y
+    if facing == 'B':
+        return (x + w, y + h) if right else (x + w - 1, y)
+    return x + inside if right else x + w, y + h - 1
 
 
 def following(element) -> tuple:

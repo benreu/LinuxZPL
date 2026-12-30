@@ -102,7 +102,7 @@ class ZPLRenderer:
         # None, and taken from the pen.
         self.placed = (0, 0)
         # Where the last field drawn left the pen, in absolute dots, or None
-        # for the label home before the first - geometry.pen_after
+        # for the label's corner before the first - geometry.pen_after
         self.pen = None
         # Whether the field being read had a ^FO/^FT of its own, and whether
         # it carries an ^FN - the two together decide whether it is a field
@@ -309,8 +309,9 @@ class ZPLRenderer:
         canvas's chain is (Document.follow_chains), so the preview and the
         canvas cannot disagree about where a following field goes. The point
         the field's ^FO or ^FT named is where anything but text leaves it."""
-        self.pen = geometry.pen_after(footprint, depth,
-                                      (self.current_x, self.current_y))
+        if geometry.moves_pen(footprint):
+            self.pen = geometry.pen_after(footprint, depth,
+                                          (self.current_x, self.current_y))
 
     def _put(self, element) -> None:
         """Place a box, line or image where the current field's ^FO or ^FT
@@ -814,7 +815,7 @@ class ZPLRenderer:
     
     def _start_format(self):
         """^XA: no field open, the field origin back at 0,0 and the pen at
-        the label home."""
+        the label's corner."""
         self.placed = (0, 0)
         self.pen = None
         self._place()
@@ -825,7 +826,7 @@ class ZPLRenderer:
         coordinate an ^FT left out where the last field ended, as the parser
         leaves it for Document.follow_chains to do."""
         x, y = self.placed
-        pen = self.pen or self.origin
+        pen = self.pen or (0, 0)
         self.current_x = pen[0] if x is None else x + self.origin[0]
         self.current_y = pen[1] if y is None else y + self.origin[1]
 
