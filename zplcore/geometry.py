@@ -10,7 +10,7 @@ disagree about it without ever raising an error.
 
 from typing import NamedTuple
 
-from . import micropdf417, postal, symbology
+from . import maxicode, micropdf417, postal, symbology
 
 # Handles are squares this many dots across, and a click within this distance
 # of a handle's centre counts as grabbing it.
@@ -184,7 +184,10 @@ def typeset_depth(element, font_path, dpi) -> int:
 def placed_run(element) -> int:
     """Dots along a bar code that a printer places it by: how far its bars
     run, but for a MicroPDF417, which one places by a width of its own
-    whatever the symbol's (micropdf417.placed_width)."""
+    whatever the symbol's (micropdf417.placed_width), and a MaxiCode, which
+    has blank modules either side."""
+    if element.symbology == 'maxicode':
+        return maxicode.placed_width(element.dpi)
     if element.symbology == 'micropdf417' and not element.in_series():
         return (micropdf417.placed_width(element.micro_mode)
                 * max(1, element.module_width))
