@@ -2543,13 +2543,11 @@ for label, _sym, _value, _params, _printed in (
     check(f"printed: {label} {_value}'s bars are the printer's, module for "
           f"module", _bars == _printed, _bars)
 # The five linear ones also printed at their own ^FO to the dot and as tall as
-# their command asked, at ^BY3 and a height of 100. The ^BR pair did not: the
-# printer indents the linear symbol 7 modules past the ^FO, draws its bars 74
-# modules tall whatever the height says (222 dots at a magnification of 3, 148
-# at 2), prints no interpretation line, and with a composite half in the data
-# draws it - 99 modules wide, starting 4 modules past the ^FO - over a
-# separator, pushing the linear symbol 12 modules down. This app honours the
-# ^FO and the height and draws the line; FUNCTIONAL_SPEC.md section 18 says so.
+# their command asked, at ^BY3 and a height of 100. The ^BR pair are placed and
+# sized by rules of their own (below), and with a composite half in the data
+# the printer draws that too - 99 modules wide, starting 4 modules past the
+# ^FO - over a separator, pushing the linear symbol 12 modules down, which this
+# app does not; FUNCTIONAL_SPEC.md section 18 says so.
 
 # Code 93's two check characters are not optional the way Code 39's is: ^BA's
 # own e says whether the line shows them, not whether the symbol carries them.
@@ -4226,13 +4224,13 @@ _gs1 = BarcodeElement(0, 0, 60, '0112345678901231', symbology='databar',
                       params={'databar_type': '11'})
 _plain = BarcodeElement(0, 0, 60, '0112345678901231', symbology='code128',
                         options=('Y', 'N', 'N', 'A'))
-check("^BR's types 11 and 12 pick subsets as mode A does, or A for want of a "
-      "reason, as a printer did",
-      [code128.encode_gs1(data)[:12] for data in ('10ABC123', 'ab12', '12345')]
-      == [code128._TABLE[start] + code128._TABLE[102]
-          for start in (103, 104, 105)]
-      and code128.encode_gs1('12345')[24:36]
-      == code128._TABLE[101] + code128._TABLE[21])
+_br_seen = json.loads(
+    (FIXTURES / 'databar_symbols.json').read_text(encoding='utf-8'))
+_br_off = [(data, code128.databar_symbol(data), printed)
+           for data, printed in _br_seen['words']
+           if code128.databar_symbol(data) != printed]
+check(f"{len(_br_seen['words'])} of ^BR's GS1-128s carry what a printer put in "
+      "them", not _br_off, _br_off[:3])
 check("^BR's types 11 and 12 are GS1-128: Code 128 with an FNC1 in front",
       sum(_gs1.modules()) == sum(_plain.modules()) + 11,
       (sum(_gs1.modules()), sum(_plain.modules())))
@@ -4256,6 +4254,97 @@ check("^BR round-trips every parameter, and the composite half of its data",
       '^BRN,7,5,2,100' in _br.to_zpl()
       and _br.barcode_value == '12345678901|this is composite info',
       _br.to_zpl().replace(chr(10), ' '))
+# Where a printer drew each type: its ink, at every turn, by ^FO and ^FT, left
+# and right justified. The blank it keeps either end of the bars is in the box
+# and the height of four types is the printer's own; ^BY's does nothing.
+from zplcore.renderer import ZPLRenderer as _BrRenderer
+from PIL import ImageOps as _BrOps
+_br_off = []
+for _zpl, _ink in _br_seen['boxes']:
+    # as wide as that printer's head
+    _got = _BrOps.invert(_BrRenderer(832, 1000, 203).render(
+        f'^XA^PW832^LL1000{_zpl}^XZ').convert('L')).getbbox()
+    if list(_got or ()) != _ink:
+        _br_off.append((_zpl, _got, _ink))
+check(f"{len(_br_seen['boxes'])} ^BR fields print where a printer put them, at "
+      "the size it gave them", not _br_off, _br_off[:3])
+
+
+def _br_made(command, value='0112345678901231'):
+    return zpl_parser.parse_zpl(f"^XA^PW800^LL800^BY3,3,90^FO50,50{command}"
+                                f"^FD{value}^FS^XZ")[0].elements[0]
+
+
+check("^BR's height is in modules, 25 of them when it is left out",
+      [(_br_made(c).bar_height, _br_made(c).height)
+       for c in ('^BRN,11,2,1,40', '^BRN,11,3,1', '^BRN,11,3,1,0')]
+      == [(80, 80), (75, 75), (75, 75)]
+      and [_br_made(c).to_zpl().split('^FD')[0].split('\n')[1]
+           for c in ('^BRN,11,2,1,40', '^BRN,11,3,1')]
+      == ['^BRN,11,2,1,40', '^BRN,11,3,1,25'],
+      _br_made('^BRN,11,3,1').to_zpl())
+check("and a file's own height goes back out, though the type has no use for it",
+      '^BRN,9,3,1,41' in _br_made('^BRN,9,3,1,41', '123456789012').to_zpl()
+      and _br_made('^BRN,9,3,1,41', '123456789012').height == 74 * 3)
+_br_el = _br_made('^BRN,11,2,1,40')
+_br_el.bar_height = 55
+_br_el.sync_box()
+check("a height that is not a whole number of modules goes to one that is",
+      (_br_el.bar_height, _br_el.height) == (56, 56)
+      and '^BRN,11,2,1,28' in _br_el.to_zpl(), _br_el.to_zpl())
+check("^BR's magnification stops at 10, where the printer's does",
+      (_br_made('^BRN,11,14,1,3').module_width, zpl_symbology.largest_module(
+          'databar')) == (10, 10))
+check("it has no line of text, and nothing offers one",
+      not _br_el.show_text and not _br_el.text_pieces()
+      and not BARCODE_FEATURES['databar']['text'])
+check("the types not drawn stand in at the size they print",
+      [(_br_made(f'^BRN,{n},2,{d}').width, _br_made(f'^BRN,{n},2,{d}').height)
+       for n, d in ((1, 1), (2, 1), (3, 1), (3, 2), (4, 1), (4, 2), (5, 1))]
+      == [(192, 66), (192, 26), (100, 26), (100, 28), (100, 138), (100, 144),
+          (148, 20)])
+check("and a GS1-128 with CC-C too short for the printer says it prints nothing",
+      [_br_made('^BRN,12,2,1,40', data).symbol_error is None
+       for data in ('12', 'AB', '1234', '123', 'ABC', '12345')]
+      == [False] * 3 + [True] * 3
+      and _br_made('^BRN,11,2,1,40', '12').symbol_error is None)
+
+# Dragged: the width is the magnification, and the height a whole number of
+# modules, or nothing where the printer has a height of its own
+_br_doc = zpl_parser.parse_zpl(
+    "^XA^PW800^LL800^FO50,50^BRN,11,2,1,40^FD0112345678901231^FS"
+    "^FO50,400^BRN,7,2,1,40^FD12345678901^FS^XZ")[0]
+_br_drag, _br_upc = _br_doc.elements
+geometry._resize_barcode(_br_drag, _br_drag.width, 121)
+geometry._resize_barcode(_br_upc, _br_upc.width * 3 // 2, 300)
+_br_drag.sync_box()
+_br_upc.sync_box()
+check("dragging a ^BR asks for a magnification and a height in modules",
+      (_br_drag.module_width, _br_drag.bar_height) == (2, 120)
+      and (_br_upc.module_width, _br_upc.height) == (3, 222)
+      and '^BRN,7,3,1,27' in _br_upc.to_zpl(),
+      (_br_drag.bar_height, _br_upc.module_width, _br_upc.to_zpl()))
+geometry._resize_barcode(_br_upc, 5000, 300)
+check("and no more than 10", _br_upc.module_width == 10, _br_upc.module_width)
+
+# The Bar Height row: there for the types it does something to
+from zplcore.properties import SHARED as _br_shared
+_br_row = next(p for p in _br_shared if p.key == 'bar_height')
+check("only ^BR's GS1-128s offer a height",
+      [_br_row.applies(BarcodeElement(0, 0, 50, '123', symbology='databar',
+                                      params={'databar_type': str(n)}))
+       for n in range(1, 13)] == [False] * 10 + [True] * 2)
+from PySide2 import QtWidgets
+_br_form = qt_dialogs.editor_form(_br_drag, _br_doc)
+_br_type = _br_form.body.findChild(QtWidgets.QComboBox, 'databar_type')
+_br_high = _br_form.body.findChild(QtWidgets.QSpinBox, 'bar_height')
+_br_shows = [not _br_high.isHidden()]
+for _number in ('7', '12', '1'):
+    _br_type.setCurrentIndex(_br_type.findData(_number))
+    _br_shows.append(not _br_high.isHidden())
+check("and choosing another type shows the row or hides it",
+      _br_shows == [True, False, True, False], _br_shows)
+
 check("^BR carries its own magnification, so it writes no ^BY",
       '^BY' not in _br.to_zpl() and _br.module_width == 5)
 check("^BR is no longer a command a save would drop",
@@ -17005,7 +17094,8 @@ from zplcore import symbology as _tip_sym
 def _tip_barcode(symbology):
     """What the barcode editor should explain for `symbology`: the keys,
     and the tips the table keys by symbology or label."""
-    features = _tip_sym.BARCODE_FEATURES[symbology]
+    # A GS1 DataBar as it is made, of a type the printer gives a height
+    features = _tip_sym.features(symbology, '1')
     keys = {'reverse_print', 'element_id'} | _tip_fn_rows
     keys |= {key for key, on in (
         ('orientation', features['orientation']),

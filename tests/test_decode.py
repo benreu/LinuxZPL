@@ -45,8 +45,15 @@ def check(name, cond, extra=""):
 def decoded(zpl: str, width=600, height=600, dpi=203) -> list:
     """Everything a decoder finds in the preview of this label."""
     image = ZPLRenderer(width, height, dpi).render(zpl).convert('L')
-    return [(result.format.name, result.text)
-            for result in zxingcpp.read_barcodes(image)]
+    found, ends = [], set()
+    for result in zxingcpp.read_barcodes(image):
+        # zxing-cpp takes one tall UPC-E, a ^B9's as well as a ^BR's, for two
+        # or three, each starting on the row under the last
+        key = (result.format.name, result.text, result.position.top_left.x)
+        if key + (result.position.top_left.y - 1,) not in ends:
+            found.append((result.format.name, result.text))
+        ends.add(key + (result.position.bottom_left.y,))
+    return found
 
 
 def reads(name: str, zpl: str, expect: str, symbology: str, alt=()) -> None:

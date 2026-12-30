@@ -4415,7 +4415,8 @@ from zplcore import symbology as _tip_sym
 def _tip_barcode(symbology):
     """What the barcode editor should explain for `symbology`: the keys,
     and the tips the table keys by symbology or label."""
-    features = _tip_sym.BARCODE_FEATURES[symbology]
+    # A GS1 DataBar as it is made, of a type the printer gives a height
+    features = _tip_sym.features(symbology, '1')
     keys = {'reverse_print', 'element_id'} | _tip_fn_rows
     keys |= {key for key, on in (
         ('orientation', features['orientation']),
@@ -4459,6 +4460,19 @@ for _symbology in _tip_sym.SYMBOLOGIES:
 check("GTK: every barcode symbology's shown rows carry their tips, its own "
       "rows and its Check Digit the ones for it",
       not _tip_bc_wrong and not _tip_bc_rows, (_tip_bc_wrong, _tip_bc_rows))
+
+# A GS1 DataBar's Bar Height is there for the two types that have a height
+_box = _tip_barcode_form('databar')
+_type_combo = next(c for c in _find_all(_box, Gtk.ComboBoxText)
+                   if c.get_name() == 'databar_type')
+_type_codes = [code for _l, code
+               in _tip_sym.BARCODE_PARAMETERS['databar'][0][2]]
+_heights = []
+for _number in ('11', '7', '12', '1'):
+    _type_combo.set_active(_type_codes.index(_number))
+    _heights.append('bar_height' in _gtk_tips(_box, shown_only=True)[0])
+check("GTK: choosing a GS1 DataBar's type shows Bar Height or hides it",
+      _heights == [True, False, True, False], _heights)
 
 # One editor switched from symbology to symbology: a row two of them share
 # (a Data Matrix's columns, a PDF417's) takes the new one's tip
