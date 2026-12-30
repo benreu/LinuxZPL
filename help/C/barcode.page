@@ -45,6 +45,10 @@
     Code 128 and Code 39 it is at least ten modules wide. The box does not
     include it, so keep other elements and the label's edge that far
     away.</p>
+    <p>Nor is anything under a barcode hidden by it. A printer only adds
+    black, so a line or a frame's edge that crosses one prints through it,
+    whichever is in front, and a scanner may not read it. The canvas and the
+    preview show it as it prints.</p>
     <p>A two-dimensional code, such as a QR Code or Data Matrix, is a grid
     whose size the data decides: more data, or more error correction, makes
     a bigger grid. <gui>Magnification</gui> (<gui>Module Size</gui> for

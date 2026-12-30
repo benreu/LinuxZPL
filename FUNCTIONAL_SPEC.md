@@ -36,7 +36,10 @@ tracks the resolution a label was drawn for separately (§11).
 **A thermal printer only adds black; it cannot erase.** Overlapping fields
 combine — an image placed over text does *not* hide the text, which prints
 through the image's white areas. Anything a port draws as opaque on screen
-misrepresents the output.
+misrepresents the output. That goes for a bar code too: a rule or a frame's
+edge under one prints through it, dot for dot on a ZT410 whichever came first,
+and over solid black there is no bar code left. The canvases and the preview
+used to paint white behind one, which hid the reason it would not scan.
 
 **The canvas shows the printed result, not the source material.** Images are
 displayed as the 1-bit dithered bitmap the printer receives; text is displayed
