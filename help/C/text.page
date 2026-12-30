@@ -244,8 +244,9 @@
     it prints (<code>^SN</code>). <gui>Start Value</gui> is the first
     label's number, <gui>Increment</gui> what is added each time (a negative
     one counts down), and <gui>Add leading zeros</gui> keeps the number as
-    many digits long as the start value. Clearing <gui>Serial</gui> turns
-    the field into ordinary text.</p>
+    many digits long as the start value; without it, zeros at the front of
+    the start value print as spaces. Clearing <gui>Serial</gui> turns the
+    field into ordinary text.</p>
   </section>
 
   <section id="numbered">

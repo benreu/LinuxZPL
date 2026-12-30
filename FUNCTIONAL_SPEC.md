@@ -3557,6 +3557,21 @@ nothing but such declarations.
 | `^FN1"Ship to"^FS` | a field showing `«Ship to»` | `^FN1"Ship to"^FS` |
 | `^FN1"Ship to"^FDAcme^FS` | a field showing `Acme` | `^FN1"Ship to"^FDAcme^FS` |
 | `^FVtext^FS` | a field showing `text` | `^FVtext^FS` |
+| `^SN001,1,Y^FS` | a field showing `001«+1»` | `^FD^SN001,1,Y^FS` |
+| `^FDab^SN5,1,N^FS` | a field showing `5«+1»` | `^FDab^SN5,1,N^FS` |
+
+**A serial number is its `^SN`'s starting value**, in text and in a bar code
+alike: a printer prints that over any `^FD` ahead of it, so it is what the
+canvas, the preview, the bars and the editors' rows show
+(`DesignElement.own_data`, `printed_data`). With no start given it is 1. Without
+leading zeros asked for, those of the number that counts, the last run of digits
+in the value, print as spaces - `001` as two spaces and `1`, `007AB` as two and
+`7AB` - but a run of more than the 12 digits a printer counts keeps them
+(`fields.serial_printed`).
+The preview is of the first label and the canvas marks the step. A `^FD` such a
+field has too stays as the file spells it until the number itself is edited or
+filled in (`Label.serial`, an ID, `Label.set_data`), which changes the `^SN`, and
+the `^FD` with it where there is something in it (`set_own_data`).
 
 **A prompt holds no `^`, `~` or `"`: setting one turns each into a space**,
 whatever sets it - an editor's Field Name, `Label.set_prompt`, a file - as
@@ -4558,6 +4573,13 @@ rather than requirements:
   its number rather than becoming invisible. The preview answers "what will
   print", and an unfilled `^FN` prints nothing until the printer substitutes for
   it, so it draws no ink. This is the one place the two deliberately disagree.
+- **What a serial number prints was read off a ZT410**, the first label of each
+  and not the ones after it (§11). Captured were 47 spellings, in text, blocks,
+  Code 128, Code 39, EAN-13, QR code and Data Matrix, and a stored format's
+  `^FN` field with a `^SN`, which prints the `^SN` whatever data the recall gives
+  it. One is not followed: a `^FD` *after* the `^SN` prints instead of it. The
+  preview of such a file draws that, but the design shows the starting value, and
+  a save, which writes the `^SN` last, prints it.
 - **A `^BC` with no height and no `^BY` to inherit one from is drawn 100 dots
   tall.** ZPL's power-up default is 10, which a printer would honour and which
   would make such a barcode a hairline on the canvas. A `^BY` that does give a
