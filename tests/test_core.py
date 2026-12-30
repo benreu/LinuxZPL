@@ -2864,6 +2864,49 @@ except ValueError:
 check("and data that will not fit a forced size is refused, not truncated",
       _too_small, "the manual: 'no symbol is printed'")
 
+# What a printer put in the symbol for a message, codeword for codeword
+# (tests/fixtures/datamatrix_words.json): which of the codings that carry it
+# decides the symbol's size, and every module follows.
+import json as _dm_json
+_dm_words = _dm_json.loads((Path(__file__).parent / 'fixtures'
+                            / 'datamatrix_words.json').read_text())
+_dm_off, _dm_tried = {}, 0
+for _asked, _symbols in _dm_words.items():
+    if _asked == 'what':
+        continue
+    _shape = ({'rectangular': True} if _asked == 'rectangular' else
+              {'rows': int(_asked), 'columns': int(_asked)}
+              if _asked.isdigit() else {})
+    for _text, _words in _symbols.items():
+        _dm_tried += 1
+        _words = list(bytes.fromhex(_words))
+        _size = zpl_dm.choose_size(len(_words), **_shape)
+        _printed = zpl_dm._framed(zpl_dm._place(
+            _size[0] - 2 * _size[2], _size[1] - 2 * _size[3],
+            zpl_dm._interleave(_words, _size)), _size)
+        try:
+            _drawn = zpl_dm.encode(
+                _text, escape='_' if _asked == '_' else '', **_shape)
+        except ValueError as _exc:
+            _drawn = str(_exc)
+        if _drawn != _printed:
+            _dm_off[_text] = _asked
+check(f"a Data Matrix is the symbol a printer drew for its data ({_dm_tried})",
+      not _dm_off, dict(list(_dm_off.items())[:8]))
+for _text, _why in (('a\u20acb', "a character no byte holds"),
+                    ('\u65e5\u672c', "nor two of them")):
+    try:
+        _said = zpl_dm.encode(_text)
+    except ValueError as _exc:
+        _said = str(_exc)
+    check(f"{_why} is refused by name",
+          _said == f"Data Matrix has no way to carry {_text.strip('ab')[0]!r}",
+          _said)
+_mixed = ['\u00e9' * 5 + '_1' + '\u00e9' * 5, '_1' + '\u00e9' * 8,
+          'a' + '>' * 30, '_1_1_1', 'a>' * 20 + '*' * 20, '']
+check("and an FNC1 among accents, or a long run of X12's own, ends",
+      all(zpl_dm.encode(_text) for _text in _mixed))
+
 check("the encodation is whichever scheme is shortest for this data",
       len(zpl_dm.encode('ZEBRA TECHNOLOGIES CORPORATION'))
       < len(zpl_dm.encode('Zebra Technologies Corporation!')),

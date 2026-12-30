@@ -201,6 +201,10 @@ reads("...and one sized from ^BY's height rather than its own parameter",
       "^XA^PW600^LL600^FO60,60^BY3,3,200^BXN,,200"
       "^FDZEBRA TECHNOLOGIES CORPORATION^FS^XZ",
       "ZEBRA TECHNOLOGIES CORPORATION", 'DataMatrix')
+for _text in ("AXFXGF GDAYEXZIB", "hjjzah", "-B#)?+(+-=-++A", "Lot 42/A, 2026-12-30",
+              "FCHGA*05*A6 764>QX", "4 ,2 6g  t 23/2,A0LL-", "caf\u00e9 cr\u00e8me 1234567890"):
+    reads(f"a Data Matrix of {_text!r} reads, whichever schemes it goes through",
+          f"^XA^PW600^LL600^FO60,60^BXN,6,200^FD{_text}^FS^XZ", _text, 'DataMatrix')
 for facing in "NRIB":
     reads(f"a Data Matrix turned {facing} still reads",
           f"^XA^PW600^LL600^FO60,60^BX{facing},8,200^FDTURN{facing}^FS^XZ",
