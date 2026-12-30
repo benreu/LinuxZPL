@@ -99,7 +99,7 @@ def read_switches(data: str) -> dict:
 
 # What a ZT410 leaves out of a QR code under ^CI28, and only of one whose data
 # is all ASCII: these two always, and the rest from data in byte mode by hand,
-# after a comma. Every one of them is in the symbol under fields.KEEPS_ASCII.
+# after a comma. Every one of them is in the symbol under ^CI0.
 _DROPPED = frozenset('\\~')
 _DROPPED_BY_HAND = _DROPPED | frozenset(';<=>?@[]^_`{|}')
 

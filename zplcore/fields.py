@@ -295,30 +295,25 @@ def clock_display(base: str) -> str:
     return f"{OPEN}{base}{CLOSE}"
 
 
-# The ^CI a field goes under where a printer would leave out some of its ASCII,
-# or print another character for it, under the ^CI28 over the label: code page
-# 1252, whose ASCII is ASCII in every font. ^CI13, which the manual names for a
-# backslash, has another 0 in fonts A to D, F and G.
-KEEPS_ASCII = '27'
+# What goes round a field a printer would leave some of the ASCII out of, or
+# print another character for it, under the ^CI28 over the label. Under ^CI0
+# every one is there and prints as it does under ^CI28, but for a backslash:
+# the cent sign both have for it, at 92, gives way to the backslash that is at
+# 31. The line of text under a bar code is out of ^CI0's characters whatever the
+# label's ^CI, so this is what has it print one too. ^CI27 and ^CI13 have a
+# backslash of their own, but not for that line; and ^CI27 prints another
+# letter for the hyphen a ^FB breaks a word with, ^CI13 another 0 in some fonts.
+# A printer goes on with what it is told here when the label is over, so it is
+# always told to put it back.
+_BACKSLASH = '^CI0,31,92\n'
+_AS_IT_WAS = '^CI0,92,92\n'
 
-# The line of text under a bar code is out of ^CI0's characters whatever the
-# label's ^CI, and they have a cent sign where a backslash is, at 92. The
-# backslash is at 31. A printer goes on with what it is told here when the
-# label is over, so it is always told to put it back.
-_LINE_BACKSLASH = '0,31,92'
-_LINE_AS_IT_WAS = '0,92,92'
 
-
-def keep_characters(zpl: str, encoding: str, data: bool = True,
-                    line: bool = False) -> str:
-    """`zpl`, one field's, with what has a printer print its characters as
-    they are round it, and `encoding`, the label's own ^CI, after it for the
-    fields that follow. `data` is for the field itself, all of it ASCII, and
-    `line` for the line of text a bar code has."""
-    zpl = (f"^CI{KEEPS_ASCII}\n" if data else encoding) + zpl
-    if line:
-        zpl = f"^CI{_LINE_BACKSLASH}\n{zpl}^CI{_LINE_AS_IT_WAS}\n"
-    return zpl + encoding
+def keep_characters(zpl: str, encoding: str) -> str:
+    """`zpl`, one field's whose data is all ASCII, with what has a printer
+    print every character of it as it is round it, and `encoding`, the
+    label's own ^CI, after it for the fields that follow."""
+    return _BACKSLASH + zpl + _AS_IT_WAS + encoding
 
 
 class FieldTable:
@@ -437,8 +432,8 @@ class FieldTable:
 
         `encoding` is the ^CI they are written under, where that is ^CI28.
         What kind of field a pair fills is not known here, so one with a
-        backslash in it goes under what has it printed in any, and so does
-        one that starts with a QR code's switches and would lose characters
+        backslash in it has what gets it printed in any, and so does one that
+        starts with a QR code's switches and would lose characters
         (keep_characters).
         """
         lines = []
@@ -449,11 +444,10 @@ class FieldTable:
             verb = 'FV' if n in self._variable else 'FD'
             pair = f"^FN{n}{escapes}^{verb}{literal}^FS\n"
             data = decode_hex(value, self._indicators.get(n))
-            backslash = '\\' in data
-            if encoding and data.isascii() and (backslash or (
+            if encoding and data.isascii() and ('\\' in data or (
                     qr.read_switches(data)['ecc']
                     and qr.loses_characters(data))):
-                pair = keep_characters(pair, encoding, line=backslash)
+                pair = keep_characters(pair, encoding)
             lines.append(pair)
         return ''.join(lines)
 

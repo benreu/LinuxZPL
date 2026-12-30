@@ -1985,8 +1985,9 @@ class BarcodeElement(DesignElement):
 
     def line_has_backslash(self) -> bool:
         """Whether there is a backslash in the line of text, which only a
-        Code 128's data can put there."""
+        Code 128's data can put there, and nothing outside ASCII in the data."""
         return (self.symbology == 'code128' and self.show_text
+                and self._raw_value().isascii()
                 and '\\' in self.text_line())
 
     def encoded_value(self) -> str:
@@ -5245,7 +5246,7 @@ class Document:
         body = self._body_zpl(placed.field_offset())
         encoding = self._encoding_zpl(explicit=explicit_flips,
                                       unicode=not body.isascii())
-        if self._prints_otherwise(encoding):
+        if self._some_print_otherwise(encoding):
             body = self._body_zpl(placed.field_offset(), encoding)
 
         zpl = "^XA\n"
@@ -5280,20 +5281,19 @@ class Document:
         zpl += "^XZ"
         return zpl
 
-    def _prints_otherwise(self, encoding: str) -> bool:
+    def _some_print_otherwise(self, encoding: str) -> bool:
         """Whether `encoding`, the ^CI this label is written under, is ^CI28
         and there may be a field here that would not print as it is under
-        that (_keeping)."""
+        that."""
         return (re.match(r'\^CI28\b', encoding) is not None
                 and (not self.elements
-                     or any(self._keeping(element)
-                            for element in self.elements)))
+                     or any(map(self._prints_otherwise, self.elements))))
 
-    def _keeping(self, element) -> dict:
-        """What fields.keep_characters has to do for a printer to print
-        `element` as it is under ^CI28, or {} for nothing: a QR code loses
-        characters, and a backslash prints as a cent sign in text and in the
-        line of text a bar code has."""
+    def _prints_otherwise(self, element) -> bool:
+        """Whether a printer would print `element` with other characters than
+        its own under ^CI28, and what fields.keep_characters puts round it
+        helps: a QR code loses some, and a backslash prints as a cent sign in
+        text and in a bar code's line of text."""
         def has_cent(code):
             """Whether that font has a cent sign for it: all but two do,
             unless a ^CW has put another in the place of one of those."""
@@ -5301,17 +5301,14 @@ class Document:
                     or code in self.font_identifiers)
 
         if element.element_type == 'text':
-            named = element.printer_font_name or self.printer_font_name
-            if element.prints_backslash() and (
-                    named or has_cent(element.font_code)):
-                return {'data': True}
-        elif element.element_type == 'barcode':
-            if element.loses_characters():
-                return {'data': True}
-            if element.line_has_backslash() and has_cent(
-                    element.text_font()[0]):
-                return {'data': False, 'line': True}
-        return {}
+            return element.prints_backslash() and bool(
+                element.printer_font_name or self.printer_font_name
+                or has_cent(element.font_code))
+        if element.element_type == 'barcode':
+            return element.loses_characters() or (
+                element.line_has_backslash()
+                and has_cent(element.text_font()[0]))
+        return False
 
     def _body_zpl(self, offset, encoding: str = '') -> str:
         """Everything between the format's header and its ^XZ: the elements
@@ -5352,10 +5349,10 @@ class Document:
             else:
                 orphaned += element.comments
             if element.print_enabled:
-                keeping = encoding and body and self._keeping(element)
+                kept = encoding and body and self._prints_otherwise(element)
                 body = before + body
-                zpl += (zpl_fields.keep_characters(body, encoding, **keeping)
-                        if keeping else body)
+                zpl += (zpl_fields.keep_characters(body, encoding) if kept
+                        else body)
             elif body:
                 # ^FX comments only until the NEXT CARET, so the body has to be
                 # base64'd - inlining it raw would leave its ^FO/^FD to execute
