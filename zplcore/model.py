@@ -1967,7 +1967,8 @@ class BarcodeElement(DesignElement):
             if kind == 'grid':
                 return ('grid', self._grid())
             if kind == 'stacked':
-                return ('stacked', self._stacked_rows(self._raw_value()))
+                return ('stacked', self._stacked_rows(
+                    pdf417.unescape(self._raw_value())))
             if kind == 'postal':
                 return ('postal', postal.encode(self._raw_value(),
                                                 self._postal_kind()))
@@ -2012,7 +2013,7 @@ class BarcodeElement(DesignElement):
         more pieces than origins for them (series()).
         """
         self.symbol_error = None
-        value = self._raw_value()
+        value = pdf417.unescape(self._raw_value())
         try:
             if self.symbology == 'pdf417':
                 pieces = pdf417.series(value, self.columns, self.rows,
