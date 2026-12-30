@@ -6608,6 +6608,56 @@ check("an ^IL adds its dots to what is already there",
       == [True, True, True, False])
 graphic_store.delete('R:HALVES.GRF')
 
+# ^LR is one ^FR on every field after it, as a printer had it to the dot: the
+# preview and the canvas drew nothing for it, and a file with it on for only
+# some of its fields was saved with it on for all of them, or none.
+_lr_fields = ("^FO20,20^GB100,60,60{0}^FS", "^FO40,30^GB120,20,20{0}^FS",
+              "^FO150,20^BY2^BCN,50{0}^FD12^FS",
+              "^FO20,60{0}^GFA,8,8,1,FF818181818181FF^FS",
+              "^FO30,34^A0N,30,30{0}^FDHELLO^FS", "^FO60,24^GD60,50,4{0}^FS",
+              "^FO90,24^GE40,40,6{0}^FS", "^FO24,24^GSN,30,30{0}^FDA^FS",
+              "^FO200,30{0}" + _halves + "^FS")
+def _lr_label(*turned, before='', after=''):
+    return ("^XA^PW812^LL1218" + before + ''.join(
+        field.format('^FR' if number in turned else '')
+        for number, field in enumerate(_lr_fields)) + after + "^XZ")
+def _lr_drawn(zpl):
+    return ZPLRenderer(812, 1218).render(zpl).convert('L').tobytes()
+_lr_every = range(len(_lr_fields))
+_lr_want = _lr_drawn(_lr_label(*_lr_every))
+check("^LRY draws every field as ^FR does, and with ^FR too still turns over "
+      "once",
+      _lr_drawn(_lr_label(before='^LRY')) == _lr_want
+      and _lr_drawn(_lr_label(*_lr_every, before='^LRY')) == _lr_want
+      and _lr_drawn(_lr_label()) != _lr_want)
+def _lr_canvas(zpl):
+    _over.unsaved_changes = False
+    _over.canvas.set_document(zpl_parser.parse_zpl(zpl)[0])
+    _over.canvas.set_zoom(1.0)
+    surface = QImage(812, 1218, QImage.Format_ARGB32)
+    surface.fill(Qt.white)
+    _over.canvas.render(surface)
+    return bytes(surface.constBits())
+check("and so does the Qt canvas",
+      _lr_canvas(_lr_label(before='^LRY')) == _lr_canvas(_lr_label(*_lr_every))
+      != _lr_canvas(_lr_label()))
+for _zpl, _on, _own, _why in (
+        (_lr_label(before='^LRY'), True, [], "over a whole label stays one"),
+        (_lr_label(before='^LRY', after='^LRN'), True, [],
+         "turned off after the last field does too"),
+        (_lr_label().replace('^FO40,30', '^LRY^FO40,30'), False,
+         list(_lr_every)[1:], "from the second field on is their ^FR"),
+        (_lr_label(before='^LRY').replace('^FO40,30', '^LRN^FO40,30'), False,
+         [0], "for the first field is its ^FR"),
+        (_lr_label(after='^LRY'), False, [], "after every field turns none")):
+    _doc = zpl_parser.parse_zpl(_zpl)[0]
+    check(f"an ^LR {_why}, and prints the same once saved",
+          _doc.transform.reverse == _on
+          and [n for n, _el in enumerate(_doc.elements)
+               if _el.reverse_print] == _own
+          and _lr_drawn(_doc.to_zpl()) == _lr_drawn(_zpl),
+          (_doc.transform.reverse, [_el.reverse_print for _el in _doc.elements]))
+
 # drawn, not merely stored: the ink has to land inside the turned box
 def _ink_box(image, element):
     """The bounds of the black ink inside an element's box, or None."""

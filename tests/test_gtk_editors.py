@@ -251,7 +251,8 @@ check("and inverts under the ring for ^FR, ignoring its colour",
 
 from PIL import Image
 from zplcore import graphic_store
-from zplcore.model import ImageElement, StoredGraphicElement
+from zplcore.model import (FrameElement, ImageElement,
+                           StoredGraphicElement)
 
 
 def _over_a_rule(element):
@@ -281,6 +282,16 @@ check("the GTK canvas lets what is under an image's white dots show, and ^FR "
       "turns over what is under its black ones",
       _shown == [[True, True, True, False], [False, True, True, False]] * 2,
       _shown)
+_elsewhere = window.design_canvas.document.transform
+window.design_canvas.document.transform = _elsewhere.copy()
+window.design_canvas.document.transform.reverse = True
+_turned = []
+for _element in (_stored, _embedded, FrameElement(20, 20, 8, 12, 8)):
+    _element.reverse_print = False
+    _turned.append(_over_a_rule(_element))
+check("and ^LR, the whole label's, as ^FR does", _turned
+      == [[False, True, True, False]] * 3, _turned)
+window.design_canvas.document.transform = _elsewhere
 graphic_store.delete('R:HALVES.GRF')
 
 # --- + Symbol and Edit Symbol: the five ^GS symbols ------------------------
