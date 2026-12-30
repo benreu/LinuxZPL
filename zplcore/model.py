@@ -1927,6 +1927,12 @@ class BarcodeElement(DesignElement):
         """The field data, hex-decoded, before any symbology processing."""
         return zpl_fields.decode_hex(self.barcode_value, self.hex_indicator)
 
+    def loses_characters(self) -> bool:
+        """Whether a printer would leave characters out of this one under
+        ^CI28, which a QR code alone does (qr.loses_characters)."""
+        return self.symbology == 'qr' and qr.loses_characters(
+            self._raw_value())
+
     def encoded_value(self) -> str:
         """The value as the interpretation line gives it, less any start and
         stop characters the line has round it (text_line).
@@ -5181,6 +5187,10 @@ class Document:
         # The body first: whether it holds a byte outside ASCII decides the
         # ^CI written ahead of it.
         body = self._body_zpl(placed.field_offset())
+        encoding = self._encoding_zpl(explicit=explicit_flips,
+                                      unicode=not body.isascii())
+        if self._qr_codes_lose(encoding):
+            body = self._body_zpl(placed.field_offset(), encoding)
 
         zpl = "^XA\n"
         # ZPL requires ^DF immediately after ^XA: everything following it is
@@ -5197,8 +5207,7 @@ class Document:
         # The encoding and the font table next: the manual wants ^CI "at the
         # beginning of each ZPL script", and a ^CW has to precede any ^A that
         # calls the letter it assigns.
-        zpl += self._encoding_zpl(explicit=explicit_flips,
-                                  unicode=not body.isascii())
+        zpl += encoding
         zpl += self._font_identity_zpl()
         zpl += placed.to_zpl(explicit_flips=explicit_flips)
         # The printer's own settings, with the label transforms: both are
@@ -5215,10 +5224,25 @@ class Document:
         zpl += "^XZ"
         return zpl
 
-    def _body_zpl(self, offset) -> str:
+    def _qr_codes_lose(self, encoding: str) -> bool:
+        """Whether `encoding`, the ^CI this label is written under, is one
+        that leaves characters out of a QR code (qr.loses_characters) and
+        there may be such a one here."""
+        return (re.match(r'\^CI28\b', encoding) is not None
+                and (not self.elements
+                     or any(element.loses_characters()
+                            for element in self.elements
+                            if element.element_type == 'barcode')))
+
+    def _body_zpl(self, offset, encoding: str = '') -> str:
         """Everything between the format's header and its ^XZ: the elements
         in z-order, then the recalls, the ^IS saves, ^PQ and, for a format
-        with no elements, the field table."""
+        with no elements, the field table.
+
+        `encoding` is the ^CI over it all where a QR code would lose
+        characters under that one: such a field goes under qr.KEEPS_ALL, and
+        `encoding` is stated again after it for the fields that follow.
+        """
         zpl = ""
         groups = self._group_numbers()
         # Comments whose element wrote nothing, handed on to the next one
@@ -5236,6 +5260,11 @@ class Document:
                                       font_device=self.font_device)
             else:
                 body = element.to_zpl(offset=offset)
+            kept = (encoding and body and element.print_enabled
+                    and element.element_type == 'barcode'
+                    and element.loses_characters())
+            if kept:
+                zpl += f"^CI{qr.KEEPS_ALL}\n"
             # The marker flags the next field the parser builds, so it goes
             # only in front of a field that will be there - an element with
             # nothing to write would hand its group to whatever came next.
@@ -5249,6 +5278,8 @@ class Document:
                 orphaned += element.comments
             if element.print_enabled:
                 zpl += body
+                if kept:
+                    zpl += encoding
             elif body:
                 # ^FX comments only until the NEXT CARET, so the body has to be
                 # base64'd - inlining it raw would leave its ^FO/^FD to execute
@@ -5267,7 +5298,7 @@ class Document:
             zpl += f"^IS{saved}^FS\n"
         zpl += self._print_quantity_zpl()
         if not self.elements:
-            zpl += self.fields.to_zpl()
+            zpl += self.fields.to_zpl(encoding)
         zpl += _comment_lines(orphaned + self.trailing_comments)
         return zpl
 

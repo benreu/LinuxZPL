@@ -97,6 +97,28 @@ def read_switches(data: str) -> dict:
             'segments': segments}
 
 
+# What a ZT410 leaves out of a QR code under ^CI28, and only of one whose data
+# is all ASCII: these two always, and the rest from data in byte mode by hand,
+# after a comma. Every one of them is in the symbol under KEEPS_ALL.
+_DROPPED = frozenset('\\~')
+_DROPPED_BY_HAND = _DROPPED | frozenset(';<=>?@[]^_`{|}')
+
+# The ^CI a QR code is written under to keep them: code page 850, whose ASCII
+# is ASCII, and the one the manual names for a backslash.
+KEEPS_ALL = '13'
+
+
+def loses_characters(data: str) -> bool:
+    """Whether a printer would leave characters out of this ^BQ field data
+    under ^CI28 (KEEPS_ALL)."""
+    if not data.isascii():
+        return False
+    read = read_switches(data)
+    dropped = _DROPPED_BY_HAND if read['input'] == 'M' else _DROPPED
+    return any(char in dropped
+               for _mode, text in read['segments'] for char in text)
+
+
 def error_correction(data: str, parameter: str) -> str:
     """The level this symbol is built at.
 

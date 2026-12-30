@@ -20,6 +20,8 @@ shows - the arrangement ^FB, ^GB and ^GF already have.
 
 import re
 
+from . import qr
+
 # ^FN#"a" - the number, then an optional prompt in double quotes. The quotes are
 # what make it a prompt rather than data, which is why they are required here.
 # The (?!\d) matters: without it ^FN99999 matched its first four digits and
@@ -373,7 +375,7 @@ class FieldTable:
         """
         return [(n, self._values[n]) for n in sorted(self._values)]
 
-    def to_zpl(self) -> str:
+    def to_zpl(self, encoding: str = '') -> str:
         """The ^FN#^FD pairs that fill in a recalled format.
 
         This is the whole body of a recall call - the geometry it fills lives on
@@ -381,6 +383,11 @@ class FieldTable:
         is destroyed by opening it. A pair's ^FH goes back with it, and a ^ or
         ~ in a value is written as an escape, as data_zpl() writes an
         element's, under a ^FH_ supplied for it if the pair had none.
+
+        `encoding` is the ^CI they are written under, where that is ^CI28: a
+        QR code's data goes under another where it would lose characters
+        (qr.loses_characters). What kind of field a pair fills is not known
+        here, so only data that starts with a QR code's switches is.
         """
         lines = []
         for n, value in self.pairs():
@@ -388,7 +395,12 @@ class FieldTable:
                 value, COMMAND_CHARACTERS, self._indicators.get(n))
             escapes = f"^FH{indicator}" if indicator else ''
             verb = 'FV' if n in self._variable else 'FD'
-            lines.append(f"^FN{n}{escapes}^{verb}{literal}^FS\n")
+            pair = f"^FN{n}{escapes}^{verb}{literal}^FS\n"
+            data = decode_hex(value, self._indicators.get(n))
+            if (encoding and qr.read_switches(data)['ecc']
+                    and qr.loses_characters(data)):
+                pair = f"^CI{qr.KEEPS_ALL}\n{pair}{encoding}"
+            lines.append(pair)
         return ''.join(lines)
 
     def copy(self) -> 'FieldTable':
