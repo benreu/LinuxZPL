@@ -2007,9 +2007,13 @@ lines = textraster.wrap("Stainless Steel Hex Head Bolt 10mm", FONT, 40, 40, bloc
 measure, _f = textraster.measurer(FONT, 40, 40)
 check("every wrapped line fits the block",
       lines and all(measure(l) <= block.width for l in lines), lines)
-check("wrapping stops at max_lines",
+_over = FieldBlock(182, 2, 1, 'L', 0)
+check("lines past max_lines print over the last one, as the manual has it",
       len(textraster.wrap("one two three four five six seven eight",
-                          FONT, 40, 40, FieldBlock(182, 2, 1, 'L', 0))) == 2)
+                          FONT, 40, 40, _over)) > 3
+      and [_over.row_top(40, row) for row in range(4)] == [0, 41, 41, 41]
+      and textraster.block_size("one two three four five six seven eight",
+                                FONT, 40, 40, _over) == (182, 82))
 check(r"\& forces a line break",
       textraster.wrap(r"top\&bottom", FONT, 40, 40, block) == ['top', 'bottom'])
 check("a block with no font file still wraps",
@@ -8629,6 +8633,92 @@ for _field, _commands in _placed_text['pen'].items():
             if _got != _want:
                 _off[_field, _command, _turn] = (_got, _want)
 check("and the field after one starts where a printer started it",
+      not _off, _off)
+
+# How a printer broke the text of a block into lines and where each one went
+# (tests/fixtures/block_lines.json): long words, runs of spaces, \& and every
+# justification, with and without an indent, many of them written at random.
+_block_lines = _json.loads(
+    (Path(__file__).parent / 'fixtures' / 'block_lines.json').read_text())
+
+def _captured(field):
+    """A captured field at 400,400 as the app reads it: its element, and the
+    blank font 0 leaves either side of an H."""
+    el = zpl_parser.parse_zpl(
+        f"^XA^PW800^LL800^FO400,400{field}^FS^XZ")[0].elements[0]
+    return el, *_block_lines['margins'].get(
+        re.match(r'\^A[^^]*', field)[0], (0, 0))
+
+def _lines_laid(field):
+    """[[top, left, right]] of a block's lines, their ink as it was captured;
+    None for the right of one that ends in a hyphen, whose glyph is its own
+    affair."""
+    el, before, after = _captured(field)
+    cell = el.cell(None, 203)
+    across, _face = textraster.measurer(el.face(None), cell.height,
+                                        cell.width, cell.row_gap)
+    laid = {}
+    for row, (line, ending) in enumerate(textraster.wrap_marked(
+            el.text, el.face(None), cell.height, cell.width, el.block,
+            cell.row_gap)):
+        for piece, x in textraster.placements(line, across, el.block, ending,
+                                              cell.row_gap):
+            piece = piece.rstrip(' ')
+            if piece:
+                laid.setdefault(el.block.row_top(cell.height, row), []).append(
+                    (x + before, round(x + across(piece)) - after
+                     if piece[-1] == 'H' else None))
+    return [[top, min(x for x, _end in ends),
+             None if any(end is None for _x, end in ends)
+             else max(end for _x, end in ends)] for top, ends in laid.items()]
+
+def _spaced(field):
+    """The ink of a field with no block, as it was captured."""
+    el, before, after = _captured(field)
+    places, _size, _ends, across, cell = el.character_layout(None, 203)
+    inked = [(x, y, across(piece)) for piece, x, y in places if piece != ' ']
+    return [el.x - 400 + min(x for x, _y, _w in inked) + before,
+            el.y - 400 + min(y for _x, y, _w in inked),
+            el.x - 400 + max(x + w for x, _y, w in inked) - after,
+            el.y - 400 + max(y for _x, y, _w in inked)
+            + textraster.cell_baseline(cell)]
+
+def _lines_off(got, want):
+    return (len(got) != len(want)
+            or any(a[:2] != b[:2] or a[2] not in (None, b[2])
+                   for a, b in zip(got, want)))
+
+_off = {_field: (_lines_laid(_field), _want)
+        for _field, _want in _block_lines['lines'].items()
+        if _lines_off(_lines_laid(_field), _want)}
+check(f"a block's text breaks into lines where a printer broke it, each where "
+      f"it put it ({len(_block_lines['lines'])} blocks)",
+      len(_block_lines['lines']) > 500 and not _off,
+      (len(_off), dict(list(_off.items())[:5])))
+_moved = []
+for _body in ('^A0N,30,30^FB400,9,4,L^FDone two \\&three', '^A0N,30,30^FB400,9'
+              ',4,C,20^FDone two  three \\&four', '^AFN,26,13^FB319,9,4,L^FDthe'
+              '\\&supercalifragilistic', '^ADN,18,10^FB165,9,4,J,30^FDone two '
+              'three four  five\\&six', '^A0N,30,30^FPH,4^FB295,9,4,R^FD12345678'
+              '90 the  Hello x i  Hello i '):
+    _doc = zpl_parser.parse_zpl(f"^XA^PW800^LL800^FO20,20{_body}^FS^XZ")[0]
+    _el = _doc.elements[0]
+    _cell = _el.cell(None, 203)
+    _breaks = [textraster.breaks(_el.text, _el.face(None), _cell.height,
+                                 _cell.width, _el.block, _cell.row_gap)]
+    _width = _el.block.width
+    _doc.hug_block(_el)
+    _breaks.append(textraster.breaks(_el.text, _el.face(None), _cell.height,
+                                     _cell.width, _el.block, _cell.row_gap))
+    if _breaks[0] != _breaks[1] or _el.block.width >= _width:
+        _moved.append((_body, _width, _el.block.width, _breaks))
+check("a block narrowed to its text still breaks where it did, hyphens and "
+      "spaces before a \\& included", not _moved, _moved)
+_off = {_field: (_spaced(_field), _want)
+        for _field, _want in _block_lines['spaces'].items()
+        if any(abs(_a - _b) > 1 for _a, _b in zip(_spaced(_field), _want))}
+check("and ^FP's gap follows every character but a space, which goes down a "
+      f"column by its width ({len(_block_lines['spaces'])} fields)",
       not _off, _off)
 
 # The frame a field is placed by can start before its characters do, so one
