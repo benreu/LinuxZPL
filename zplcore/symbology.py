@@ -240,9 +240,10 @@ PARAMETERS = {
     'rows': Param(int, 0),
     # ^BX f - the format ID, for the quality levels that are not drawn, and
     # ^BX g, the character that introduces an escape sequence in the field
-    # data. The manual's own default moved from a tilde to an underscore.
+    # data. The manual gives _ as its default, and before that ~, but a printer
+    # looks for no escapes at all unless the command names one.
     'format_id': Param(int, 6, choices=tuple(range(7))),
-    'escape_char': Param(None, '_'),
+    'escape_char': Param(None, ''),
     # ^BX a - 1 square, 2 rectangular.
     'aspect': Param(int, 1, choices=(1, 2)),
     # ^B7 s - how many error-correction codewords to generate. 0 detects

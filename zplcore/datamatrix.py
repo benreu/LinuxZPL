@@ -77,8 +77,7 @@ def choose_size(count: int, rectangular: bool = False,
 # --- encodation -------------------------------------------------------------
 
 # The escape sequences ^BX allows in quality 200 field data, introduced by
-# the character its own g parameter names - an underscore on current
-# firmware, a tilde before it.
+# the character its own g parameter names, and none where it names none.
 _FNC1 = 232
 _PAD = 129
 _ASCII_UPPER_SHIFT = 235
@@ -732,7 +731,7 @@ def _framed(mapping: list, size) -> list:
 
 
 def encode(data: str, rectangular: bool = False, rows: int = 0,
-           columns: int = 0, escape: str = '_') -> list:
+           columns: int = 0, escape: str = '') -> list:
     """The symbol as rows of booleans, one per module, dark where True."""
     values = _escaped(data, escape)
     for value in values:
