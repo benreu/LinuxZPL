@@ -213,8 +213,11 @@
     barcode.</p>
     <p>Give Postnet and PLANET a ZIP code of 5, 9 or 11 digits without its
     check digit, which the printer adds. It adds another to a value that has
-    one already, and the barcode won't scan.</p>
+    one already.</p>
     <p>Code 39 and Code 93 leave out any character they don't have.</p>
+    <p>In PDF417 and MicroPDF417, <input>\&amp;</input> starts a new line and
+    <input>\\</input> is one backslash. The printer leaves out a backslash in
+    front of anything else, so type two for each one you want.</p>
     <p>The UPC/EAN Extension fits its value to two digits or five.
     Interleaved 2 of 5 needs an even number of digits, so a zero is put in
     front of an odd number. The canvas and the printed value show the digits

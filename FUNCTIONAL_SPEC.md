@@ -717,6 +717,12 @@ byte compaction with it. A message too long that way for its size - a `^BF`,
 or a `^B7` given both its columns and rows - goes in as bytes alone if it
 fits so, as letters and digits by turns do.
 
+A backslash in either one's field data starts an escape, read before the
+message is compacted or an `^FM` series cut up: `\&` is a carriage return with
+a line feed and `\\` a backslash, as the manual has them, and a printer drops
+the backslash before anything else, or at the end of the data. The field is
+saved as it was typed. The other symbologies carry a backslash as it is.
+
 **An `^FM` series is one element.** `^FM` gives a PDF417 or MicroPDF417 whose
 message is too long for one symbol an origin for each symbol it needs - up to
 sixty, an `e` for one left out - and the printer cuts the message into pieces,
@@ -4171,10 +4177,15 @@ rather than requirements:
   `06`, GS, …, RS, EOT) is written with a single codeword for the wrapper,
   and others for each GS inside it, which makes it shorter: 15 codewords
   where this writes 28 for one, so this can refuse a size a printer finds
-  room in. And `\&` and `\\` in the field data, which the manual gives as a
-  carriage return with a line feed and as a backslash, are drawn as the
-  characters they are, where a printer reads them, and drops a backslash
-  before anything else.
+  room in.
+- **A QR code loses its backslashes when its label is printed under `^CI28`.**
+  A ZT410 leaves every backslash out of a QR code whose data is all ASCII
+  under `^CI28`, doubled or written as `^FH`'s `_5C` too, and keeps them under
+  `^CI0`, `^CI13` and `^CI27`, or as soon as the data holds a character
+  outside ASCII. The canvas and the preview draw them. Printing states
+  `^CI28` for a label that carries no `^CI` (§9), so a Wi-Fi network's
+  escaped `\;` or a Windows path prints without them unless the label's file
+  has a `^CI` of its own.
 - **An `^FM` series' control block is a printer's, and its file ID is one
   label's.** Both series on the new_commands label carried the file ID
   `0, 0, 36`. Whether a printer always writes that one, or counts, or
