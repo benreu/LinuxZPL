@@ -901,7 +901,8 @@ def scale_element(document, element, ax: int, ay: int, sx: float, sy: float) -> 
                 None if p is None
                 else (int(round(p[0] * sx)), int(round(p[1] * sy)))
                 for p in element.origins)
-        element.module_width = _scaled(element.module_width, run)
+        element.module_width = min(_scaled(element.module_width, run),
+                                   symbology.largest_module(element.symbology))
         element.bar_height = _scaled(element.bar_height, stack)
         # Any other length a command carries in dots - a TLC39's
         # MicroPDF417 module and row height - goes the same way.
@@ -1249,7 +1250,9 @@ def _resize_barcode(element, run: int, stack: int) -> None:
         # dragged less.
         rows = len(payload) or 1
         columns = len(payload[0]) if payload else 1
-        element.module_width = max(1, round(min(run / columns, stack / rows)))
+        element.module_width = min(
+            max(1, round(min(run / columns, stack / rows))),
+            symbology.largest_module(element.symbology))
         return
     if kind == 'stacked':
         # Rows of modules each its own height in dots, so the two axes are

@@ -2692,6 +2692,9 @@ BARCODE_CONTROL_CHARACTERS = symbologies.CONTROL_CHARACTERS
 BARCODE_SERIES = symbologies.SERIES
 # An extra row that is a spin button rather than a choice
 BarcodeSpin = symbologies.Spin
+# Where the module width's row stops: for any of them, and for one symbology
+WIDEST_MODULE = symbologies.WIDEST_MODULE
+largest_module = symbologies.largest_module
 
 FRAME_COLOURS = (("Black", 'B'), ("White", 'W'))
 

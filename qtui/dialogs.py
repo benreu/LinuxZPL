@@ -49,11 +49,12 @@ from zplcore.model import (BARCODE_CHECK_DIGIT, BARCODE_CONTROL_CHARACTERS,
                            STORED_GRAPHIC_COMMANDS, STORED_GRAPHIC_DEVICES,
                            TEXT_BLOCK_JUSTIFICATIONS, TEXT_BLOCKS,
                            TEXT_DIRECTIONS, TEXT_JUSTIFICATIONS,
+                           WIDEST_MODULE,
                            BarcodeElement, CircleElement,
                            DiagonalLineElement, Document, EllipseElement,
                            FieldBlock, FrameElement, GraphicSymbolElement,
                            StoredGraphicElement, TextBlock, TextElement,
-                           graphic_symbol_choices)
+                           graphic_symbol_choices, largest_module)
 
 from .busy import BusyBar
 from .canvas import to_qimage
@@ -2006,7 +2007,7 @@ def barcode_form(element) -> EditorForm:
     height_label = form.labelForField(height_spin)
 
     module_spin = QSpinBox()
-    module_spin.setRange(1, 20)
+    module_spin.setRange(1, WIDEST_MODULE)
     module_spin.setValue(element.module_width)
     module_spin.setObjectName("module_width")
     form.addRow("Module Width:", module_spin)
@@ -2237,6 +2238,8 @@ def barcode_form(element) -> EditorForm:
             widget.setVisible(features['module_width'] is not None)
         if features['module_width'] is not None:
             module_label.setText(features['module_width'] + ":")
+            module_spin.setMaximum(
+                largest_module(symbology_combo.currentData()))
         # ...and no interpretation line, so neither the line nor its font.
         for widget in (text_combo, form.labelForField(text_combo)):
             widget.setVisible(bool(features['text']))

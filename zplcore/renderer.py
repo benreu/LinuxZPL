@@ -1147,6 +1147,9 @@ class ZPLRenderer:
             self.barcode_magnification = bc['magnification']
             self.barcode_ratio = bc['ratio']
             self.is_barcode_mode = True
+            if command == 'BQ':
+                self.module_width = parser.default_after_qr(
+                    bc, {})['module_width']
         elif command[0] == 'B':
             # Code 49 and Codablock - the symbologies this designer still
             # cannot draw. ^BY and every

@@ -1133,7 +1133,7 @@ def barcode_form(window, content, element) -> EditorForm:
     height_row, _height_label = make_row("Bar Height:", height_spin,
                                          tip='bar_height')
 
-    module_spin = make_spin(element.module_width, 1, 20)
+    module_spin = make_spin(element.module_width, 1, model.WIDEST_MODULE)
     module_spin.set_name("module_width")
     module_row, module_label = make_row("Module Width:", module_spin,
                                         tip='module_width')
@@ -1337,6 +1337,7 @@ def barcode_form(window, content, element) -> EditorForm:
         module_row.set_visible(features['module_width'] is not None)
         if features['module_width'] is not None:
             module_label.set_text(features['module_width'] + ":")
+            module_spin.set_range(1, model.largest_module(chosen))
         text_row.set_visible(bool(features['text']))
         # A MaxiCode has no orientation to set, and a message built
         # out of characters only the Insert buttons can write.

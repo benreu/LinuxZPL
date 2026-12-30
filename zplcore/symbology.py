@@ -492,6 +492,18 @@ def default_magnification(dpi: int) -> int:
     return 6
 
 
+# The most dots a module may be. A ZT410 draws a QR code's magnification and
+# an Aztec code's as 10 whenever they ask for more, which is where the manual
+# stops them too. It draws ^BX's and ^BY's as they are asked for, past the
+# manual's 10; theirs is only somewhere for an editor's row to stop.
+LARGEST_MODULE = {'qr': 10, 'aztec': 10}
+WIDEST_MODULE = 100
+
+
+def largest_module(symbology: str) -> int:
+    return LARGEST_MODULE.get(symbology, WIDEST_MODULE)
+
+
 # --- what the editors offer -------------------------------------------------
 
 # The choices both frontends offer for a barcode, as (label, value). Here

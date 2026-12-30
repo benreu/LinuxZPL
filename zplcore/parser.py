@@ -926,6 +926,12 @@ def parse_zpl(zpl_content: str, renderer=None) -> Tuple[Document, Optional[int]]
             field['barcode'] = _read_barcode(cmd, params, field['bar_height'],
                                              default_orientation,
                                              loaded_dpi or doc.dpi)
+            if cmd == '^BQ':
+                # Its magnification is ^BY's module width from here on - see
+                # default_after_qr.
+                default_barcode = default_after_qr(field['barcode'],
+                                                   default_barcode)
+                field['module_width'] = default_barcode['module_width']
         elif cmd.startswith('^B'):
             # Code 49 and the rest - a symbology this designer
             # cannot draw. Recorded so the field is dropped, because falling
@@ -1241,6 +1247,18 @@ def _read_barcode_default(params: str, current: dict) -> dict:
     number(1, 'ratio', float)
     number(2, 'height', int)
     return default
+
+
+def default_after_qr(barcode: dict, current: dict) -> dict:
+    """^BY's running defaults after a ^BQ.
+
+    A printer keeps a QR code's magnification as the module width, whether the
+    ^BQ gave it or left it out, so a ^BC with no ^BY of its own after a
+    ^BQN,2,6 has bars 6 dots wide, and 2 after a ^BY4 and a ^BQN,2. The ratio
+    and the height are left alone, and no other matrix command does it. The
+    manual does not say so; a ZT410 did it.
+    """
+    return dict(current, module_width=barcode['magnification'])
 
 
 def _read_print_quantity(params: str) -> tuple:
@@ -1561,6 +1579,9 @@ def _read_barcode(cmd: str, params: str, default_height=None,
             # everything else means the manual's default for this head.
             if symbology not in symbologies.SIZED_BY_HEIGHT:
                 magnification = symbologies.default_magnification(dpi)
+        if symbology in symbologies.LARGEST_MODULE:
+            magnification = min(magnification,
+                                symbologies.largest_module(symbology))
 
     # A ratio the command carries itself - ^BT's r1, 2.0 to 3.0 in tenths -
     # rather than ^BY's; None for every command that has none.

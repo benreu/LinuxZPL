@@ -29,7 +29,8 @@ from typing import Any, Callable, Optional, Sequence, Tuple
 from . import geometry
 from .model import (BarcodeElement, CircleElement, DiagonalLineElement,
                     EllipseElement, FrameElement, GraphicSymbolElement, ImageElement,
-                    TextElement, BARCODE_FEATURES, FRAME_COLOURS, ORIENTATIONS)
+                    TextElement, BARCODE_FEATURES, FRAME_COLOURS, ORIENTATIONS,
+                    largest_module)
 
 
 class _Mixed:
@@ -306,7 +307,8 @@ SHARED = (
                      and _features(element)['module_width'] is not None),
                  get=lambda element: element.module_width,
                  put=_put_settled('module_width'),
-                 limits=lambda element: (1, 20)),
+                 limits=lambda element: (
+                     1, largest_module(element.symbology))),
     Property('orientation', "Orientation:", CHOICE, applies=_turns,
              get=lambda element: element.orientation, put=_put_turn,
              choices=ORIENTATIONS),
