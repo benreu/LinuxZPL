@@ -20,8 +20,10 @@ command can't be added or removed without this file saying so.
   outside ASCII, such as `café\dir`, and in serial number (`^SN`) and clock
   (`^FC`) text. The design shows a `\`.
 - **A file with several labels opens as one.** Everything in all of them lands
-  on a single label, with no warning, and saving keeps it that way. Split such
-  a file before opening it.
+  on a single label, with one size and one number of copies, and saving writes
+  that label in place of the separate ones. A warning says so when the file
+  opens. To keep them separate, close it without saving and give each label a
+  file of its own.
 - **Other units are not converted.** After `^MU` (millimeters or inches),
   numbers are still read as dots, so the label opens at the wrong size. `^JM`,
   which can halve the resolution, is not applied either. Both are named when the

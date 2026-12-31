@@ -2884,6 +2884,23 @@ changes the printer's control characters. The ordinary unsupported list
 follows as usual, computed on the rewritten text, so it names what is really
 there.
 
+**A file of several labels is read onto one, and the user is told.** Every
+`^XA`…`^XZ` in the text lands on the same document. That is right for a format
+that only sets the printer up, such as the one ZebraDesigner writes ahead of
+each label, whose `^MN` and `^PR` belong to that label. It is wrong for two
+that each print: their fields end up on top of each other, one `^PW`, `^LL`
+and `^PQ` is kept between them, and a template stored with `^DF` comes back
+as one that recalls itself. Every command involved may be one the model
+holds, so the unsupported list has nothing to say about it. On load both
+frontends therefore count the formats that have something to print, store or
+recall (`parser.count_labels`), and above one they say how many labels were
+opened as one and that a save writes that one in their place
+(`workflow.warn_several_labels`). This comes after the encoding notice and
+ahead of the other two. A file with one such format says nothing, whatever
+set-up formats are around it. Pasting several labels puts all their elements
+on the current one and does not warn, since that label's own size and copies
+stay as they were.
+
 Before parsing, `^FXDESIGNER_NOPRINT` payloads are decoded and expanded back
 into the line stream in place, preceded by a marker, so hidden elements keep
 their z-order position.
@@ -4636,6 +4653,9 @@ rather than requirements:
   turns its `[` back into a `[`. A `^CI` changed part-way through a format,
   which a printer would honour from that field on, is written back as the
   first one, at the top.
+- **A file of several labels opens as one.** There is one document to a
+  window, so all of them are merged onto it and a save writes the merged
+  label. The user is warned as the file opens (§8.3).
 - **A file with no `^CI` and bytes that are not UTF-8 is assumed to be CP850.**
   That is the printer's own power-up reading of it, and the right one for a
   file whose accents were typed against `^CI0`; a CP1252 file that relied on
