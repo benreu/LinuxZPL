@@ -10,6 +10,7 @@ again, and ^B3 - the one command whose check digit comes before the height -
 was a special case in both.
 """
 
+from . import databar
 from . import micropdf417
 
 # Every symbology this designer draws, keyed the way BarcodeElement.symbology
@@ -239,9 +240,10 @@ PARAMETERS = {
     'rows': Param(int, 0),
     # ^BX f - the format ID, for the quality levels that are not drawn, and
     # ^BX g, the character that introduces an escape sequence in the field
-    # data. The manual's own default moved from a tilde to an underscore.
+    # data. The manual gives _ as its default, and before that ~, but a printer
+    # looks for no escapes at all unless the command names one.
     'format_id': Param(int, 6, choices=tuple(range(7))),
-    'escape_char': Param(None, '_'),
+    'escape_char': Param(None, ''),
     # ^BX a - 1 square, 2 rectangular.
     'aspect': Param(int, 1, choices=(1, 2)),
     # ^B7 s - how many error-correction codewords to generate. 0 detects
@@ -371,7 +373,7 @@ HEIGHT_UNIT = {
 # The symbologies whose h, left out, is ^BY's whole-symbol height divided by
 # however many rows the data needs - which is not known until the data has
 # been encoded, so the parser leaves it at zero for the element to resolve.
-HEIGHT_FROM_ROWS = frozenset(('pdf417',))
+HEIGHT_FROM_ROWS = frozenset(('pdf417', 'micropdf417'))
 
 # The symbologies drawn at the one size the printer fixes. The manual says
 # ^BY "has no effect on the UPS MaxiCode", and ^BD carries no height or
@@ -402,11 +404,44 @@ ROWS_IN_DOTS = frozenset(('pdf417', 'micropdf417'))
 # ignored."
 SERIES = frozenset(('pdf417', 'micropdf417'))
 
+# The turns, in degrees, at which a right justified ^FO names the last column
+# of dots of a symbol rather than the one after it, as a 203 dpi printer
+# placed them: at R alone for every symbology but these.
+RIGHT_EDGE_INSIDE = {'tlc39': (90, 270), 'aztec': (), 'databar': ()}
+
+# The symbologies whose ^FT names the last dot along the symbol as well as the
+# last one down it, where the point is at that end.
+END_NAMED = frozenset(('aztec', 'databar'))
+
 # The symbologies drawn as bars of differing height rather than differing
 # width. Every bar is narrow and every gap the same; what carries the data is
 # how tall each bar is and where it sits, so ^BY's ratio means nothing to
 # them and their own encoders return extents rather than widths.
 POSTAL = frozenset(('postal', 'planet'))
+
+# The UPC/EAN symbols whose guard bars reach down past the rest, and which of
+# their bars those are, counting from 0. A UPC-A's first and last digits are
+# among them.
+GUARD_BARS = {
+    'ean13': frozenset((0, 1, 14, 15, 28, 29)),
+    'ean8': frozenset((0, 1, 10, 11, 20, 21)),
+    'upca': frozenset((0, 1, 2, 3, 14, 15, 26, 27, 28, 29)),
+    'upce': frozenset((0, 1, 14, 15, 16))}
+
+# Where the digits under those stand, between the guard bars and outside them:
+# each run of them as (from, to, how it is placed, the point it is placed at),
+# the point in half modules from the first bar.
+GUARDED_DIGITS = {
+    'ean13': ((0, 1, 'start', -18), (1, 7, 'end', 91), (7, 13, 'start', 101)),
+    'ean8': ((0, 4, 'end', 63), (4, 8, 'start', 73)),
+    'upca': ((0, 1, 'start', -18), (1, 6, 'end', 91), (6, 11, 'start', 101),
+             (11, 12, 'start', 194)),
+    'upce': ((0, 1, 'start', -18), (1, 7, 'centre', 51), (7, 8, 'start', 106))}
+
+# The module width from which those digits print in font E, OCR-B, rather than
+# font A, by head resolution. The manual gives them for ^BU, and a 203 dpi
+# printer kept to its 3 for the whole family.
+OCR_MODULE = {203: 3, 300: 5, 600: 9}
 
 # Symbologies whose module width is ^BY's w rather than a magnification the
 # command carries itself - which is exactly those whose own command has no w
@@ -421,14 +456,14 @@ READS_BY = frozenset(key for key, command in COMMAND.items()
                      and key not in FIXED_SIZE)
 
 # Symbologies with no interpretation line at all - the matrix and stacked
-# codes, whose commands carry no f parameter. Everything else has one, on by
+# codes and ^BR's, whose commands carry no f parameter. Everything else has one, on by
 # default or not as flag_defaults says.
 NO_TEXT = frozenset(('qr', 'datamatrix', 'pdf417', 'micropdf417', 'tlc39',
-                     'aztec', 'maxicode'))
+                     'aztec', 'maxicode', 'databar'))
 
-# The height ^BF takes when neither its own h nor a ^BY gives one: the
-# manual's "value set by ^BY or 10 (if no ^BY value exists)". Every other
-# symbology falls back to the designer's own default instead.
+# The height ^BF divides among its rows when neither its own h nor a ^BY gives
+# one: the manual's "value set by ^BY or 10 (if no ^BY value exists)". Every
+# other symbology falls back to the designer's own default instead.
 UNSET_HEIGHT = {'micropdf417': 10}
 
 
@@ -447,7 +482,8 @@ PLACEHOLDER_MODULES = 95
 # ^BY's ratio only changes symbologies whose wide elements are drawn at it.
 # The manual is explicit that it "has no effect on fixed-ratio bar codes".
 USES_RATIO = frozenset(('code39', 'interleaved2of5', 'logmars', 'codabar',
-                        'code11', 'industrial2of5', 'standard2of5'))
+                        'code11', 'industrial2of5', 'standard2of5', 'msi',
+                        'plessey'))
 
 
 def default_magnification(dpi: int) -> int:
@@ -460,6 +496,18 @@ def default_magnification(dpi: int) -> int:
     if dpi < 600:
         return 3
     return 6
+
+
+# The most dots a module may be. A ZT410 draws a QR code's magnification, an
+# Aztec code's and ^BR's as 10 whenever they ask for more, which is where the manual
+# stops them too. It draws ^BX's and ^BY's as they are asked for, past the
+# manual's 10; theirs is only somewhere for an editor's row to stop.
+LARGEST_MODULE = {'qr': 10, 'aztec': 10, 'databar': 10}
+WIDEST_MODULE = 100
+
+
+def largest_module(symbology: str) -> int:
+    return LARGEST_MODULE.get(symbology, WIDEST_MODULE)
 
 
 # --- what the editors offer -------------------------------------------------
@@ -486,10 +534,11 @@ class Spin:
 
 def _features(mode=False, ratio=False, check_digit=None, height=(1, 32000),
               module_width="Module Width", text=True, orientation=True,
-              control_chars=False):
+              control_chars=False, text_font=False):
     return {'mode': mode, 'ratio': ratio, 'check_digit': check_digit,
             'height': height, 'module_width': module_width, 'text': text,
-            'orientation': orientation, 'control_chars': control_chars}
+            'orientation': orientation, 'control_chars': control_chars,
+            'text_font': text_font}
 
 
 # Which of the dialog's own rows apply to a given symbology, and what to call
@@ -500,10 +549,12 @@ def _features(mode=False, ratio=False, check_digit=None, height=(1, 32000),
 # label (a matrix code calls it magnification) or None; `text` is False for a
 # symbology with no interpretation line and 'always' for one whose command
 # cannot switch it off; `orientation` is False for a command that cannot be
-# turned; and `control_chars` offers the buttons that write GS, RS and EOT
-# into the value, for a symbology whose data is built out of them.
+# turned; `control_chars` offers the buttons that write GS, RS and EOT into
+# the value, for a symbology whose data is built out of them; and `text_font`
+# is whether an ^A sets the line's font, which it does for Code 128 alone.
 BARCODE_FEATURES = {
-    'code128':          _features(mode=True, check_digit="UCC Check Digit"),
+    'code128':          _features(mode=True, check_digit="UCC Check Digit",
+                                  text_font=True),
     'code39':           _features(ratio=True, check_digit="Mod-43 Check Digit"),
     'ean13':            _features(),
     'interleaved2of5':  _features(ratio=True, check_digit="Mod-10 Check Digit"),
@@ -516,13 +567,14 @@ BARCODE_FEATURES = {
     'code93':           _features(check_digit="Print Check Characters"),
     'codabar':          _features(ratio=True),
     'code11':           _features(ratio=True),
-    'msi':              _features(),
-    'plessey':          _features(check_digit="Print Check Digits"),
+    'msi':              _features(ratio=True),
+    'plessey':          _features(ratio=True, check_digit="Print Check Digits"),
     'industrial2of5':   _features(ratio=True),
     'standard2of5':     _features(ratio=True),
     # LOGMARS has no f parameter at all: the line always prints.
     'logmars':          _features(ratio=True, text='always'),
-    'databar':          _features(),
+    # Every type takes ^BR's magnification, and two its height (features())
+    'databar':          _features(module_width="Magnification", text=False),
     'postal':           _features(),
     'planet':           _features(),
     'datamatrix':       _features(height=None, module_width="Module Size",
@@ -538,11 +590,22 @@ BARCODE_FEATURES = {
     'tlc39':            _features(ratio=True, height=(1, 9999), text=False),
     'aztec':            _features(height=None, module_width="Magnification",
                                   text=False),
+    # ^BQ takes an orientation, and a printer moves the code by it and draws it
+    # upright all the same (geometry.named_offset).
     'qr':               _features(height=None, module_width="Magnification",
-                                  text=False),
+                                  text=False, orientation=False),
     'maxicode':         _features(height=None, module_width=None, text=False,
                                   orientation=False, control_chars=True),
 }
+
+def features(symbology: str, databar_type=None) -> dict:
+    """BARCODE_FEATURES for one barcode: a GS1 DataBar whose type the printer
+    gives a height has no height to offer."""
+    found = BARCODE_FEATURES[symbology]
+    if symbology == 'databar' and databar.height_is_fixed(databar_type):
+        found = dict(found, height=None)
+    return found
+
 
 # The rows a symbology adds to the dialog for its own parameters, as
 # (attribute, label, choices), where choices is a tuple of (label, value), or

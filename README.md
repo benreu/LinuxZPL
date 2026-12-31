@@ -97,10 +97,9 @@ disagree.
 - fontconfig (`fc-list`) finds installed fonts when present; if it's missing or
   finds nothing, LinuxZPL falls back to scanning the usual font directories
   itself - Settings → Local Fonts… shows which is in effect
-- optional: `apt install fonts-urw-base35`, whose Nimbus Sans Narrow Bold stands
-  in for the printer's resident font 0, so text in it is drawn and measured
-  within a few percent of what prints; without it, font 0 is estimated at
-  `font_width` dots a character, two to four times too wide
+- optional: `apt install fonts-urw-base35`, whose Nimbus Sans Narrow Bold has
+  letters shaped like the printer's resident font 0; without it, font 0 is
+  drawn in DejaVu Sans. Its text is as wide as it prints either way
 - optional: `apt install poppler-utils`, whose `pdftoppm` and `pdfinfo` draw a
   PDF page as an image; without it + Image and Replace Image say so when given
   a PDF, and JPEG and PNG work as before. A program that uses LinuxZPL as a
@@ -137,6 +136,21 @@ install -Dm644 help/linuxzpl.1 ~/.local/share/man/man1/linuxzpl.1
 
 `man` looks there when `~/.local/bin` is on your `PATH`, as most distributions
 arrange.
+
+### Desktop icon
+
+Both frontends set the window icon when launched directly. To add LinuxZPL
+to your applications menu and let the desktop match running windows to a
+pinned launcher, run this from the unpacked folder with the Python you use
+to start LinuxZPL:
+
+```bash
+python3 install_desktop.py
+```
+
+This installs a launcher and icons under `$XDG_DATA_HOME` (normally
+`~/.local/share`) for your account. Run it again if you move the folder
+or change Python environments.
 
 ### Help
 
@@ -416,6 +430,8 @@ zplcore/    no GUI toolkit, runs headless
   tips.py        what each hard-to-grasp row means, in the words its
                  tooltip shows in either frontend
   textraster.py  the text raster both canvases blit
+  font0.py       how wide the printer's own font 0 prints each character, and
+                 the sizes fonts P to V have of it
   graphic_symbols.py  the ^GS symbols, drawn, since there is no file for
                  the printer's GS font
   workflow.py    the decisions that decide whether a label prints correctly
@@ -458,7 +474,9 @@ checks on a PDF engine of your own ([POPPLER_UTILS.md](POPPLER_UTILS.md)).
 
 ## ZPL Commands Supported
 
-Read when loading a file and written when saving:
+[ZPL_SUPPORT.md](ZPL_SUPPORT.md) lists every command, how far each is supported,
+and where the design can differ from the print. The main ones, read when loading
+a file and written when saving:
 
 - `^XA` / `^XZ` - Start / end format
 - `^FO` - Set field origin (position)
@@ -560,8 +578,8 @@ Recorded in `FUNCTIONAL_SPEC.md` section 18 as decisions rather than oversights:
   against its own character set or length - except UPC-E, whose zero
   suppression is a table, so a number it cannot shorten draws nothing rather
   than a readable barcode for a different product code.
-- A `^TB` text block's line spacing is what font 0 printed at 30 dots, taken
-  to hold for every font and size.
+- A `^TB` text block's lines are up to a tenth closer together than they print
+  in some magnified bitmap fonts.
 - Rescaling between resolutions cannot be exact for barcodes: a module is a
   whole number of dots, so 2 becomes 3 going from 203 to 300 dpi. Positions and
   heights scale exactly. A MaxiCode is not scaled at all: it is re-drawn at the

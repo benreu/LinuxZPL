@@ -59,10 +59,13 @@ TIPS = {
         "Which way the characters run: left to right, stacked top to bottom, "
         "or right to left (^FP). Greyed out while Wrap is ticked, because a "
         "block keeps the direction it has.",
-    'char_gap': "Extra space between characters, in dots (^FP).",
+    'char_gap':
+        "Extra space between characters, in dots, but not after a space (^FP).",
     'font':
         "A TrueType font from this computer, uploaded to the printer when "
-        "the label prints. Clear goes back to the label's default.",
+        "the label prints. Clear goes back to the label's default. One that "
+        "is not installed here is measured and drawn in another font, so its "
+        "width is approximate.",
     'wrap':
         "Breaks the text into lines to fit a width. Typing a line break in "
         "the text ticks this for you.",
@@ -89,7 +92,9 @@ TIPS = {
         "Which edge the lines line up on. A text block takes this from the "
         "field itself, so Right also anchors the field at its right edge, "
         "and it grows to the left.",
-    'indent': "Indent for every line after the first, in dots: a hanging indent (^FB).",
+    'indent':
+        "Indent for the lines the text wraps onto, in dots: a hanging indent. "
+        "The first line and one after a line break have none (^FB).",
 
     # --- a time field
     'clock_text':
@@ -108,7 +113,8 @@ TIPS = {
     'serial_increment': "Added on each label. Negative counts down.",
     'serial_leading_zero':
         "Pads the counter with zeros to keep its width: counting down from "
-        "100 gives 099, not 99.",
+        "100 gives 099, not 99. Unticked, zeros at the front of the start "
+        "value print as spaces.",
     'serial_format':
         "Ticked, the printer counts this on by itself for each label (^SN). "
         "Untick to print the start value every time.",
@@ -167,7 +173,7 @@ TIPS = {
     # --- a barcode
     'bar_height':
         "The bars' height in dots. For PDF417 and MicroPDF417, the height of "
-        "each row.",
+        "each row. A GS1 DataBar's goes to a whole number of modules.",
     'module_width':
         "The size of the barcode's smallest part in dots: a narrow bar, or "
         "one square of a matrix code. Bigger scans more easily (^BY).",
@@ -179,10 +185,12 @@ TIPS = {
         "them, or not at all.",
     'mode':
         "How the data becomes Code 128. None uses the subset switches you "
-        "write (>: >; >5). Automatic chooses them, packing four or more "
-        "digits in pairs. UCC case takes 19 digits for a shipping case code. "
-        "UCC/EAN reads GS1 application identifiers in parentheses, which "
-        "print but aren't encoded.",
+        "write (>: >; >5), and >= for a ~ and >< for a ^. Automatic chooses "
+        "them, packing four or more digits in pairs, and needs \\\\ for a "
+        "backslash. UCC case takes 19 digits for a shipping case code "
+        "and adds the check digit. UCC/EAN reads GS1 application identifiers "
+        "in parentheses, which print but aren't encoded, and sizes the "
+        "readable line to fill the bars.",
     'insert':
         "Control characters a UPS MaxiCode message is built from, which a "
         "keyboard can't type. Each goes in at the cursor as a ^FH escape.",
@@ -438,8 +446,9 @@ PARAMETERS = {
 # Code 39's and a UPC's are three different things under one row.
 CHECK_DIGIT = {
     "UCC Check Digit":
-        "Adds a mod 10 check digit to the data, as UCC/EAN shipping labels "
-        "need. The symbol's own mod 103 check character is always there.",
+        "Adds a mod 10 check digit where Mode is None and the data leaves an "
+        "odd digit in subset C (>;). It does nothing anywhere else: UCC case "
+        "and UCC/EAN work out their own.",
     "Mod-43 Check Digit":
         "Adds a mod 43 check digit to the data. Use it only if the scanner "
         "or the standard you're labelling for expects one.",

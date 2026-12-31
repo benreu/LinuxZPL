@@ -319,9 +319,9 @@ def _text_format_rows(window, editor, content, element, show_text=None):
     styled the same way a plain one is. The caller adds its own text row,
     size and orientation first, sets the element's text, then calls
     `apply()`, which reads these fields back onto the element.
-    `text_block_chosen()` says whether a ^TB is ticked, because the caller
-    must know before it sets the text: a ^TB has no line break to write a
-    typed one as. `sync()` must be called once the editor is shown, since
+    `chosen_kind()` says which block is ticked, because the caller must
+    know before it sets the text, which each writes in its own way
+    (textraster.typed_data). `sync()` must be called once the editor is shown, since
     its show_all() would otherwise re-show every row this hid.
     """
     def make_row(lbl_text, widget, tip=None):
@@ -345,7 +345,9 @@ def _text_format_rows(window, editor, content, element, show_text=None):
     make_row("Reverse:", fr_check, tip='reverse_print')
 
     # Font chooser (installed families only)
-    selected_font = [element.font_path, element.font_family]
+    # The name is the label's own, for a font that is not installed here
+    selected_font = [element.font_path, element.font_family,
+                     element.printer_font_name]
 
     font_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     font_lbl = Gtk.Label(label="Font:")
@@ -354,13 +356,8 @@ def _text_format_rows(window, editor, content, element, show_text=None):
     font_row.pack_start(font_lbl, False, False, 0)
 
     def _font_display():
-        if selected_font[1]:
-            mapped = zpl_fonts.mapped_name_for_file(selected_font[0])
-            if mapped:
-                return f"{selected_font[1]} ({mapped})"
-            return selected_font[1]
-        canvas_family = window.design_canvas.font_family
-        return f"Default ({canvas_family})" if canvas_family else "Default"
+        return zpl_fonts.font_row_text(*selected_font,
+                                       window.design_canvas.font_family)
 
     font_name_lbl = Gtk.Label(label=_font_display())
     font_name_lbl.set_halign(Gtk.Align.START)
@@ -415,7 +412,7 @@ def _text_format_rows(window, editor, content, element, show_text=None):
         editor.changed()
 
     def on_font_clear(btn):
-        selected_font[0], selected_font[1] = None, None
+        selected_font[:] = None, None, None
         font_name_lbl.set_text(_font_display())
         editor.changed()
 
@@ -516,9 +513,13 @@ def _text_format_rows(window, editor, content, element, show_text=None):
     wrap_check.connect("toggled", on_wrap_toggled)
     kind_combo.connect("changed", on_wrap_toggled)
 
+    def chosen_kind():
+        """'FB' or 'TB', or None for text that is not to be wrapped"""
+        return (kind_codes[kind_combo.get_active()]
+                if wrap_check.get_active() else None)
+
     def text_block_chosen():
-        return (wrap_check.get_active()
-                and kind_codes[kind_combo.get_active()] == 'TB')
+        return chosen_kind() == 'TB'
 
     def show_block(new_block):
         """Tick Wrap and show a field block the element was just given."""
@@ -563,7 +564,8 @@ def _text_format_rows(window, editor, content, element, show_text=None):
             # Unticked. A forced break left behind would print as the
             # two characters it is written with, so the lines are
             # joined rather than abandoned to the printer.
-            element.text = textraster.join_lines(element.text)
+            element.text = textraster.join_lines(element.text,
+                                                 element.block)
             element.block = None
             if show_text is not None:
                 with editor.muted():
@@ -573,13 +575,14 @@ def _text_format_rows(window, editor, content, element, show_text=None):
             # still needs one, for the same reason. Sized to the
             # longest line, so nothing moves.
             element.block = element.default_block(
-                document.font_path, document.dpi)
+                document.font_path, document.dpi, FieldBlock(1))
             show_block(element.block)
 
         window.design_canvas.sync_text_width(element)
 
-        new_path, new_family = selected_font
-        if new_path != element.font_path:
+        new_path, new_family, named = selected_font
+        if new_path != element.font_path or (
+                not new_path and named != element.printer_font_name):
             if new_path:
                 # The font is only recorded here; it is uploaded at print
                 # time, so choosing a font never blocks on the network.
@@ -615,7 +618,7 @@ def _text_format_rows(window, editor, content, element, show_text=None):
         if isinstance(element.block, FieldBlock):
             show_block(element.block)
 
-    return SimpleNamespace(text_block_chosen=text_block_chosen,
+    return SimpleNamespace(chosen_kind=chosen_kind,
                            apply=apply,
                            shrink_typed=shrink_typed,
                            sync=lambda: on_wrap_toggled(wrap_check))
@@ -840,7 +843,7 @@ def serial_form(window, content, element) -> EditorForm:
         _make_row(content, label_text, widget, tip=tip)
 
     text_entry = Gtk.Entry()
-    text_entry.set_text(element.text)
+    text_entry.set_text(element.own_data())
     text_entry.set_name("serial_start")
     make_row("Start Value:", text_entry, tip='serial_start')
 
@@ -881,8 +884,9 @@ def serial_form(window, content, element) -> EditorForm:
         # Where the block was, which narrowing it keeps the text at
         before = window.design_canvas.document.block_place(element)
         apply_name(element)
-        old_text = element.text
-        element.text = text_entry.get_text()
+        literal, old_text = element.text, element.own_data()
+        element.set_own_data(text_entry.get_text())
+        element.text = element.own_data()
         sizes.apply()
         element.orientation = orientation_codes[
             orientation_combo.get_active()]
@@ -902,6 +906,11 @@ def serial_form(window, content, element) -> EditorForm:
         # will draw, and that is the wrapped marker for as long
         # as this stays a serial field.
         fmt.shrink_typed(old_text, height_spin, width_spin)
+        if element.serial_increment is not None and (
+                not literal or element.text == old_text):
+            # A file may have the number in its ^SN alone, or other data in
+            # the ^FD, which prints nothing: that stays as it is spelled
+            element.text = literal
         window.design_canvas.document.sync_text_width(element)
         # Narrowed to the text, or widened back up to the Wrap Width
         window.design_canvas.document.hug_block(element, before)
@@ -1018,13 +1027,12 @@ def text_form(window, content, element) -> EditorForm:
 
     # Text input. Multi-line, because ZPL's forced break is two
     # characters a user should never have to spell: Enter here becomes
-    # \& on the way out.
+    # \& on the way out, and in a ^FB a \ two of them.
     text_view = Gtk.TextView()
     text_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-    # A ^TB breaks no line at \&, so its data is shown as it is
+    # A ^TB does neither, so its data is shown as it is
     text_view.get_buffer().set_text(
-        element.text if isinstance(element.block, TextBlock)
-        else textraster.to_editor(element.text))
+        textraster.to_editor(element.text, element.block))
     text_scroll = Gtk.ScrolledWindow()
     text_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
     text_scroll.set_shadow_type(Gtk.ShadowType.IN)
@@ -1043,7 +1051,8 @@ def text_form(window, content, element) -> EditorForm:
 
     fmt = _text_format_rows(window, editor, content, element,
                             show_text=lambda: text_view.get_buffer().set_text(
-                                textraster.to_editor(element.text)))
+                                textraster.to_editor(element.text,
+                                                     element.block)))
 
     apply_name = _make_name_row(content, element)
 
@@ -1053,13 +1062,10 @@ def text_form(window, content, element) -> EditorForm:
         apply_name(element)
         old_text = element.text
         buffer = text_view.get_buffer()
-        # A ^TB has no line break to write a typed one as, so it
-        # is a space
-        element.text = (textraster.from_editor_unbroken
-                        if fmt.text_block_chosen()
-                        else textraster.from_editor)(
+        element.text = textraster.typed_data(
             buffer.get_text(buffer.get_start_iter(),
-                            buffer.get_end_iter(), False))
+                            buffer.get_end_iter(), False),
+            element, fmt.chosen_kind())
         sizes.apply()
         element.orientation = orientation_codes[
             orientation_combo.get_active()]
@@ -1096,7 +1102,7 @@ def barcode_form(window, content, element) -> EditorForm:
     make_row("Symbology:", symbology_combo)
 
     value_entry = Gtk.Entry()
-    value_entry.set_text(element.barcode_value)
+    value_entry.set_text(element.own_data())
     make_row("Barcode Value:", value_entry)
 
     # The control characters a MaxiCode's message is built out of,
@@ -1135,7 +1141,7 @@ def barcode_form(window, content, element) -> EditorForm:
     height_row, _height_label = make_row("Bar Height:", height_spin,
                                          tip='bar_height')
 
-    module_spin = make_spin(element.module_width, 1, 20)
+    module_spin = make_spin(element.module_width, 1, model.WIDEST_MODULE)
     module_spin.set_name("module_width")
     module_row, module_label = make_row("Module Width:", module_spin,
                                         tip='module_width')
@@ -1199,6 +1205,15 @@ def barcode_form(window, content, element) -> EditorForm:
 
     fill_extra_rows(element.symbology)
 
+    def extra_value(attribute):
+        """What a row holds now, or None before it has choices."""
+        extra = extra_rows[attribute]
+        if not isinstance(extra.widget, Gtk.ComboBoxText):
+            return int(extra.widget.get_value())
+        if extra.codes is None or extra.widget.get_active() < 0:
+            return None
+        return extra.codes[extra.widget.get_active()]
+
     ratio_spin = _make_ratio_spin(element.ratio, 2.0, 3.0)
     ratio_spin.set_name("ratio")
     ratio_row, _ratio_label = make_row("Ratio:", ratio_spin, tip='ratio')
@@ -1217,7 +1232,9 @@ def barcode_form(window, content, element) -> EditorForm:
     text_row, _text_label = make_row("Value Text:", text_combo,
                                      tip='value_text')
 
-    font_spin = make_spin(int((element.font or element.DEFAULT_FONT)[1]), 6, 200)
+    font_spin = make_spin(int(element.text_font()[1]), 6, 200)
+    font_spin.set_name("text_height")
+    asked = {'height': int(font_spin.get_value())}
     text_height_row, _font_label = make_row("Text Height:", font_spin)
 
     check_combo, check_codes = make_combo(model.BARCODE_CHECK_DIGIT,
@@ -1331,32 +1348,46 @@ def barcode_form(window, content, element) -> EditorForm:
         # A matrix symbology's size is its own grid, so it has no bar
         # height to offer and its module width is a magnification of
         # that grid - and no interpretation line either.
-        height_row.set_visible(features['height'] is not None)
-        if features['height'] is not None:
-            height_spin.set_range(*features['height'])
         module_row.set_visible(features['module_width'] is not None)
         if features['module_width'] is not None:
             module_label.set_text(features['module_width'] + ":")
+            module_spin.set_range(1, model.largest_module(chosen))
         text_row.set_visible(bool(features['text']))
         # A MaxiCode has no orientation to set, and a message built
         # out of characters only the Insert buttons can write.
         orientation_row.set_visible(features['orientation'])
         control_row.set_visible(features['control_chars'])
         positions_row.set_visible(chosen in model.BARCODE_SERIES)
-        text_height_row.set_visible(bool(features['text']))
+        # The printer sets every line but a Code 128's in a font of its own.
+        text_height_row.set_visible(features['text_font'])
         wanted = [attribute for attribute, _l, _c
                   in model.BARCODE_PARAMETERS.get(chosen, ())]
         for attribute, extra in extra_rows.items():
             extra.row.set_visible(attribute in wanted)
         fill_extra_rows(chosen)
+        show_height_row()
         # Rows came and went: the window around them takes their new size
         editor.fit()
 
+    def show_height_row():
+        """Some types of GS1 DataBar have a height, and some are given one."""
+        height = model.barcode_features(
+            symbology_codes[symbology_combo.get_active()],
+            extra_value('databar_type'))['height']
+        height_row.set_visible(height is not None)
+        if height is not None:
+            height_spin.set_range(*height)
+
+    def on_type_changed(_combo):
+        show_height_row()
+        editor.fit()
+
     symbology_combo.connect('changed', on_symbology_changed)
+    extra_rows['databar_type'].widget.connect('changed', on_type_changed)
 
     def apply():
         element.symbology = symbology_codes[symbology_combo.get_active()]
-        element.barcode_value = value_entry.get_text()
+        element.set_own_data(value_entry.get_text())
         element.hex_indicator = pending['indicator']
         element.bar_height = int(height_spin.get_value())
         element.module_width = int(module_spin.get_value())
@@ -1368,10 +1399,7 @@ def barcode_form(window, content, element) -> EditorForm:
         # visible widgets at all.
         for attribute, _l, _c in model.BARCODE_PARAMETERS.get(
                 element.symbology, ()):
-            extra = extra_rows[attribute]
-            setattr(element, attribute,
-                    int(extra.widget.get_value()) if extra.codes is None
-                    else extra.codes[extra.widget.get_active()])
+            setattr(element, attribute, extra_value(attribute))
         apply_field_number(element)
         apply_name(element)
         element.check_digit = check_codes[check_combo.get_active()]
@@ -1380,13 +1408,18 @@ def barcode_form(window, content, element) -> EditorForm:
         element.set_series_positions(
             position_rows()
             if element.symbology in model.BARCODE_SERIES else [])
-        if element.show_text:
-            # With the line switched on, name the font it prints in
-            # rather than leaving it to whatever the printer has
-            # selected.
+        size = int(font_spin.get_value())
+        if element.takes_font() and size != asked['height']:
+            # Only a height asked for names a font. One the label gave
+            # no ^A prints in the printer's own, which an edit of
+            # anything else has no business changing.
             code = (element.font or element.DEFAULT_FONT)[0]
-            size = int(font_spin.get_value())
             element.font = (code, size, size)
+        # The printer's own font goes by the module width, so the row
+        # keeps up with an edit of that
+        with editor.muted():
+            font_spin.set_value(int(element.text_font()[1]))
+        asked['height'] = int(font_spin.get_value())
         element.sync_box()
 
     # _open_editor's own show_all() would otherwise re-show every row

@@ -8,7 +8,10 @@ than repeating them.
 
 from . import ean13
 
-_GUARD = "01011"      # space, bar, space, bar - the last one wide
+# Bar, space, bar - the last one wide. The narrow space the standard has ahead
+# of it is the gap from the main symbol, which a printer leaves out: it puts
+# this bar on the ^FO.
+_GUARD = "1011"
 _SEPARATOR = "01"      # space, bar - between every pair of digits
 
 # Two digits: the value they spell, mod 4, picks the parity pattern.
@@ -18,15 +21,12 @@ _FIVE_DIGIT_PARITY = ("GGLLL", "GLGLL", "GLLGL", "GLLLG", "LGGLL",
                       "LLGGL", "LLLGG", "LGLGL", "LGLLG", "LLGLG")
 
 
-def _target_length(data: str) -> int:
-    """Two digits unless there are more than that to fit, then five."""
-    digits = ''.join(ch for ch in data if ch.isdigit())
-    return 2 if len(digits) <= 2 else 5
-
-
 def normalize(data: str) -> str:
-    """`data`'s digits, fit to whichever extension length they call for."""
-    return ean13.fit(data, _target_length(data))
+    """The digits an extension carries: two, or five when there are more than
+    two of them, padded with zeros on the left. Of more than five a printer
+    takes the first five."""
+    digits = ean13.digits(data)
+    return digits[:5].rjust(2 if len(digits) <= 2 else 5, '0')
 
 
 def _parity(full: str) -> str:

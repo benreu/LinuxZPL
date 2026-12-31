@@ -31,8 +31,9 @@ SHORT = 0.6
 # The Intelligent Mail barcode's four states, as the extent of each: a full
 # bar, an ascender that stops short of the baseline, a descender that starts
 # below the top, and a tracker that is only the middle third.
-_STATES = {'F': (0.0, 1.0), 'A': (0.0, 2 / 3), 'D': (1 / 3, 1.0),
-           'T': (1 / 3, 2 / 3)}
+_THIRD, _TWO_THIRDS = 1 / 3, 2 / 3
+_STATES = {'F': (0.0, 1.0), 'A': (0.0, _TWO_THIRDS), 'D': (_THIRD, 1.0),
+           'T': (_THIRD, _TWO_THIRDS)}
 
 # ^BZ's t: which postal code. 2 is reserved and draws nothing, which is what
 # the manual leaves it to mean.
@@ -40,11 +41,44 @@ TYPES = {'0': 'postnet', '1': 'planet', '3': 'intelligent_mail'}
 DEFAULT_TYPE = '0'
 
 
+# A ZIP code, a ZIP+4 and a delivery point
+ZIP_LENGTHS = (5, 9, 11)
+
+
+def pitch(module: int) -> int:
+    """Dots from one bar to the next: two and a half modules, rounded down. The
+    bars are one module wide. ^BY's ratio changes neither, though the manual
+    gives ^BZ one."""
+    return max(1, module) * 5 // 2
+
+
+def bar_span(extent: tuple, height: int) -> tuple:
+    """(top, height) in dots of a bar `extent` of a symbol `height` dots tall.
+
+    Rounded as a 203 dpi printer rounded them at 36 heights from 5 to 83: two
+    dots of short bar for every whole five of height, and the thirds an
+    Intelligent Mail bar stops at counted in from either edge, rounded down.
+    """
+    top, bottom = extent
+    third = height // 3
+    first = {SHORT: height - 2 * (height // 5), _THIRD: third}.get(top, 0)
+    last = height - third if bottom == _TWO_THIRDS else height
+    return min(first, height - 1), max(1, last - first)
+
+
 def check_digit(digits: str) -> str:
     """The postal check digit: whatever brings the digit sum to a multiple
     of ten. Shared by POSTNET and PLANET."""
     total = sum(int(char) for char in digits)
     return str((10 - total % 10) % 10)
+
+
+def _checked(digits: str) -> str:
+    """The digits a POSTNET's or a PLANET's check digit is for: all of them,
+    unless there is one more than a ZIP code has. A printer takes that one for
+    the check digit and leaves it out of its own sum and of the line of text -
+    though not of the bars, which then have two."""
+    return digits[:-1] if len(digits) - 1 in ZIP_LENGTHS else digits
 
 
 def normalize(data: str, kind: str = 'postnet') -> str:
@@ -58,7 +92,33 @@ def normalize(data: str, kind: str = 'postnet') -> str:
     digits = ''.join(char for char in data if char.isdigit())
     if kind == 'intelligent_mail':
         return digits
-    return digits + check_digit(digits)
+    return digits + check_digit(_checked(digits))
+
+
+def printed(data: str, kind: str = 'postnet') -> str:
+    """The digits as a printer writes them under the bars: a POSTNET's and a
+    PLANET's without the check digit, and an Intelligent Mail barcode's in the
+    groups they are read in - barcode identifier, service, mailer and serial
+    number, then the ZIP code's. A mailer whose number starts with a 9 has nine
+    digits of it and six of serial number, and any other six and nine."""
+    digits = ''.join(char for char in data if char.isdigit())
+    if kind != 'intelligent_mail' or not digits:
+        return _checked(digits)
+    tracking, routing = _fitted(digits)
+    mailer = 14 if tracking[5] == '9' else 11
+    groups = [tracking[:2], tracking[2:5], tracking[5:mailer],
+              tracking[mailer:], routing[:5], routing[5:9], routing[9:]]
+    return ' '.join(group for group in groups if group)
+
+
+def _fitted(digits: str) -> tuple:
+    """An Intelligent Mail barcode's digits as its twenty of tracking and
+    none, five, nine or eleven of routing."""
+    tracking = digits[:20].rjust(20, '0')
+    routing = digits[20:]
+    if len(routing) not in (0, 5, 9, 11):
+        routing = routing[:11] if len(routing) > 11 else ''
+    return tracking, routing
 
 
 def encode(data: str, kind: str = 'postnet') -> list:
@@ -90,9 +150,6 @@ def _intelligent_mail(digits: str) -> list:
     """
     from reportlab.graphics.barcode.usps4s import USPS_4State
 
-    tracking = digits[:20].rjust(20, '0')
-    routing = digits[20:]
-    if len(routing) not in (0, 5, 9, 11):
-        routing = routing[:11] if len(routing) > 11 else ''
+    tracking, routing = _fitted(digits)
     return [_STATES[state]
             for state in USPS_4State(tracking, routing).barcodes]

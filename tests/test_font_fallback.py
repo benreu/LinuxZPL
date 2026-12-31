@@ -226,9 +226,10 @@ else:
          "(skipped - no DejaVuSans-Bold.ttf on this system)", True)
 
 
-# --- font 0's stand-in: fc-list's OpenType file, else the scan's ------------
-# fc-match offers the package's Type 1 file first; only the OpenType one was
-# measured against the printer. Neither needs a real font here - only a path.
+# --- the face font 0 is drawn in: fc-list's OpenType file, else the scan's,
+# --- else DejaVu Sans -------------------------------------------------------
+# fc-match offers the package's Type 1 file first; only the OpenType one's
+# capitals were measured. Neither needs a real font here - only a path.
 
 asked = []
 def _fake_fc_list_standin(args, **kw):
@@ -242,7 +243,8 @@ zpl_fonts._resident_cache.clear()
 subprocess.run = _fake_fc_list_standin
 try:
     found = zpl_fonts.resident_face('0')
-    other = [zpl_fonts.resident_face(code) for code in 'AFP@']
+    fixed = [zpl_fonts.resident_face(code) for code in 'PV']
+    other = [zpl_fonts.resident_face(code) for code in 'AF@']
 finally:
     subprocess.run = _real_run
 check("fc-list: font 0's stand-in is the OpenType file, not the Type 1",
@@ -250,8 +252,10 @@ check("fc-list: font 0's stand-in is the OpenType file, not the Type 1",
 check("fc-list: and it is asked for the OpenType face by name and style",
       len(asked) == 1 and 'Nimbus Sans Narrow:style=Bold:fontformat=CFF'
       in asked[0], asked)
+check("fonts P to V, which are font 0's letters, have the same one",
+      fixed == [found] * 2, fixed)
 check("no other font has a stand-in, and none is looked for",
-      other == [None] * 4 and len(asked) == 1, (other, asked))
+      other == [None] * 3 and len(asked) == 1, (other, asked))
 
 def _fake_fc_list_type1_only(args, **kw):
     class Result:
@@ -279,8 +283,10 @@ try:
 
     _real_dirs = zpl_fonts.FALLBACK_FONT_DIRS
     _real_root = zpl_fonts.FALLBACK_BUNDLED_ROOT
+    _real_family = zpl_fonts.file_for_family
     zpl_fonts.FALLBACK_BUNDLED_ROOT = str(Path(tmp) / "opt-empty")
     subprocess.run = _no_fc_list
+    zpl_fonts.file_for_family = lambda family: None
     try:
         zpl_fonts.FALLBACK_FONT_DIRS = (str(fonts_dir),)
         zpl_fonts._resident_cache.clear()
@@ -288,16 +294,26 @@ try:
         zpl_fonts.FALLBACK_FONT_DIRS = (str(fonts_dir / "type1"),)
         zpl_fonts._resident_cache.clear()
         missing = zpl_fonts.resident_face('0')
+        zpl_fonts.file_for_family = {
+            'DejaVu Sans': '/elsewhere/DejaVuSans.ttf'}.get
+        zpl_fonts._resident_cache.clear()
+        dejavu = zpl_fonts.resident_face('0')
     finally:
         subprocess.run = _real_run
+        zpl_fonts.file_for_family = _real_family
         zpl_fonts.FALLBACK_FONT_DIRS = _real_dirs
         zpl_fonts.FALLBACK_BUNDLED_ROOT = _real_root
         zpl_fonts._resident_cache.clear()
 
     check("fc-list failing: the scan finds the stand-in by its file name",
           scanned == str(standin), scanned)
-    check("fc-list failing: with only the Type 1 file, there is no stand-in",
+    check("with only the Type 1 file and no DejaVu Sans, there is none",
           missing is None, missing)
+    check("without it, and with DejaVu Sans, font 0 is drawn in DejaVu Sans, "
+          "still marked as font 0",
+          dejavu == '/elsewhere/DejaVuSans.ttf'
+          and isinstance(dejavu, zpl_fonts.ResidentFace)
+          and isinstance(scanned, zpl_fonts.ResidentFace), dejavu)
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

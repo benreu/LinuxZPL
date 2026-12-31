@@ -1701,6 +1701,9 @@ class ZPLDesignerWindow(QMainWindow):
             self.update_title()
             if code_page:
                 qt_dialogs.notify_decoded(self, code_page)
+            workflow.warn_several_labels(
+                content, lambda text, detail:
+                qt_dialogs.warn_several_labels(self, text, detail))
             workflow.warn_unsupported(
                 content, lambda cmds: qt_dialogs.warn_unsupported(self, cmds),
                 lambda found: qt_dialogs.warn_control_redefined(self, found))
@@ -1974,8 +1977,13 @@ class ZPLDesignerWindow(QMainWindow):
 
 def main(filepath=None, fields=None):
     # The template path is ours, not Qt's, so Qt is not shown it.
-    app = QApplication(sys.argv[:1])
+    app = QApplication([workflow.APP_ID])
     app.setApplicationName(workflow.APP_TITLE)
+    app.setDesktopFileName(workflow.APP_ID)
+    icon = QIcon()
+    for path in workflow.window_icons():
+        icon.addFile(path)
+    app.setWindowIcon(icon)
     window = ZPLDesignerWindow()
     window.show()
     if filepath:

@@ -187,6 +187,19 @@ def to_image(raw: bytes, bytes_per_row: int):
     return PILImage.fromarray(pixel_data, mode='L').convert('RGB')
 
 
+def ink_rgba(bitmap, reverse: bool = False):
+    """An image's black dots alone as RGBA, for a canvas to draw: white where
+    ^FR turns over what is under them, for the canvas to subtract with.
+
+    The white dots are transparent, as a printer adds only black: an opaque
+    image would hide elements underneath on screen that still print on paper.
+    """
+    grey = bitmap.convert('L')
+    rgba = (grey.point(lambda v: 255) if reverse else grey).convert('RGBA')
+    rgba.putalpha(grey.point(lambda v: 0 if v else 255))
+    return rgba
+
+
 def _decode_hex(text: str, bytes_per_row: int) -> Optional[bytes]:
     """Hex digits, with ZPL's run-length shorthands expanded.
 

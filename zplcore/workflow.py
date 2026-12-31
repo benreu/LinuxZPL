@@ -11,6 +11,7 @@ than being written twice.
 import configparser
 import os.path
 import re
+from pathlib import Path
 
 from . import fields as zpl_fields
 from . import fonts, printer_io, symbology
@@ -380,6 +381,18 @@ def unsaved_changes_gate(is_dirty, ask, save):
 
 # The name the program goes by, shown whenever no file is open.
 APP_TITLE = 'LinuxZPL'
+APP_ID = 'linuxzpl'
+
+
+def window_icons():
+    """Small, pixel-aligned icons first. Keep larger artwork out of X11
+    window properties, where each pixel costs four bytes per window.
+    """
+    directory = Path(__file__).with_name('icons')
+    for size in (16, 20, 22, 24, 32, 48, 64, 96, 128):
+        path = directory / f'{APP_ID}-{size}.png'
+        if path.is_file():
+            yield str(path)
 
 
 def window_title(filepath) -> str:
@@ -664,6 +677,30 @@ def decoded_notice(code_page: str):
             "It is not UTF-8. Saving writes it as UTF-8 with ^CI28, which "
             "prints the same characters - so check that the accented "
             "characters look right before saving.")
+
+
+def warn_several_labels(zpl_content: str, notify) -> int:
+    """Tell the user that what they opened held several labels, now merged.
+
+    `notify(text, detail)` shows it. Returns how many labels there were.
+
+    Nothing else gives it away: every command may be one the model holds, so
+    the unsupported list is empty, and the canvas shows only fields on top of
+    each other. A save then writes the one label over all of them, with one
+    ^PW, ^LL and ^PQ between them.
+    """
+    from .parser import count_labels
+
+    labels = count_labels(zpl_content)
+    if labels > 1:
+        notify(f"{labels} labels have been opened as one.",
+               "The designer works on one label at a time, so everything on "
+               "them is together on the canvas, with one size and one number "
+               "of copies. Saving writes that one label in place of the "
+               "separate ones.\n\nTo keep them separate, close this without "
+               "saving, and put each label, from its ^XA to its ^XZ, in a "
+               "file of its own.")
+    return labels
 
 
 def warn_unsupported(zpl_content: str, notify, notify_redefined) -> list:

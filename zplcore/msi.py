@@ -68,7 +68,8 @@ def normalize(data: str, scheme: str = DEFAULT_SCHEME) -> str:
 
 
 def encode(data: str, scheme: str = DEFAULT_SCHEME) -> list:
-    """Module widths for an MSI barcode, alternating bar/space."""
+    """The elements of an MSI barcode, alternating bar/space: 1 narrow, 2
+    wide."""
     bits = _START
     for digit in normalize(data, scheme):
         # Four bits a digit, most significant first.

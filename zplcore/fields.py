@@ -20,6 +20,8 @@ shows - the arrangement ^FB, ^GB and ^GF already have.
 
 import re
 
+from . import qr
+
 # ^FN#"a" - the number, then an optional prompt in double quotes. The quotes are
 # what make it a prompt rather than data, which is why they are required here.
 # The (?!\d) matters: without it ^FN99999 matched its first four digits and
@@ -86,16 +88,14 @@ _CLOCK_DEFAULTS = ('%', None, None)
 
 def read_serial(params: str):
     """^SN<start>,<increment>,<leading zeros> as (start, increment, leading
-    zero), or None when there is no start value to serialize.
+    zero).
 
-    `increment` defaults to 1 and the leading-zero flag to False when the
-    file leaves them out, matching how a printer treats an omitted ^SN
-    parameter.
+    The start value and `increment` default to 1 and the leading-zero flag to
+    False when the file leaves them out, matching how a printer treats an
+    omitted ^SN parameter. Spaces in the start value print, as in a ^FD.
     """
     parts = (params or '').split(',')
-    start = parts[0].strip()
-    if not start:
-        return None
+    start = parts[0].strip('\r\n') or '1'
     try:
         increment = int(parts[1]) if len(parts) > 1 and parts[1].strip() else 1
     except ValueError:
@@ -206,6 +206,31 @@ def escape_texts(texts, characters, indicator=None) -> tuple:
                      for c in (t or '')) for t in texts], indicator)
 
 
+def without_unfinished_code(text: str, indicator=None) -> str:
+    """`text`, a ^FB's data, less a backslash code at its end that is cut
+    short: a backslash with nothing after it, or \\# without the character
+    that is part of it.
+
+    Neither prints anything, and either can stop a printer altogether: a
+    ZT410 sent one did not answer again until it was restarted
+    (FUNCTIONAL_SPEC.md section 18). The codes are read from the start, as a
+    printer reads them, with any ^FH escape as the character it is for, and
+    without the line endings, which a printer passes over.
+    """
+    text = text or ''
+    any_one, backslash, number = r'[^\r\n]', r'\\', '#'
+    if indicator:
+        mark = re.escape(indicator)
+        any_one = rf'(?:{mark}[0-9A-Fa-f]{{2}}|{any_one})'
+        backslash = rf'(?:{backslash}|{mark}5[Cc])'
+        number = rf'(?:{number}|{mark}23)'
+    gap = r'[\r\n]*'
+    finished = re.match(
+        rf'(?:{backslash}{gap}(?:{number}{gap}|(?!{number})){any_one}'
+        rf'|(?!{backslash}){any_one}|[\r\n])*', text).end()
+    return text[:finished] + re.sub(r'[^\r\n]', '', text[finished:])
+
+
 def unescape_characters(text: str, characters, indicator) -> str:
     """`text` with each ^FH escape for one of `characters` turned back into
     that character, the reverse of escape_characters.
@@ -247,6 +272,19 @@ def clock_chars_zpl(chars) -> str:
     return ','.join('' if v is None else v for v in given[:keep])
 
 
+def serial_printed(start: str, leading_zero: bool) -> str:
+    """What a ^SN with this starting value, its escapes decoded, prints on the
+    first label: without leading zeros asked for, those of the number that
+    counts - the last run of digits in it - are spaces. A run of more than
+    the 12 digits a printer counts keeps them."""
+    start = start or '1'
+    counts = re.search(r'([0-9]+)[^0-9]*\Z', start)
+    if leading_zero or not counts or len(counts[1]) > 12:
+        return start
+    number = (counts[1].lstrip('0') or '0').rjust(len(counts[1]))
+    return start[:counts.start()] + number + start[counts.end(1):]
+
+
 def serial_display(base: str, increment) -> str:
     """What a canvas draws for a field the printer increments each label.
 
@@ -266,6 +304,27 @@ def clock_display(base: str) -> str:
     are wrapped rather than hidden - the same reasoning as `serial_display`.
     """
     return f"{OPEN}{base}{CLOSE}"
+
+
+# What goes round a field a printer would leave some of the ASCII out of, or
+# print another character for it, under the ^CI28 over the label. Under ^CI0
+# every one is there and prints as it does under ^CI28, but for a backslash:
+# the cent sign both have for it, at 92, gives way to the backslash that is at
+# 31. The line of text under a bar code is out of ^CI0's characters whatever the
+# label's ^CI, so this is what has it print one too. ^CI27 and ^CI13 have a
+# backslash of their own, but not for that line; and ^CI27 prints another
+# letter for the hyphen a ^FB breaks a word with, ^CI13 another 0 in some fonts.
+# A printer goes on with what it is told here when the label is over, so it is
+# always told to put it back.
+_BACKSLASH = '^CI0,31,92\n'
+_AS_IT_WAS = '^CI0,92,92\n'
+
+
+def keep_characters(zpl: str, encoding: str) -> str:
+    """`zpl`, one field's whose data is all ASCII, with what has a printer
+    print every character of it as it is round it, and `encoding`, the
+    label's own ^CI, after it for the fields that follow."""
+    return _BACKSLASH + zpl + _AS_IT_WAS + encoding
 
 
 class FieldTable:
@@ -373,7 +432,7 @@ class FieldTable:
         """
         return [(n, self._values[n]) for n in sorted(self._values)]
 
-    def to_zpl(self) -> str:
+    def to_zpl(self, encoding: str = '') -> str:
         """The ^FN#^FD pairs that fill in a recalled format.
 
         This is the whole body of a recall call - the geometry it fills lives on
@@ -381,6 +440,12 @@ class FieldTable:
         is destroyed by opening it. A pair's ^FH goes back with it, and a ^ or
         ~ in a value is written as an escape, as data_zpl() writes an
         element's, under a ^FH_ supplied for it if the pair had none.
+
+        `encoding` is the ^CI they are written under, where that is ^CI28.
+        What kind of field a pair fills is not known here, so one with a
+        backslash in it has what gets it printed in any, and so does one that
+        starts with a QR code's switches and would lose characters
+        (keep_characters).
         """
         lines = []
         for n, value in self.pairs():
@@ -388,7 +453,13 @@ class FieldTable:
                 value, COMMAND_CHARACTERS, self._indicators.get(n))
             escapes = f"^FH{indicator}" if indicator else ''
             verb = 'FV' if n in self._variable else 'FD'
-            lines.append(f"^FN{n}{escapes}^{verb}{literal}^FS\n")
+            pair = f"^FN{n}{escapes}^{verb}{literal}^FS\n"
+            data = decode_hex(value, self._indicators.get(n))
+            if encoding and data.isascii() and ('\\' in data or (
+                    qr.read_switches(data)['ecc']
+                    and qr.loses_characters(data))):
+                pair = keep_characters(pair, encoding)
+            lines.append(pair)
         return ''.join(lines)
 
     def copy(self) -> 'FieldTable':

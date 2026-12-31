@@ -12,10 +12,11 @@ could not establish to the standard the rest of these symbologies are held
 to; see FUNCTIONAL_SPEC.md section 18.
 """
 
+import math
+
 from . import code128
 from . import ean8
 from . import ean13
-from . import upca
 from . import upce
 
 # ^BR's b: which symbology, by the manual's own numbering.
@@ -27,9 +28,8 @@ TYPES = {
 }
 DEFAULT_TYPE = '1'
 
-# The six this module can draw, and what draws each.
-LINEAR = {'upca': upca.encode, 'upce': upce.encode, 'ean13': ean13.encode,
-          'ean8': ean8.encode}
+# The six this module can draw.
+NAMES = {'upca': "UPC-A", 'upce': "UPC-E", 'ean13': "EAN-13", 'ean8': "EAN-8"}
 GS1_128 = ('gs1_128_cc_ab', 'gs1_128_cc_c')
 
 # The six it cannot, with the name the manual gives each.
@@ -41,6 +41,32 @@ DATABAR = {
     'limited': "GS1 DataBar Limited",
     'expanded': "GS1 DataBar Expanded",
 }
+
+# What a printer makes of each type's size, in modules, all read off a ZT410.
+# The blank it keeps either side of the bars is part of the symbol, which ^FO
+# and ^FT place with it in:
+QUIET = dict.fromkeys(NAMES, 7)
+QUIET.update(dict.fromkeys(GS1_128, 10))
+# The bars' height, where the command's own height does nothing - which is
+# every type but the two GS1-128s:
+HEIGHT = {'upca': 74, 'upce': 74, 'ean13': 74, 'ean8': 60,
+          'omnidirectional': 33, 'truncated': 13, 'stacked': 12,
+          'stacked_omnidirectional': 66, 'limited': 10, 'expanded': 34}
+# how many separators are between a stacked symbol's rows, each as many
+# modules high as ^BR's d says:
+SEPARATORS = {'stacked': 1, 'stacked_omnidirectional': 3}
+# and how wide the types not drawn are, whatever their data. An Expanded one
+# is as wide as its data makes it.
+WIDTH = {'omnidirectional': 96, 'truncated': 96, 'stacked': 50,
+         'stacked_omnidirectional': 50, 'limited': 74}
+
+# The height the bars of the other two get when the command gives none
+DEFAULT_HEIGHT = 25
+# How many digits a UPC or an EAN may be given before nothing prints
+MOST_DIGITS = 12
+# How many symbol characters a GS1-128 with CC-C needs after its FNC1, being
+# as wide as the narrowest CC-C: a printer draws nothing for fewer
+CC_C_LEAST = 3
 
 # ^BR's field data is the linear value, a vertical bar, and the composite
 # component that prints above it.
@@ -58,32 +84,65 @@ def split(data: str) -> tuple:
     return linear, composite
 
 
-def normalize(data: str, kind: str) -> str:
-    """What the interpretation line shows for this type."""
-    linear, _composite = split(data)
-    if kind == 'upca':
-        return upca.normalize(linear)
-    if kind == 'upce':
-        try:
-            return upce.normalize(linear)
-        except ValueError:
-            return linear
-    if kind == 'ean13':
-        return ean13.normalize(linear)
+def kind(number) -> str:
+    """The type ^BR's b names. A printer draws one it does not have as 1."""
+    return TYPES.get(str(number), TYPES[DEFAULT_TYPE])
+
+
+def height_is_fixed(number) -> bool:
+    """Whether the printer gives this type's bars their height, whatever
+    ^BR's own says."""
+    return kind(number) in HEIGHT
+
+
+def height(number, separator: int = 1):
+    """Modules down a type whose height is fixed, or None."""
+    name = kind(number)
+    if name not in HEIGHT:
+        return None
+    return HEIGHT[name] + SEPARATORS.get(name, 0) * separator
+
+
+def _check_digit(data: str) -> str:
+    """The check digit a printer gives a ^BR's UPC or EAN. It is over all of
+    the data, digits left out of the bars among them, and takes a character
+    that is no digit for its code past '0'."""
+    total = sum((ord(char) - ord('0')) * (1 if i % 2 else 3)
+                for i, char in enumerate(reversed(data)))
+    digit = 10 - int(math.fmod(total, 10))
+    return str(digit) if digit < 10 else '0'
+
+
+def _bars(data: str, kind: str) -> list:
+    """A UPC's or an EAN's bars from ^BR, which does not fit the data to them
+    as ^BU, ^B9, ^BE and ^B8 do. One digit too many is taken off the front, and
+    a UPC-A's then sets the parity as an EAN-13's first digit does."""
+    if len(data) > MOST_DIGITS:
+        raise ValueError(f"^BR prints no {NAMES[kind]} for more than "
+                         f"{MOST_DIGITS} digits")
+    digits, check = ean13.digits(data), _check_digit(data)
     if kind == 'ean8':
-        return ean8.normalize(linear)
-    return linear
+        return ean8.bars(digits[-ean8.LENGTH:].rjust(ean8.LENGTH, '0') + check)
+    if kind == 'upce':
+        body = upce.compress(digits[-upce.LENGTH:].rjust(upce.LENGTH, '0'))
+        return upce.bars('0' + body + check)
+    return ean13.bars(digits.rjust(12, '0') + check)
 
 
 def encode(data: str, kind: str = 'omnidirectional') -> list:
     """Module widths for ^BR's linear part, alternating bar/space."""
     linear, _composite = split(data)
-    if kind in LINEAR:
-        return LINEAR[kind](linear)
+    if kind in NAMES:
+        return _bars(linear, kind)
     if kind in GS1_128:
         # Types 11 and 12 are GS1-128: Code 128 with an FNC1 in front, so a
         # reader takes the digits as application identifiers.
-        return code128.encode(linear, mode='A', gs1=True)
+        syms = code128.databar_symbol(linear)
+        if kind == 'gs1_128_cc_c' and len(syms) - 2 < CC_C_LEAST:
+            raise ValueError(
+                "a GS1-128 with CC-C is too short to print with fewer than 3 "
+                "characters, or with 4 when they are all digits")
+        return code128.encode_symbol(syms)
     raise ValueError(
         f"{DATABAR.get(kind, kind)} is not drawn yet - its own data "
         "characters are not implemented; the field round-trips unchanged")

@@ -293,6 +293,65 @@ check("GTK: when the designer's end closes, the window stops listening and stays
 os.close(read_end)
 w.destroy()
 
+# A page replaced before GTK had measured it left the view holding a freed line,
+# which Find then followed. In a process of its own, as that is a crash, and one
+# held to 4 GB, as it can also be a loop that takes all the memory there is.
+# MALLOC_PERTURB_ overwrites what is freed, so it goes wrong every time.
+FIND_AGAIN = """
+import os, resource, sys, tempfile, time
+resource.setrlimit(resource.RLIMIT_AS, (4 << 30, 4 << 30))
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+sys.path[:0] = sys.argv[1:3]
+import _isolate
+import gi
+gi.require_version('Gtk', '3.0')
+from gi.repository import Gtk
+from zplcore import helpview
+from gtkui import helpviewer
+
+def pump(cond, seconds=5):
+    end = time.monotonic() + seconds
+    while not cond() and time.monotonic() < end:
+        while Gtk.events_pending():
+            Gtk.main_iteration_do(False)
+        time.sleep(0.01)
+
+w = helpviewer.HelpWindow(helpview.Help(), settings_files=[
+    os.path.join(tempfile.mkdtemp(), 'settings.ini')])
+w.show_all()
+w.open('printing')
+w.show_find()
+w.find_entry.set_text('printer')
+pump(lambda: w.placed and w.matches)
+if sys.argv[3] == 'larger':
+    w.larger()
+    w.larger()
+elif sys.argv[3] == 'topics':
+    read_end, write_end = os.pipe()
+    w.listen(read_end)
+    os.write(write_end, b'fonts#manager\\nprinting#usb\\n')
+    pump(lambda: w.history.current.topic == 'printing#usb')
+else:
+    for topic in ('fonts', 'index'):
+        w.open(topic)
+        pump(lambda: w.placed)
+    w.go_back()
+    w.go_back()
+pump(lambda: w.placed)
+print(w.document.id, w.text_size, len(w.matches) > 3)
+"""
+for how, name, expected in (
+        ("larger", "Larger Text twice", "printing 120 True"),
+        ("topics", "two topics at once", "printing 100 True"),
+        ("back", "Back twice", "printing 100 True")):
+    run = subprocess.run([sys.executable, "-c", FIND_AGAIN, str(helpdocs.PAGES.parent.parent),
+                          os.path.dirname(os.path.abspath(__file__)), how],
+                         capture_output=True, text=True, timeout=60,
+                         env=dict(os.environ, MALLOC_PERTURB_="165"))
+    check(f"GTK: with Find open, {name} finds the words again on the page it ends at",
+          run.returncode == 0 and run.stdout.strip() == expected,
+          (run.returncode, run.stdout, run.stderr[-300:]))
+
 run = subprocess.run([sys.executable, str(helpdocs.PAGES.parent.parent / "linuxzpl.py"),
                       "--gtk", "--show-help", "nowhere"],
                      capture_output=True, text=True, timeout=60)

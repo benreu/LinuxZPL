@@ -77,8 +77,7 @@ def choose_size(count: int, rectangular: bool = False,
 # --- encodation -------------------------------------------------------------
 
 # The escape sequences ^BX allows in quality 200 field data, introduced by
-# the character its own g parameter names - an underscore on current
-# firmware, a tilde before it.
+# the character its own g parameter names, and none where it names none.
 _FNC1 = 232
 _PAD = 129
 _ASCII_UPPER_SHIFT = 235
@@ -145,8 +144,7 @@ def _ascii(values: list) -> list:
             index += 1
             continue
         pair = values[index + 1:index + 2]
-        if (value.isdigit() and pair and not isinstance(pair[0], int)
-                and pair[0].isdigit()):
+        if _digit(value) and pair and _digit(pair[0]):
             out.append(int(value + pair[0]) + 130)
             index += 2
             continue
@@ -169,15 +167,20 @@ _TEXT_BASIC = " 0123456789abcdefghijklmnopqrstuvwxyz"
 # Shift 2's own set, which both schemes share: the punctuation that is not in
 # the basic set, in the order the specification lists it.
 _SHIFT2 = "!\"#$%&'()*+,-./:;<=>?@[\\]^_"
+# X12 packs as they do, but has only these; EDIFACT packs any four of the
+# characters from a space to a ^ into three codewords.
+_X12_BASIC = "\r*> 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
-_LATCH = {'c40': 230, 'text': 239}
+_LATCH = {'c40': 230, 'text': 239, 'x12': 238, 'edifact': 240, 'base256': 231}
 _UNLATCH = 254
-_BASE256 = 231
+_EDIFACT_UNLATCH = 31
 
 
-def _scheme_values(char: str, basic: str) -> list:
+def _scheme_values(char, basic: str) -> list:
     """One character's values in C40 or Text: a basic one costs a single
     value, anything else a shift and a second."""
+    if isinstance(char, int):
+        return [1, 27]                         # FNC1, the one carried
     index = basic.find(char)
     if index >= 0:
         # The basic set starts at 3: 0, 1 and 2 are the three shifts.
@@ -202,72 +205,301 @@ def _scheme_values(char: str, basic: str) -> list:
     return [1, 30] + _scheme_values(chr(code - 128), basic)
 
 
-def _scheme(values: list, name: str):
-    """Codewords for the whole message in C40 or Text, or None if it holds
-    anything those schemes cannot carry."""
-    basic = _C40_BASIC if name == 'c40' else _TEXT_BASIC
-    widths = []
-    for value in values:
-        if isinstance(value, int):
-            return None                        # an FNC character; ASCII only
-        widths.append(_scheme_values(value, basic))
-
-    # Only whole characters go into the triples. A character whose values
-    # straddle the end of a triple would be half in the scheme and half in
-    # the ASCII tail, which is two different characters to a reader - so the
-    # cut is made at the last character boundary that fills a triple exactly.
-    running = 0
-    cut = 0
-    for count, width in enumerate(widths, start=1):
-        running += len(width)
-        if running % 3 == 0:
-            cut = count
-    if cut == 0:
-        return None                            # nothing whole to pack
-
-    packed = [value for width in widths[:cut] for value in width]
-    out = [_LATCH[name]]
-    for index in range(0, len(packed), 3):
-        total = (1600 * packed[index] + 40 * packed[index + 1]
-                 + packed[index + 2] + 1)
-        out.append(total // 256)
-        out.append(total % 256)
-    # Back to ASCII before anything else, always - not only when there is a
-    # tail to encode. A symbol left latched reads its own padding as three
-    # more characters per pair of codewords, which is how a correct message
-    # came back with a run of nonsense on the end of it.
-    out.append(_UNLATCH)
-    return out + _ascii(values[cut:])
+def _is_edifact(value) -> bool:
+    return isinstance(value, str) and ' ' <= value <= '^'
 
 
-def _base256(values: list):
-    """Codewords for the whole message as bytes, or None if it holds a
-    character no single byte can carry.
+def _is_x12(value) -> bool:
+    return isinstance(value, str) and value in _X12_BASIC
 
-    Every byte is randomised by its own position, for the same reason the
-    padding is: a run of identical bytes would otherwise draw as a block a
-    reader could mistake for part of the finder pattern.
+
+# The look-ahead's costs are in twelfths of a codeword, so that a third and a
+# quarter of one are both whole
+_ONE = 12
+
+
+def _whole(cost: int) -> int:
+    return -(-cost // _ONE) * _ONE
+
+
+def _costs(value) -> tuple:
+    """What a character adds to the cost of C40, Text, X12, EDIFACT and Base
+    256 in _next_scheme."""
+    if isinstance(value, int):
+        return 8, 8, 40, 39, 48                                     # FNC1
+    if ord(value) > 127:
+        return 32, 32, 52, 51, 12
+    return (8 if value in _C40_BASIC else 16,
+            8 if value in _TEXT_BASIC else 16,
+            8 if value in _X12_BASIC else 40,
+            9 if _is_edifact(value) else 39, 12)
+
+
+def _next_scheme(values: list, start: int, scheme: str, since: int) -> str:
+    """Which scheme to carry the message on in from `start`, now that it has
+    been in `scheme` from `since`: ISO 16022's look-ahead, Annex P, with the
+    margins a printer decides by where they are not the standard's.
+
+    Each scheme's cost is added up a character at a time, one it is not in
+    already starting with what a switch to it costs, until one is ahead of the
+    rest by enough, or the message ends.
     """
-    raw = []
-    for value in values:
-        if isinstance(value, int) or ord(value) > 255:
-            return None
-        raw.append(ord(value))
+    here = scheme == 'ascii'
+    ascii_ = 0 if here else _ONE
+    c40, text, x12, edifact = [_ONE if here else 2 * _ONE] * 4
+    base256 = 15 if here else 2 * _ONE
+    if scheme == 'c40':
+        c40 = 0
+    elif scheme == 'text':
+        text = 0
+    elif scheme == 'x12':
+        x12 = 0
+    elif scheme == 'edifact':
+        edifact = 0
+    elif scheme == 'base256':
+        base256 = 0
 
-    out = [_BASE256]
-    if len(raw) < 250:
-        out.append(len(raw))
-    else:
-        out.append(249 + len(raw) // 250)
-        out.append(len(raw) % 250)
-    out.extend(raw)
-    # Randomised from the position each byte ends up at, the first data byte
-    # being position 2 of the symbol.
-    for position in range(1, len(out)):
-        pseudo = ((149 * (position + 1)) % 255) + 1
-        out[position] = (out[position] + pseudo) % 256
-    out[0] = _BASE256
-    return out
+    for index in range(start, len(values)):
+        value = values[index]
+        if isinstance(value, str) and '0' <= value <= '9':
+            ascii_ += _ONE // 2
+        else:
+            wide = isinstance(value, str) and ord(value) > 127
+            ascii_ = _whole(ascii_) + (2 * _ONE if wide else _ONE)
+        added = _costs(value)
+        c40 += added[0]
+        text += added[1]
+        x12 += added[2]
+        edifact += added[3]
+        base256 += added[4]
+        if index - start < 3:
+            continue
+        if ascii_ + _ONE <= min(c40, text, x12, edifact, base256):
+            return 'ascii'
+        if (base256 + _ONE <= ascii_
+                and base256 + _ONE < min(c40, text, x12, edifact)):
+            return 'base256'
+        # Three quarters ahead, where the standard has a whole one
+        if edifact + 9 < min(ascii_, c40, text, x12, base256):
+            return 'edifact'
+        if text + _ONE < min(ascii_, c40, x12, edifact, base256):
+            return 'text'
+        if x12 + _ONE < min(ascii_, c40, text, edifact, base256):
+            return 'x12'
+        if c40 + _ONE < min(ascii_, text, edifact, base256):
+            if c40 != x12:
+                return 'c40'
+            # Neck and neck: X12 if one of the characters it is there for
+            # comes before any it does not have, from where a printer looks
+            for value in values[since:]:
+                if not _is_x12(value):
+                    break
+                if value in '\r*>':
+                    return 'x12'
+            return 'c40'
+
+    ascii_, c40, text, x12, edifact = map(
+        _whole, (ascii_, c40, text, x12, edifact))
+    if base256 < min(ascii_, c40, text, x12, edifact):
+        return 'base256'
+    if ascii_ <= min(c40, text, x12, edifact):
+        return 'ascii'
+    if edifact < min(c40, text, x12):
+        return 'edifact'
+    if text < min(c40, x12, edifact):
+        return 'text'
+    if x12 < min(c40, text, edifact):
+        return 'x12'
+    return 'c40'
+
+
+class _Message:
+    """A message on its way into codewords, a scheme at a time.
+
+    `size` gives the codewords the smallest symbol holding a count of them
+    has: at the end of the message a scheme leaves out what only a longer one
+    would need.
+    """
+
+    def __init__(self, values: list, size):
+        self.values = values
+        self.size = size
+        self.out = []
+        self.at = 0                 # the next character to go in
+        self.since = 0              # and the first in the scheme it is in
+
+    def room(self, more: int = 0) -> int:
+        """The codewords left in the smallest symbol that would hold `more`
+        than there are now."""
+        return self.size(len(self.out) + more) - len(self.out)
+
+    def _next(self, scheme: str, on: int = 0) -> str:
+        return _next_scheme(self.values, self.at + on, scheme, self.since)
+
+    def codewords(self) -> list:
+        schemes = {'c40': self._triples, 'text': self._triples,
+                   'x12': self._x12, 'edifact': self._edifact,
+                   'base256': self._base256}
+        looks = True
+        while self.at < len(self.values):
+            pair = self.values[self.at:self.at + 2]
+            scheme = 'ascii'
+            if looks and not (len(pair) == 2 and _digit(pair[0])
+                              and _digit(pair[1])):
+                scheme = self._next('ascii')
+            if scheme == 'base256' and isinstance(pair[0], int):
+                scheme = 'ascii'                # a byte cannot be an FNC1
+            if scheme == 'ascii':
+                count = len(pair) if _digit(pair[0]) and _digit(pair[-1]) else 1
+                self.out += _ascii(pair[:count])
+                self.at += count
+                looks = looks or count == 1
+                continue
+            before, count = self.at, len(self.out)
+            self.out.append(_LATCH[scheme])
+            self.since = before
+            schemes[scheme](scheme)
+            self.since = self.at
+            if self.at == before and scheme != 'edifact':
+                del self.out[count:]            # not one character fitted it
+            # A printer puts the next single character after EDIFACT in ASCII,
+            # whatever would be shorter
+            looks = self.at > before and scheme != 'edifact'
+        return self.out
+
+    def _pack(self, packed: list) -> None:
+        for index in range(0, len(packed) - 2, 3):
+            total = (1600 * packed[index] + 40 * packed[index + 1]
+                     + packed[index + 2] + 1)
+            self.out += divmod(total, 256)
+
+    def _triples(self, scheme: str) -> None:
+        """C40 or Text, until another scheme is better or the message ends."""
+        basic = _C40_BASIC if scheme == 'c40' else _TEXT_BASIC
+        packed, widths = [], []
+
+        def left():
+            return self.room(len(packed) // 3 * 2) - len(packed) // 3 * 2
+
+        def take_back():
+            self.at -= 1
+            del packed[-widths.pop():]
+
+        ended = False
+        while not ended:
+            values = _scheme_values(self.values[self.at], basic)
+            packed += values
+            widths.append(len(values))
+            self.at += 1
+            ended = self.at == len(self.values)
+            if (not ended and len(packed) % 3 == 0
+                    and self._next(scheme) != scheme):
+                break
+        if ended:
+            # What is over goes in ASCII instead, but for two values with room
+            # for just them, which a 0 makes three of
+            whole = True
+            if len(packed) % 3 == 2 and left() != 2:
+                take_back()
+                whole = False
+            if (len(packed) % 3 == 1 and widths[-1] > 1
+                    and not (whole and left() == 1)):
+                # The first half of a character is left to fill its triple,
+                # and the character goes in again in ASCII
+                packed.pop()
+                self.at -= 1
+            while len(packed) % 3 == 1 and (widths[-1] > 1 or left() != 1):
+                take_back()
+        over = len(packed) % 3
+        if over == 2:
+            packed.append(0)
+        elif over == 1:
+            self.at -= 1
+        self._pack(packed)
+
+        rest = self.values[self.at:]
+        last = _ascii(rest) if len(rest) < 2 else None
+        if last is not None and len(last) <= 1 and (
+                len(last) <= self.room() < 2):
+            # A symbol with one codeword left takes it in ASCII as it is
+            self.out += last
+            self.at = len(self.values)
+        elif rest or self.room():
+            self.out.append(_UNLATCH)
+
+    def _x12(self, scheme: str) -> None:
+        """X12, until another scheme is better or the message ends."""
+        while all(map(_is_x12, self.values[self.at:self.at + 3])) and (
+                len(self.values) - self.at > 2):
+            self._pack([_X12_BASIC.index(value)
+                        for value in self.values[self.at:self.at + 3]])
+            self.at += 3
+            if (self.at < len(self.values)
+                    and self._next(scheme) != scheme):
+                break
+        rest = len(self.values) - self.at
+        if not rest == self.room() <= 1:
+            self.out.append(_UNLATCH)
+
+    def _edifact(self, scheme: str) -> None:
+        """EDIFACT, until another scheme is better or the message ends. It is
+        left for one only after the third of four characters, where the
+        character that says so takes no more room."""
+        while True:
+            four = self.values[self.at:self.at + 4]
+            if len(four) < 3 or not all(map(_is_edifact, four[:3])):
+                break
+            if (len(four) == 3 or not _is_edifact(four[3])
+                    or self._next(scheme, 3) != scheme):
+                self._four([ord(value) for value in four[:3]]
+                           + [_EDIFACT_UNLATCH])
+                self.at += 3
+                return
+            self._four([ord(value) for value in four])
+            self.at += 4
+        # At the end of the message, what is left goes in ASCII, and a symbol
+        # with no more than two codewords for it needs no telling
+        rest = len(self.values) - self.at
+        if rest > 2 or self.room(rest) > 2:
+            self.out.append(_EDIFACT_UNLATCH << 2)
+        elif rest:
+            self.out += _ascii(self.values[self.at:self.at + 1])
+            self.out += _ascii(self.values[self.at + 1:])
+            self.at = len(self.values)
+
+    def _four(self, codes: list) -> None:
+        total = 0
+        for code in codes:
+            total = total << 6 | code & 63
+        self.out += total.to_bytes(3, 'big')
+
+    def _base256(self, scheme: str) -> None:
+        """Bytes, until another scheme is better or the message ends.
+
+        Every byte is randomised by its own position, for the same reason the
+        padding is: a run of identical bytes would otherwise draw as a block a
+        reader could mistake for part of the finder pattern.
+        """
+        raw = []
+        while True:
+            raw.append(ord(self.values[self.at]))
+            self.at += 1
+            if (self.at == len(self.values)
+                    or isinstance(self.values[self.at], int)
+                    or self._next(scheme) != scheme):
+                break
+        length = ([len(raw)] if len(raw) < 250
+                  else [249 + len(raw) // 250, len(raw) % 250])
+        if (self.at == len(self.values)
+                and self.room(len(raw) + 1) == len(raw) + 1):
+            length = [0]            # to the end of the symbol
+        for byte in length + raw:
+            pseudo = ((149 * (len(self.out) + 1)) % 255) + 1
+            self.out.append((byte + pseudo) % 256)
+
+
+def _digit(value) -> bool:
+    return isinstance(value, str) and '0' <= value <= '9'
 
 
 def _pad(codewords: list, capacity: int) -> list:
@@ -499,17 +731,19 @@ def _framed(mapping: list, size) -> list:
 
 
 def encode(data: str, rectangular: bool = False, rows: int = 0,
-           columns: int = 0, escape: str = '_') -> list:
+           columns: int = 0, escape: str = '') -> list:
     """The symbol as rows of booleans, one per module, dark where True."""
     values = _escaped(data, escape)
-    # ISO 16022 allows any valid encodation and defines a look-ahead for
-    # choosing one. Trying each scheme over the whole message and keeping the
-    # shortest is simpler, always valid, and for label data - which is
-    # usually all of one kind - reaches the same symbol size. See
-    # FUNCTIONAL_SPEC.md section 18.
-    candidates = [_ascii(values), _scheme(values, 'c40'),
-                  _scheme(values, 'text'), _base256(values)]
-    codewords = min((c for c in candidates if c is not None), key=len)
+    for value in values:
+        if isinstance(value, str) and ord(value) > 255:
+            raise ValueError(f"Data Matrix has no way to carry {value!r}")
+
+    def held(count):
+        try:
+            return choose_size(count, rectangular, rows, columns)[4]
+        except ValueError:
+            return count            # too long, which the whole of it will say
+    codewords = _Message(values, held).codewords()
     size = choose_size(len(codewords), rectangular, rows, columns)
     codewords = _pad(codewords, size[4])
     laid = _interleave(codewords, size)

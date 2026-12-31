@@ -24,7 +24,8 @@ from PySide2.QtGui import (QColor, QFont, QFontMetricsF, QImage, QPainter,
                            QPainterPath, QPen, QPixmap, QPolygonF)
 from PySide2.QtWidgets import QMenu, QToolTip, QWidget
 
-from zplcore import geometry, graphic_store, graphic_symbols, snap, textraster, view
+from zplcore import (geometry, graphic_store, graphic_symbols, graphics, snap,
+                     textraster, view)
 from zplcore.model import DesignElement, Document
 
 # What a palette button carries while it is dragged onto the canvas: the kind
@@ -46,13 +47,6 @@ def to_qimage(pil_image) -> Optional[QImage]:
     data = pil_image.tobytes('raw', 'RGBA')
     width, height = pil_image.size
     return QImage(data, width, height, 4 * width, QImage.Format_RGBA8888).copy()
-
-
-def _toy_baseline(cell) -> int:
-    """How far down its cell a screen-face character sits: a bitmap font's
-    own baseline, or just above the cell's foot for a face with none to go
-    by."""
-    return cell.baseline if cell.baseline is not None else cell.height - 2
 
 
 class DesignCanvas(QWidget):
@@ -362,7 +356,7 @@ class DesignCanvas(QWidget):
             return
         image = graphic_store.recall(spec)
         if image is not None:
-            qimage = to_qimage(image)
+            qimage = to_qimage(graphics.ink_rgba(image))
             if qimage is not None and not qimage.isNull():
                 painter.drawImage(QPointF(0, 0), qimage)
             return
@@ -425,7 +419,7 @@ class DesignCanvas(QWidget):
     # --- text ----------------------------------------------------------------
 
     def _draw_text_element(self, painter, element, selected: bool):
-        reverse = element.reverse_print
+        reverse = self.document.reverses(element)
 
         def draw_affordance():
             # Translucent background: a designer affordance must not hide
@@ -443,7 +437,13 @@ class DesignCanvas(QWidget):
 
         if not reverse:
             draw_affordance()
+        self._draw_text_ink(painter, element, reverse)
+        if reverse:
+            draw_affordance()
 
+    def _draw_text_ink(self, painter, element, reverse):
+        """What prints of a line of text, a text field's or one of a bar
+        code's own (geometry.barcode_layout), where the element stands."""
         font_path = element.face(self.document.font_path)
         block = getattr(element, 'block', None)
         # ^FR: white glyphs drawn under a Difference composition invert
@@ -467,31 +467,32 @@ class DesignCanvas(QWidget):
         directed = element.by_character(self.document.font_path,
                                         self.document.dpi)
         if block is not None or directed:
-            # A ^FB block, or a field laid out a character at a time - by ^FP
-            # or in a bitmap font's cells - is rasterised at its printed size,
-            # so nothing further is scaled here.
+            # A ^FB block, or a field laid out a character at a time - by ^FP,
+            # in a bitmap font's cells or in font 0 - is rasterised at its
+            # printed size, so nothing further is scaled here.
             shown = self.document.display_text(element)
+            cell = element.cell(self.document.font_path, self.document.dpi)
             if not font_path:
                 laid = None
             elif block is not None:
                 laid = to_qimage(textraster.raster_block(
-                    shown, font_path, element.font_height, element.font_width,
-                    block, ink, element.char_gap))
+                    shown, font_path, cell.height, cell.width,
+                    block, ink, cell.row_gap, baseline=cell.baseline,
+                    letters=cell.letters))
             else:
                 laid = to_qimage(textraster.raster_directed(
-                    shown, font_path, element.font_height, element.font_width,
-                    element.direction, element.char_gap, ink))
+                    shown, font_path, cell.height, cell.width,
+                    element.direction,
+                    cell.spacing(element.direction), ink,
+                    baseline=cell.baseline, letters=cell.row))
             if laid is not None:
-                painter.drawImage(QPointF(0, 0), laid)
+                painter.drawImage(QPointF(0, -textraster.headroom(
+                    cell.height)), laid)
             elif block is not None:
                 self._draw_text_block(painter, element, font_path, block, reverse)
             else:
                 self._draw_text_directed(painter, element, font_path, reverse)
-            if reverse:
-                painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
             painter.restore()
-            if reverse:
-                draw_affordance()
             return
         if font_path:
             raster = to_qimage(
@@ -504,21 +505,14 @@ class DesignCanvas(QWidget):
             # always look like it fits, hiding any difference from what prints.
             h_scale = element.font_width / max(1, element.font_height)
             painter.save()
-            painter.translate(textraster.MARGIN, 0)
             painter.scale(h_scale, 1.0)
             painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
-            painter.drawImage(QPointF(0, 0), raster)
+            painter.drawImage(QPointF(-textraster.MARGIN, -textraster.headroom(
+                element.font_height)), raster)
             painter.restore()
         else:
             self._draw_text_fallback(painter, element, font_path, reverse)
-
-        if reverse:
-            painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
         painter.restore()
-
-        if reverse:
-            draw_affordance()
-
 
     def _draw_text_block(self, painter, element, font_path, block, reverse=False):
         """Wrap with a Qt face when the block cannot be rasterised.
@@ -539,6 +533,7 @@ class DesignCanvas(QWidget):
         painter.setPen(QColor(255, 255, 255) if reverse else QColor(0, 0, 0))
         metrics = QFontMetricsF(font)
         gap = cell.row_gap
+        baseline = textraster.cell_baseline(cell)
         measure, _font = textraster.measurer(font_path, cell.height,
                                              cell.width, gap)
         step = textraster.pitch(cell.height, block)
@@ -551,18 +546,20 @@ class DesignCanvas(QWidget):
                                    block.depth(len(marked), step)),
                             Qt.IntersectClip)
         for row, (line, last) in enumerate(marked):
-            for piece, x in textraster.placements(line, measure, block, last):
+            top = block.row_top(cell.height, row)
+            for piece, x in textraster.placements(line, measure, block,
+                                                  last, gap):
                 if gap:
                     # A gap goes between the characters, so they are placed
                     # one at a time rather than stretched apart.
                     places, _size, _ends = textraster.layout(
                         piece, measure, 'H', gap, cell.height)
                     self._draw_cells(painter, metrics, places, measure, x,
-                                     row * step, _toy_baseline(cell))
+                                     top, baseline)
                     continue
                 drawn = metrics.horizontalAdvance(piece) or 1.0
                 painter.save()
-                painter.translate(x, row * step + cell.height - 2)
+                painter.translate(x, top + baseline)
                 painter.scale(max(1.0, measure(piece)) / drawn, 1.0)
                 painter.drawText(QPointF(0, 0), piece)
                 painter.restore()
@@ -585,7 +582,7 @@ class DesignCanvas(QWidget):
         painter.setFont(font)
         painter.setPen(QColor(255, 255, 255) if reverse else QColor(0, 0, 0))
         self._draw_cells(painter, QFontMetricsF(font), places, measure, 0, 0,
-                         _toy_baseline(cell))
+                         textraster.cell_baseline(cell))
 
     def _draw_cells(self, painter, metrics, places, measure, left, top,
                     baseline):
@@ -601,8 +598,8 @@ class DesignCanvas(QWidget):
 
     def _draw_text_fallback(self, painter, element, font_path, reverse=False):
         """Draw with a Qt face when the font file cannot be rasterised, or
-        there is none: font 0 where its stand-in is not installed, or a font
-        this app has no cell for."""
+        there is none: font 0 where neither face it is drawn in is installed,
+        or a font this app has no cell for."""
         family = element.font_family or self.document.font_family or "monospace"
         font = QFont(family)
         font.setPixelSize(max(1, element.font_height))
@@ -614,9 +611,9 @@ class DesignCanvas(QWidget):
         if font_path:
             h_scale = element.font_width / max(1, element.font_height)
         else:
-            # No face means the fixed-width estimate - font 0 where its
-            # stand-in is not installed: every character occupies font_width
-            # dots, so the text spans the whole box. Stretch the proportional
+            # No face means the fixed-width estimate - font 0 where neither
+            # face it is drawn in is installed, or P-V: every character
+            # occupies font_width dots, so the text spans the whole box. Stretch the proportional
             # screen face to match rather than leaving a gap. (A bitmap font
             # never reaches here: it is laid out in its cells by
             # _draw_text_directed.)
@@ -632,7 +629,7 @@ class DesignCanvas(QWidget):
 
         painter.save()
         painter.setPen(QColor(255, 255, 255) if reverse else QColor(0, 0, 0))
-        painter.translate(2, element.font_height - 2)
+        painter.translate(2, textraster.baseline_offset(element.font_height))
         painter.scale(h_scale, 1.0)
         painter.drawText(QPointF(0, 0), shown)
         painter.restore()
@@ -643,7 +640,7 @@ class DesignCanvas(QWidget):
         # Always draw at the real thickness. Using the frame's own stroke as the
         # selection highlight would hide the thickness setting exactly when it
         # is being changed, since editing leaves the element selected.
-        t = max(1, element.thickness)
+        t = geometry.printed_border(element)
 
         # Selection outline first, on the element bounds where the resize
         # handles are: offsetting it would leave a gap from the handles, and
@@ -653,7 +650,7 @@ class DesignCanvas(QWidget):
             painter.setBrush(Qt.NoBrush)
             painter.drawRect(QRectF(element.x, element.y, element.width, element.height))
 
-        reverse = element.reverse_print
+        reverse = self.document.reverses(element)
         if reverse:
             # ^FR replaces the field's own print outright, so colour has
             # nothing left to choose between - white drawn under a
@@ -714,7 +711,7 @@ class DesignCanvas(QWidget):
             painter.setBrush(Qt.NoBrush)
             painter.drawRect(QRectF(element.x, element.y, element.width, element.height))
 
-        reverse = element.reverse_print
+        reverse = self.document.reverses(element)
         if reverse:
             # ^FR inverts under the ring's own ink, ignoring its colour, as
             # it does under a frame's border.
@@ -751,7 +748,7 @@ class DesignCanvas(QWidget):
             painter.setBrush(Qt.NoBrush)
             painter.drawRect(QRectF(element.x, element.y, element.width, element.height))
 
-        reverse = element.reverse_print
+        reverse = self.document.reverses(element)
         if reverse:
             # ^FR inverts under the line's own ink, ignoring its colour, as
             # it does under a frame's border.
@@ -776,7 +773,7 @@ class DesignCanvas(QWidget):
     def _draw_graphic_symbol_element(self, painter, element, selected: bool):
         """A ^GS field: the raster zplcore.graphic_symbols draws, which the
         GTK canvas and the preview blit too, turned the way the field faces."""
-        reverse = element.reverse_print
+        reverse = self.document.reverses(element)
 
         def draw_affordance():
             # The same translucent box a text field has, and for the same
@@ -825,8 +822,6 @@ class DesignCanvas(QWidget):
         cannot form different opinions about it.
         """
         layout = geometry.barcode_layout(element)
-        run = layout['run']
-        stack = layout['stack'] + element.text_height()
 
         painter.save()
         dx, dy = layout['offset']
@@ -834,7 +829,7 @@ class DesignCanvas(QWidget):
         if layout['angle']:
             painter.rotate(layout['angle'])
 
-        reverse = element.reverse_print
+        reverse = self.document.reverses(element)
         if reverse:
             # ^FR: white bars drawn under a Difference composition invert
             # whatever the canvas already has under them, rather than a
@@ -844,10 +839,8 @@ class DesignCanvas(QWidget):
             painter.setCompositionMode(QPainter.CompositionMode_Difference)
             fg = QColor(255, 255, 255)
         else:
-            # White behind the symbol: a barcode the printer cannot read is
-            # worse than one that covers something, so it is deliberately
-            # opaque.
-            painter.fillRect(QRectF(0, 0, run, stack), QColor(255, 255, 255))
+            # Nothing behind the symbol: a printer only adds ink, so a line
+            # through a barcode prints through it, and has to be seen here.
             fg = QColor(0, 0, 0)
 
         painter.setPen(Qt.NoPen)
@@ -859,8 +852,8 @@ class DesignCanvas(QWidget):
         scale = self._scale()
         if layout['error']:
             self._draw_barcode_placeholder(painter, layout, scale)
-        if layout['text']:
-            self._draw_barcode_text(painter, layout, reverse)
+        for piece in layout['texts']:
+            self._draw_text_ink(painter, piece, reverse)
         if reverse:
             painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
         painter.restore()
@@ -890,32 +883,6 @@ class DesignCanvas(QWidget):
         painter.drawLine(QLineF(x + w, y, x, y + h))
         painter.restore()
 
-    def _draw_barcode_text(self, painter, layout, reverse=False):
-        """The interpretation line, in dots - not at a constant screen size.
-
-        It is what the printer puts under the bars, so it is measured and
-        drawn like any other text on the label.
-        """
-        text, font_height = layout['text'], max(1, int(layout['font'][1]))
-        font_path = layout['font_path'] or self.document.font_path
-        ink = (255, 255, 255, 255) if reverse else (0, 0, 0, 255)
-        raster = (to_qimage(textraster.raster(text, font_path, font_height, ink))
-                  if font_path else None)
-        if raster is not None:
-            painter.drawImage(
-                QPointF(max(0, (layout['run'] - raster.width()) / 2),
-                        layout['text_y']), raster)
-            return
-
-        font = QFont("sans-serif")
-        font.setPixelSize(font_height)
-        painter.setFont(font)
-        painter.setPen(QColor(255, 255, 255) if reverse else QColor(0, 0, 0))
-        metrics = QFontMetricsF(font)
-        painter.drawText(
-            QPointF(max(0, (layout['run'] - metrics.horizontalAdvance(text)) / 2),
-                    layout['text_y'] + font_height), text)
-
     def _draw_image_element(self, painter, element, selected: bool):
         # Re-dithering a large photo costs ~100ms, so while a resize handle is
         # being dragged reuse the last bitmap stretched to the new bounds; the
@@ -924,13 +891,17 @@ class DesignCanvas(QWidget):
         if self.active_handle is not None and self.document.is_selected(element):
             image = element.peek_print_render()
         if image is None:
-            image = element.get_print_render(to_qimage)
+            image = element.get_print_render(
+                to_qimage, self.document.reverses(element))
 
         if image is not None and not image.isNull():
             painter.save()
             # Smoothing averages the dither dots down to the canvas the way the
             # eye does looking at a real printed label.
             painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+            if self.document.reverses(element):
+                # The dots are white, and turn over what is under them
+                painter.setCompositionMode(QPainter.CompositionMode_Difference)
             painter.drawImage(
                 QRectF(element.x, element.y, element.width, element.height), image)
             painter.restore()
@@ -953,14 +924,16 @@ class DesignCanvas(QWidget):
     def _draw_stored_graphic_element(self, painter, element, selected: bool):
         """Draw a ^XG/^IM reference: the real image if this session has it,
         otherwise a placeholder naming what it is waiting for."""
-        image = element.resolve()
-        qimage = to_qimage(image) if image is not None else None
+        qimage = to_qimage(element.print_rgba(self.document.reverses(element)))
 
         if qimage is not None and not qimage.isNull():
             painter.save()
             # Each dot magnified as the printer repeats it, not smoothed: the
             # box is the graphic times ^XG's whole magnifications
             painter.setRenderHint(QPainter.SmoothPixmapTransform, False)
+            if self.document.reverses(element):
+                # The dots are white, and turn over what is under them
+                painter.setCompositionMode(QPainter.CompositionMode_Difference)
             painter.drawImage(
                 QRectF(element.x, element.y, element.width, element.height), qimage)
             painter.restore()

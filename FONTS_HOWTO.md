@@ -147,7 +147,8 @@ can never match anything. A label that used two faces of one family therefore
 reopens with the second one:
 
 - unresolved to any local file (`font_path is None`),
-- drawn in a substitute face at the wrong width,
+- measured and drawn in DejaVu Sans, so its width is approximate
+  (`fonts.missing_face()`), and shown as `NAME (not installed)` in the editors,
 - listed by the pre-print check as `(source file unknown)`,
 - **absent from `uploadable`**, so "Upload & Print" cannot send it — only
   "Print Anyway" remains.

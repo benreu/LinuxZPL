@@ -32,6 +32,9 @@ ROWS, COLUMNS = 33, 30
 # correction.
 CAPACITY = {2: 84, 3: 84, 4: 93, 5: 77, 6: 93}
 
+# A printer printed nothing for a shorter message than this in modes 4 and 6
+FEWEST = 6
+
 # --- the five code sets -----------------------------------------------------
 
 # What each of the 64 values means in each code set, from ISO/IEC 16023
@@ -39,6 +42,7 @@ CAPACITY = {2: 84, 3: 84, 4: 93, 5: 77, 6: 93}
 # character: a shift covers the next character only, a latch lasts, and LOCK
 # makes the set just shifted into a latch.
 _ECI, _NS, _PAD, _LOCK = 'ECI', 'NS', 'PAD', 'LOCK'
+_END = 63
 _SPECIAL = ('\x1c', '\x1d', '\x1e')      # FS, GS and RS, in every set
 
 
@@ -102,73 +106,72 @@ def _digits(text: str) -> bool:
     return bool(text) and all('0' <= char <= '9' for char in text)
 
 
-def _compact(text: str) -> tuple:
-    """The message as codewords, in as few as the code sets allow, and the
-    set it ends in.
+def _in(code_set: str, char: str) -> bool:
+    """Whether a printer writes `char` in this set when the message is in it:
+    any it holds, but that of those both A and B hold B writes only the space
+    and the separators, and leaves the punctuation to A."""
+    places = _WHERE[char]
+    return code_set in places and (
+        code_set != 'B' or 'A' not in places or char == ' '
+        or char in _SPECIAL)
 
-    A shortest path over (characters written, set latched into): each step
-    writes one character in the current set, shifts for one, shifts for two
-    or three into set A from B, packs nine digits into a Numeric Shift, or
-    latches first. Every message starts in set A.
+
+def _compact(text: str) -> list:
+    """The message as codewords, the way a printer writes it, from set A.
+
+    Left to right, with no looking ahead but along the run of characters that
+    are not in the set it is in. Nine digits anywhere go in a Numeric Shift. One
+    character of B from A takes a shift, up to three of A from B one shift for
+    them all, and up to three of C, D or E a shift each; more latch the other
+    set, and so does any run from C, D or E back to A or B. A space
+    after a character of C, D or E belongs to its run. The first four
+    characters after a latch are written as they are, digits too.
     """
     for char in text:
         if char not in _WHERE:
             raise ValueError(f"MaxiCode has no way to carry {char!r}")
 
-    length = len(text)
-    # best[i][set] = (codewords, (previous i, previous set, codewords added))
-    best = [dict() for _ in range(length + 1)]
-    best[0]['A'] = (0, None)
-
-    def relax(i, code_set, cost, step):
-        if code_set not in best[i] or cost < best[i][code_set][0]:
-            best[i][code_set] = (cost, step)
-
-    for i in range(length + 1):
-        for code_set, (cost, _step) in list(best[i].items()):
-            for other in CODE_SETS:
-                if other != code_set:
-                    latch = _LATCHES[(code_set, other)]
-                    relax(i, other, cost + len(latch), (i, code_set, latch))
-        if i == length:
-            break
-        char = text[i]
-        for code_set, (cost, _step) in best[i].items():
-            here = CODE_SETS[code_set]
-            places = _WHERE[char]
-            if code_set in places:
-                relax(i + 1, code_set, cost + 1,
-                      (i, code_set, (places[code_set],)))
-            for other, value in places.items():
-                if other != code_set and 'SHIFT ' + other in here:
-                    relax(i + 1, code_set, cost + 2,
-                          (i, code_set, (here.index('SHIFT ' + other), value)))
-            if code_set == 'B':
-                for count in (2, 3):
-                    run = text[i:i + count]
-                    if len(run) == count and all('A' in _WHERE[c] for c in run):
-                        relax(i + count, 'B', cost + 1 + count,
-                              (i, 'B', (here.index(f'{count}SHIFT A'),)
-                               + tuple(_WHERE[c]['A'] for c in run)))
-            run = text[i:i + 9]
-            if len(run) == 9 and _digits(run):
-                # Nine digits as one 30-bit number in five codewords, from
-                # any set - a third the cost of writing them out.
-                number = int(run)
-                relax(i + 9, code_set, cost + 6,
-                      (i, code_set, (here.index(_NS),)
-                       + tuple((number >> shift) & 0x3F
-                               for shift in (24, 18, 12, 6, 0))))
-
-    # Fewest codewords wins; on a tie, a set that can pad without latching.
-    end = min(best[length], key=lambda s: (best[length][s][0], s in 'CD'))
     words = []
-    i, code_set = length, end
-    while best[i][code_set][1] is not None:
-        previous, previous_set, added = best[i][code_set][1]
-        words[:0] = added
-        i, code_set = previous, previous_set
-    return words, end
+    code_set = 'A'
+    i = 0
+    while i < len(text):
+        here = CODE_SETS[code_set]
+        digits = text[i:i + 9]
+        if len(digits) == 9 and _digits(digits):
+            # As one 30-bit number in five codewords
+            number = int(digits)
+            words.append(here.index(_NS))
+            words += [(number >> shift) & 0x3F for shift in (24, 18, 12, 6, 0)]
+            i += 9
+            continue
+        if _in(code_set, text[i]):
+            words.append(_WHERE[text[i]][code_set])
+            i += 1
+            continue
+        other = next(name for name in CODE_SETS if _in(name, text[i]))
+        far = other in 'CDE'
+        run = ''
+        for char in text[i:]:
+            if other not in _WHERE[char] or (
+                    _in(code_set, char) and not (far and char == ' ')):
+                break
+            run += char
+        values = [_WHERE[char][other] for char in run]
+        if ('SHIFT ' + other not in here
+                or len(run) > (1 if code_set + other == 'AB' else 3)):
+            words += _LATCHES[(code_set, other)]
+            words += values[:4]
+            code_set = other
+            i += len(values[:4])
+            continue
+        if code_set == 'B' and other == 'A' and len(run) > 1:
+            words.append(here.index(f'{len(run)}SHIFT A'))
+            words += values
+        else:
+            for value in values:
+                words += (here.index('SHIFT ' + other), value)
+        i += len(run)
+    return words
 
 
 # --- the primary message ----------------------------------------------------
@@ -244,20 +247,20 @@ def codewords(data: str, mode: int = 2, number: int = 1,
     if count > 1:
         body += [CODE_SETS['A'].index(_PAD),
                  ((number - 1) & 0x07) << 3 | ((count - 1) & 0x07)]
-    words, end = _compact(message)
-    body += words
+    if message:
+        body += _compact(message)
+    elif primary is not None:
+        # A sorting code with no message after it is followed by spaces
+        body += [CODE_SETS['A'].index(' ')] * (CAPACITY[mode] - len(body))
     capacity = CAPACITY[mode]
     if len(body) > capacity:
         raise ValueError(
             f"too much data for one symbol: {len(body)} codewords where "
             f"mode {mode} holds {capacity}")
     if len(body) < capacity:
-        # C and D have no PAD of their own, so the message goes back to A
-        # before it is filled out.
-        if end in 'CD':
-            body.append(CODE_SETS[end].index('LATCH A'))
-            end = 'A'
-        body += [CODE_SETS[end].index(_PAD)] * (capacity - len(body))
+        # The last value of a set, which is a latch in every one, and then PADs
+        body.append(_END)
+        body += [CODE_SETS['A'].index(_PAD)] * (capacity - len(body))
 
     if primary is None:
         primary, body = [mode] + body[:9], body[9:]
@@ -291,72 +294,87 @@ def encode(data: str, mode: int = 2, number: int = 1,
 # --- drawing it -------------------------------------------------------------
 
 # The standard's nominal symbol is 28.14 mm across - Zebra gives it as 1.11
-# inches - and thirty modules with the odd rows half a module over make that
-# 30.5 module pitches. Everything else is measured in those pitches.
+# inches - with the blank module it has to have either side of its thirty, so
+# a module pitch is a thirty-second of that. A printer lays the pitch out in
+# whole dots.
 SYMBOL_WIDTH_MM = 28.14
-_PITCH_MM = SYMBOL_WIDTH_MM / 30.5
+QUIET = 1
+_PITCH_MM = SYMBOL_WIDTH_MM / (COLUMNS + 2 * QUIET)
 _SQRT3 = math.sqrt(3)
-# Rows of hexagons nest, so they are closer together than a hexagon is tall.
+# Rows of hexagons nest, so they are closer together than a hexagon is tall
 _ROW = _SQRT3 / 2
-# A hexagon's cell, point to point, and the height it is drawn at - slightly
-# smaller, so neighbouring modules stay apart the way they print.
-_CELL = 2 / _SQRT3
-_HEX = 1.0
+# A hexagon a dot narrower than its pitch, and drawn a shade smaller than
+# that, so that neighbours stay apart
+_SHRINK = 0.98
+# ... which is what a 203 dpi printer draws to the dot. A 300 dpi one steps its
+# hexagon out a dot a row at either end, these many dots across.
+_HEXAGONS = {300: (3, 5, 7, 9, 9, 9, 9, 7, 5, 3)}
 # The bullseye (ISO/IEC 16023 section 4.11.4) is centred on the fifteenth
-# module of row 16. Its light centre is a cell across and its outermost ring
-# nine pitches, and between them five bands of equal width alternate dark and
-# light, the first dark.
-_CENTRE = (14.5, _CELL / 2 + 16 * _ROW)
-_INNER = _CELL / 2
-_OUTER = 4.5
-_WIDTH = 30.5
-_HEIGHT = 32 * _ROW + _CELL
+# module of row 16. Between its light centre, 0.51 mm in radius, and the edge of
+# its outermost ring, 3.87 mm, are five bands of equal width, dark and light by
+# turns, the first dark.
+_INNER_MM = 0.51
+_OUTER_MM = 3.87
+# The blank column and row a printer leaves between the point ^FO names and
+# the symbol
+_MARGIN = 1
 
 
-def _pitch(dpi: int) -> float:
-    """How many dots one module pitch is at this resolution."""
-    return dpi / 25.4 * _PITCH_MM
+def _pitches(dpi: int) -> tuple:
+    """(across, down): the dots from one module to the next in a row, and
+    from one row to the next, at this resolution."""
+    pitch = dpi / 25.4 * _PITCH_MM
+    return max(2, round(pitch)), max(2, round(pitch * _ROW))
 
 
 def size(dpi: int) -> tuple:
     """(width, height) in dots: the one size a MaxiCode prints at."""
-    pitch = _pitch(dpi)
-    return (math.ceil(_WIDTH * pitch - 1e-9), math.ceil(_HEIGHT * pitch - 1e-9))
+    across, down = _pitches(dpi)
+    return COLUMNS * across - 1 + _MARGIN, ROWS * down + 1 + _MARGIN
+
+
+def placed_width(dpi: int) -> int:
+    """The dots a right justified MaxiCode is placed by, which is the width
+    the standard gives it, blank modules and all."""
+    across, _down = _pitches(dpi)
+    return (COLUMNS + 2 * QUIET) * across
+
+
+def _hexagon(wide: int, tall: int, dpi: int) -> np.ndarray:
+    """One dark module's dots, standing on a point."""
+    ys, xs = np.mgrid[0:tall, 0:wide]
+    off = np.abs(xs + 0.5 - wide / 2)
+    if dpi in _HEXAGONS:
+        return off * 2 < np.array(_HEXAGONS[dpi])[:, None]
+    side = _SHRINK * wide / _SQRT3
+    return ((off <= _SHRINK * wide / 2)
+            & (off <= _SQRT3 * (side - np.abs(ys + 0.5 - tall / 2))))
 
 
 def raster(grid: list, dpi: int) -> np.ndarray:
-    """The symbol as dots at this resolution, dark where True.
-
-    A dot is dark when its centre falls in a dark hexagon or a dark ring of
-    the bullseye. Each dot is tested against the three rows of hexagons it
-    could be under, all at once.
-    """
-    pitch = _pitch(dpi)
+    """The symbol as dots at this resolution, dark where True: each dark
+    module a hexagon standing on a point, and the bullseye's rings, a dot dark
+    when its centre is in one."""
+    across, down = _pitches(dpi)
     width, height = size(dpi)
-    ys, xs = np.mgrid[0:height, 0:width]
-    u = (xs + 0.5) / pitch
-    v = (ys + 0.5) / pitch
-    modules = np.array(grid, dtype=bool)
     dark = np.zeros((height, width), dtype=bool)
 
-    nearest = np.rint((v - _CELL / 2) / _ROW).astype(int)
-    for step in (-1, 0, 1):
-        row = nearest + step
-        within = (row >= 0) & (row < ROWS)
-        row = np.clip(row, 0, ROWS - 1)
-        offset = 0.5 * (row & 1)
-        column = np.rint(u - 0.5 - offset).astype(int)
-        within &= (column >= 0) & (column < COLUMNS)
-        column = np.clip(column, 0, COLUMNS - 1)
-        across = np.abs(u - (column + 0.5 + offset))
-        down = np.abs(v - (_CELL / 2 + row * _ROW))
-        inside = ((across <= _HEX * _SQRT3 / 4)
-                  & (down <= _HEX / 2 - across / _SQRT3))
-        dark |= within & inside & modules[row, column]
+    wide, tall = across - 1, down + 1
+    hexagon = _hexagon(wide, tall, dpi)
+    for row, cells in enumerate(grid):
+        top = _MARGIN + row * down
+        for column, on in enumerate(cells):
+            if on:
+                left = _MARGIN + column * across + (row & 1) * (wide // 2)
+                dark[top:top + tall, left:left + wide] |= hexagon
 
-    distance = np.hypot(u - _CENTRE[0], v - _CENTRE[1])
-    band = np.floor((distance - _INNER) / ((_OUTER - _INNER) / 5)).astype(int)
-    dark |= (distance >= _INNER) & (distance < _OUTER) & (band % 2 == 0)
+    middle = (_MARGIN + 14 * across + math.ceil(wide / 2),
+              _MARGIN + 16 * down + tall // 2 + 1)
+    ys, xs = np.mgrid[0:height, 0:width]
+    distance = np.hypot(xs + 0.5 - middle[0], ys + 0.5 - middle[1])
+    inner, outer = (round(mm / 25.4 * dpi) for mm in (_INNER_MM, _OUTER_MM))
+    band = np.floor((distance - inner) * 5 / (outer - inner)).astype(int)
+    dark |= (distance >= inner) & (distance < outer) & (band % 2 == 0)
     return dark
 
 
@@ -382,6 +400,10 @@ def symbol(data: str, mode: int, number: int, count: int, dpi: int) -> tuple:
     Kept, because both canvases ask for it on every paint and a symbol that
     has not changed should not be encoded and drawn again each time.
     """
+    if mode > 3 and len(data) < FEWEST:
+        raise ValueError(
+            f"a printer prints no MaxiCode in mode {mode} for fewer than "
+            f"{FEWEST} characters")
     width, height = size(dpi)
     return (width, height,
             _runs(raster(encode(data, mode, number, count), dpi)))

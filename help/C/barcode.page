@@ -45,6 +45,10 @@
     Code 128 and Code 39 it is at least ten modules wide. The box does not
     include it, so keep other elements and the label's edge that far
     away.</p>
+    <p>Nor is anything under a barcode hidden by it. A printer only adds
+    black, so a line or a frame's edge that crosses one prints through it,
+    whichever is in front, and a scanner may not read it. The canvas and the
+    preview show it as it prints.</p>
     <p>A two-dimensional code, such as a QR Code or Data Matrix, is a grid
     whose size the data decides: more data, or more error correction, makes
     a bigger grid. <gui>Magnification</gui> (<gui>Module Size</gui> for
@@ -76,7 +80,7 @@
       <p>Of GS1 DataBar's twelve types, the canvas draws the UPC, EAN and
       GS1-128 ones. The DataBar types themselves (Omnidirectional to
       Expanded) are saved and sent to the printer, but the canvas shows only
-      their box.</p>
+      their box. None of the twelve prints its value in words.</p>
     </note>
   </section>
 
@@ -89,13 +93,17 @@
         <p>The height of the bars, in dots. For PDF417 and MicroPDF417 it is
         the height of each row. QR Code, Data Matrix, Aztec Code and MaxiCode
         have none: their size comes from their data.</p>
+        <p>Of GS1 DataBar's types only the two GS1-128 ones have it, and it
+        goes to a whole number of modules. The printer gives the others a
+        height that depends on <gui>Magnification</gui> alone.</p>
       </item>
       <item>
         <title><gui>Module Width</gui></title>
-        <p>The width of the narrowest bar, in dots, 1 to 20. Everything else
-        in the symbol is a multiple of it. QR Code and Aztec Code call it
-        <gui>Magnification</gui> and Data Matrix <gui>Module Size</gui>: the
-        size of each square. MaxiCode has none.</p>
+        <p>The width of the narrowest bar, in dots, 1 to 100. Everything else
+        in the symbol is a multiple of it. QR Code, Aztec Code and GS1
+        DataBar call it <gui>Magnification</gui>, 1 to 10, which is as big as a printer draws
+        them, and Data Matrix <gui>Module Size</gui>: the size of each square.
+        MaxiCode has none.</p>
       </item>
       <item>
         <title><gui>Ratio</gui></title>
@@ -106,19 +114,30 @@
       <item>
         <title><gui>Value Text</gui> and <gui>Text Height</gui></title>
         <p>Whether the value is printed in words <gui>Below the bars</gui>,
-        <gui>Above the bars</gui>, or <gui>Not printed</gui>, and how
-        tall. LinuxZPL names the font the value prints in, the printer's
-        font 0 at <gui>Text Height</gui>, so it prints as the canvas shows
-        it. A barcode in a label you opened keeps the font the label names
-        for it. UPC-A is the exception: its printer picks the value's font
-        itself, from the module width, which the canvas does not
-        show.</p>
+        <gui>Above the bars</gui>, or <gui>Not printed</gui>.</p>
+        <p>A Code 128's value prints in a font you can size, with <gui>Text
+        Height</gui>: the printer's font 0, or the font a label you opened
+        names for it. It starts at the left edge of the bars, and runs on
+        past them if it is longer. In the <gui>UCC/EAN</gui> mode the printer
+        ignores <gui>Text Height</gui>, centres the value and sizes it to fill
+        the bars.</p>
+        <p>The other kinds have no <gui>Text Height</gui>. The printer sets
+        their values in a small font of its own, which grows with
+        <gui>Module Width</gui>, and centres them. A Code 128 in a label that
+        names no font for it prints that way too, until you change its
+        <gui>Text Height</gui>.</p>
+        <p>The digits under an EAN-13, EAN-8, UPC-A or UPC-E stand among its
+        longer bars. The first digit of all but an EAN-8, and the last of a
+        UPC-A or UPC-E, print beside the bars and outside the barcode's box,
+        so leave room for them.</p>
       </item>
       <item>
         <title>The check digit</title>
-        <p>Its row is named for the kind. <gui>UCC Check Digit</gui> (Code
-        128), <gui>Mod-43 Check Digit</gui> (Code 39) and <gui>Mod-10 Check
-        Digit</gui> (Interleaved 2 of 5) add one. UPC-A, UPC-E, Code 93 and
+        <p>Its row is named for the kind. <gui>Mod-43 Check Digit</gui> (Code
+        39) and <gui>Mod-10 Check Digit</gui> (Interleaved 2 of 5) add one.
+        <gui>UCC Check Digit</gui> (Code 128) adds one only when
+        <gui>Mode</gui> is <gui>None</gui> and the value ends with an odd
+        digit in subset C; anywhere else the printer ignores it. UPC-A, UPC-E, Code 93 and
         Plessey always carry one, so <gui>Print Check Digit</gui>,
         <gui>Print Check Characters</gui> and <gui>Print Check Digits</gui>
         only say whether the printed value shows it. MSI has <gui>Check
@@ -127,15 +146,46 @@
       </item>
       <item>
         <title><gui>Mode</gui></title>
-        <p>For Code 128. <gui>Automatic (uses subset C for digits)</gui>
-        packs runs of digits two to a symbol, making the barcode
-        shorter.</p>
+        <p>For Code 128, how the value becomes bars:</p>
+        <list>
+          <item>
+            <p><gui>None</gui> prints the value as it is written. A
+            <key>&gt;</key> and the character after it are a code to the
+            printer: <input>&gt;;</input> at the start packs digits two to a
+            symbol, and <input>&gt;8</input> is the FNC1 that marks a GS1-128
+            barcode. The printer leaves out a <key>~</key> or a <key>^</key>
+            typed as it is: type <input>&gt;=</input> for a <key>~</key> and
+            <input>&gt;&lt;</input> for a <key>^</key>.</p>
+          </item>
+          <item>
+            <p><gui>Automatic (uses subset C for digits)</gui> packs runs of
+            four digits or more two to a symbol, making the barcode shorter.
+            A <key>&gt;</key> is only a character. Type
+            <input>\\</input> for each backslash you want, and
+            <input>\&amp;</input> for a new line: the printer leaves out a
+            single backslash.</p>
+          </item>
+          <item>
+            <p><gui>UCC case</gui> is for the number on a shipping case: 19
+            digits, filled up with zeros on the left if there are fewer. The
+            printer adds the FNC1 and the check digit.</p>
+          </item>
+          <item>
+            <p><gui>UCC/EAN</gui> is for GS1 application identifiers, written
+            in parentheses: <input>(01)09501101530003(10)AB12</input>. The
+            printer adds the FNC1, leaves the parentheses and spaces out of
+            the bars, and works out the last digit of a 00, 01 or 02 that
+            comes first. Put <input>&gt;8</input> after a value of varying
+            length when another identifier follows it.</p>
+          </item>
+        </list>
       </item>
       <item>
         <title><gui>Orientation</gui></title>
         <p>Turns the barcode, as it turns <link xref="text">text</link>.
         Turned 90° or 270°, its box's width and height swap, and the side
-        handles then set the bar height.</p>
+        handles then set the bar height. A QR Code always prints upright, so
+        it has none.</p>
       </item>
       <item>
         <title><gui>Variable</gui></title>
@@ -155,12 +205,28 @@
 
   <section id="fixed-length">
     <title>Values the barcode changes</title>
-    <p>EAN-13 takes the last twelve digits of its value, padded on the left
-    with zeros if there are fewer, and adds its own check digit. The UPC/EAN
-    Extension fits its value to two digits or five in the same way. Neither
-    refuses a value of the wrong length. Interleaved 2 of 5 needs an even
-    number of digits, so a zero is put in front of an odd number. The canvas
-    and the printed value show the digits as the barcode holds them.</p>
+    <p>UPC-A holds eleven digits, EAN-13 twelve and EAN-8 seven, and each adds
+    its own check digit. Zeros go in front of a value with fewer. Give one
+    digit more and it is taken for the check digit: the printer leaves it off
+    and works out its own, so a value with its check digit prints the same
+    barcode as one without.</p>
+    <p>UPC-E takes the ten digits of a product's full number, without the
+    number system in front, and shortens them. It also takes the six digits
+    already shortened, with or without the number system in front and the
+    check digit after. A full number that can't be shortened shows as a
+    crossed-out box, because the printer would print another number's
+    barcode.</p>
+    <p>Give Postnet and PLANET a ZIP code of 5, 9 or 11 digits without its
+    check digit, which the printer adds. It adds another to a value that has
+    one already.</p>
+    <p>Code 39 and Code 93 leave out any character they don't have.</p>
+    <p>In PDF417 and MicroPDF417, <input>\&amp;</input> starts a new line and
+    <input>\\</input> is one backslash. The printer leaves out a backslash in
+    front of anything else, so type two for each one you want.</p>
+    <p>The UPC/EAN Extension fits its value to two digits or five.
+    Interleaved 2 of 5 needs an even number of digits, so a zero is put in
+    front of an odd number. The canvas and the printed value show the digits
+    as the barcode holds them.</p>
   </section>
 
   <section id="special">

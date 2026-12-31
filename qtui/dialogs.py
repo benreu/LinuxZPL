@@ -40,7 +40,6 @@ from zplcore import (connection as zpl_connection,
 from zplcore.connection import Connection, PortProblem
 from zplcore.print_settings import AsWritten, PrintSettings
 from zplcore.model import (BARCODE_CHECK_DIGIT, BARCODE_CONTROL_CHARACTERS,
-                           BARCODE_FEATURES,
                            BARCODE_MODES, BARCODE_ORIENTATIONS,
                            BARCODE_PARAMETERS, BARCODE_SERIES, BarcodeSpin,
                            MAX_SERIES_ORIGINS,
@@ -49,11 +48,13 @@ from zplcore.model import (BARCODE_CHECK_DIGIT, BARCODE_CONTROL_CHARACTERS,
                            STORED_GRAPHIC_COMMANDS, STORED_GRAPHIC_DEVICES,
                            TEXT_BLOCK_JUSTIFICATIONS, TEXT_BLOCKS,
                            TEXT_DIRECTIONS, TEXT_JUSTIFICATIONS,
+                           WIDEST_MODULE,
                            BarcodeElement, CircleElement,
                            DiagonalLineElement, Document, EllipseElement,
                            FieldBlock, FrameElement, GraphicSymbolElement,
                            StoredGraphicElement, TextBlock, TextElement,
-                           graphic_symbol_choices)
+                           barcode_features, graphic_symbol_choices,
+                           largest_module)
 
 from .busy import BusyBar
 from .canvas import to_qimage
@@ -75,6 +76,16 @@ def warn_unsupported(parent, commands):
     box.setInformativeText(
         f"{', '.join(commands)}\n\nThese are not shown on the canvas, and "
         f"saving will not preserve them.")
+    box.exec_()
+
+
+def warn_several_labels(parent, text, detail):
+    """Say that what was opened held several labels, now merged into one."""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Warning)
+    box.setWindowTitle("Several labels")
+    box.setText(text)
+    box.setInformativeText(detail)
     box.exec_()
 
 
@@ -730,9 +741,9 @@ def _text_format_rows(editor, form, element: TextElement,
     Edit Text and Edit Time Field both call this, so a clock field is styled
     the same way a plain one is. The caller adds its own text row, size and
     orientation first, sets the element's text, then calls `apply()`, which
-    reads these fields back onto the element. `text_block_chosen()` says
-    whether a ^TB is ticked, because the caller must know before it sets the
-    text: a ^TB has no line break to write a typed one as.
+    reads these fields back onto the element. `chosen_kind()` says
+    which block is ticked, because the caller must know before it sets the
+    text, which each writes in its own way (textraster.typed_data).
     """
     # ^FP: which way the characters run inside that turn, and how far apart
     direction_combo = QComboBox()
@@ -758,16 +769,13 @@ def _text_format_rows(editor, form, element: TextElement,
     form.addRow("Reverse:", fr_check)
     set_tip(fr_check, 'reverse_print', form)
 
-    chosen = {'path': element.font_path, 'family': element.font_family}
+    # The name is the label's own, for a font that is not installed here
+    chosen = {'path': element.font_path, 'family': element.font_family,
+              'name': element.printer_font_name}
 
     def font_display():
-        if chosen['family']:
-            mapped = zpl_fonts.mapped_name_for_file(chosen['path'])
-            if mapped:
-                return f"{chosen['family']} ({mapped})"
-            return chosen['family']
-        return (f"Default ({document.font_family})" if document.font_family
-                else "Default")
+        return zpl_fonts.font_row_text(chosen['path'], chosen['family'],
+                                       chosen['name'], document.font_family)
 
     font_row = QWidget()
     font_layout = QHBoxLayout(font_row)
@@ -799,8 +807,8 @@ def _text_format_rows(editor, form, element: TextElement,
         editor.changed()
 
     def on_clear():
-        # Back to the document font, or the printer's built-in font A.
-        chosen['family'], chosen['path'] = None, None
+        # Back to the document font, or the printer's built-in font F.
+        chosen['family'], chosen['path'], chosen['name'] = None, None, None
         font_label.setText(font_display())
         editor.changed()
 
@@ -919,8 +927,12 @@ def _text_format_rows(editor, form, element: TextElement,
     wrap_check.stateChanged.connect(sync_block_fields)
     kind_combo.currentIndexChanged.connect(sync_block_fields)
 
+    def chosen_kind():
+        """'FB' or 'TB', or None for text that is not to be wrapped"""
+        return kind_combo.currentData() if wrap_check.isChecked() else None
+
     def text_block_chosen():
-        return wrap_check.isChecked() and kind_combo.currentData() == 'TB'
+        return chosen_kind() == 'TB'
 
     def show_block(new_block):
         """Tick Wrap and show a field block the element was just given."""
@@ -968,7 +980,8 @@ def _text_format_rows(editor, form, element: TextElement,
             # Unticked. A forced break left behind would print as the two
             # characters it is written with, so the lines are joined
             # rather than abandoned to the printer.
-            element.text = textraster.join_lines(element.text)
+            element.text = textraster.join_lines(element.text,
+                                                 element.block)
             element.block = None
             if show_text is not None:
                 show_text()
@@ -976,11 +989,13 @@ def _text_format_rows(editor, form, element: TextElement,
             # A break typed into an element that never had a block still
             # needs one, for the same reason. Sized to the longest line,
             # so nothing moves.
-            element.block = element.default_block(document.font_path,
-                                                  document.dpi)
+            element.block = element.default_block(
+                document.font_path, document.dpi, FieldBlock(1))
             show_block(element.block)
 
-        if chosen['path'] != element.font_path:
+        if chosen['path'] != element.font_path or (
+                not chosen['path']
+                and chosen['name'] != element.printer_font_name):
             if chosen['path']:
                 # The font is only recorded here; it is uploaded at print
                 # time, so choosing a font never blocks on the network.
@@ -1022,7 +1037,7 @@ def _text_format_rows(editor, form, element: TextElement,
         if isinstance(element.block, FieldBlock):
             show_block(element.block)
 
-    return SimpleNamespace(text_block_chosen=text_block_chosen, apply=apply,
+    return SimpleNamespace(chosen_kind=chosen_kind, apply=apply,
                            shrink_typed=shrink_typed)
 
 
@@ -1174,11 +1189,10 @@ def text_form(element: TextElement, document: Document) -> EditorForm:
     form = editor.rows
 
     # Multi-line, because ZPL's forced break is two characters a user should
-    # never have to spell: Enter here becomes \& on the way out. A ^TB breaks
-    # no line at \&, so its data is shown as it is.
+    # never have to spell: Enter here becomes \& on the way out, and in a ^FB
+    # a \ two of them. A ^TB does neither, so its data is shown as it is.
     text_edit = QPlainTextEdit(
-        element.text if isinstance(element.block, TextBlock)
-        else textraster.to_editor(element.text))
+        textraster.to_editor(element.text, element.block))
     text_edit.setObjectName("text")
     text_edit.setMinimumHeight(4 * QFontMetrics(text_edit.font()).height())
     form.addRow("Text:", text_edit)
@@ -1198,7 +1212,8 @@ def text_form(element: TextElement, document: Document) -> EditorForm:
 
     fmt = _text_format_rows(
         editor, form, element, document,
-        show_text=lambda: _set_quietly(text_edit, textraster.to_editor(element.text)))
+        show_text=lambda: _set_quietly(
+            text_edit, textraster.to_editor(element.text, element.block)))
 
 
     apply_name = _name_row(form, element)
@@ -1207,11 +1222,9 @@ def text_form(element: TextElement, document: Document) -> EditorForm:
         # Where the block was, which narrowing it keeps the text at
         before = document.block_place(element)
         apply_name(element)
-        # A ^TB has no line break to write a typed one as, so it is a space
         old_text = element.text
-        element.text = (textraster.from_editor_unbroken
-                        if fmt.text_block_chosen()
-                        else textraster.from_editor)(text_edit.toPlainText())
+        element.text = textraster.typed_data(text_edit.toPlainText(), element,
+                                             fmt.chosen_kind())
         sizes.apply()
         element.orientation = orientation_combo.currentData()
         element.height = element.font_height
@@ -1328,7 +1341,7 @@ def serial_form(element: TextElement, document: Document) -> EditorForm:
     editor = EditorForm("Edit Serial Field")
     form = editor.rows
 
-    text_edit = QLineEdit(element.text)
+    text_edit = QLineEdit(element.own_data())
     text_edit.setObjectName("serial_start")
     form.addRow("Start Value:", text_edit)
     set_tip(text_edit, 'serial_start', form)
@@ -1376,8 +1389,9 @@ def serial_form(element: TextElement, document: Document) -> EditorForm:
         # Where the block was, which narrowing it keeps the text at
         before = document.block_place(element)
         apply_name(element)
-        old_text = element.text
-        element.text = text_edit.text()
+        literal, old_text = element.text, element.own_data()
+        element.set_own_data(text_edit.text())
+        element.text = element.own_data()
         sizes.apply()
         element.orientation = orientation_combo.currentData()
         element.height = element.font_height
@@ -1396,6 +1410,11 @@ def serial_form(element: TextElement, document: Document) -> EditorForm:
         # and that is the wrapped marker for as long as this stays a serial
         # field.
         fmt.shrink_typed(old_text, height_spin, width_spin)
+        if element.serial_increment is not None and (
+                not literal or element.text == old_text):
+            # A file may have the number in its ^SN alone, or other data in
+            # the ^FD, which prints nothing: that stays as it is spelled
+            element.text = literal
         document.sync_text_width(element)
         # Narrowed to the text, or widened back up to the Wrap Width
         document.hug_block(element, before)
@@ -1961,7 +1980,7 @@ def barcode_form(element) -> EditorForm:
         [c for _l, c in BARCODE_SYMBOLOGIES].index(element.symbology))
     form.addRow("Symbology:", symbology_combo)
 
-    value_edit = QLineEdit(element.barcode_value)
+    value_edit = QLineEdit(element.own_data())
     value_edit.setObjectName("value")
     form.addRow("Barcode Value:", value_edit)
 
@@ -2007,7 +2026,7 @@ def barcode_form(element) -> EditorForm:
     height_label = form.labelForField(height_spin)
 
     module_spin = QSpinBox()
-    module_spin.setRange(1, 20)
+    module_spin.setRange(1, WIDEST_MODULE)
     module_spin.setValue(element.module_width)
     module_spin.setObjectName("module_width")
     form.addRow("Module Width:", module_spin)
@@ -2112,7 +2131,8 @@ def barcode_form(element) -> EditorForm:
 
     font_spin = QSpinBox()
     font_spin.setRange(6, 200)
-    font_spin.setValue(int((element.font or element.DEFAULT_FONT)[1]))
+    font_spin.setValue(int(element.text_font()[1]))
+    font_spin.setObjectName("text_height")
     form.addRow("Text Height:", font_spin)
 
     check_combo = QComboBox()
@@ -2207,13 +2227,23 @@ def barcode_form(element) -> EditorForm:
     apply_field_number = _field_number_rows(form, element)
     apply_name = _name_row(form, element)
 
+    def _update_height_row(_index=None):
+        height = barcode_features(symbology_combo.currentData(),
+                                  _extra_value('databar_type'))['height']
+        for widget in (height_spin, height_label):
+            widget.setVisible(height is not None)
+        if height is not None:
+            height_spin.setRange(*height)
+
     def _update_visible_rows():
         # Each symbology carries a different subset of these rows - Code
         # 128's mode, a check digit only some of them have (and call
         # something different), a ratio that only matters for the two not
         # drawn at a fixed one. Showing every row for every symbology would
         # offer a Mode a Code 39 barcode has no ZPL parameter for at all.
-        features = BARCODE_FEATURES[symbology_combo.currentData()]
+        _load_extra_rows()
+        features = barcode_features(symbology_combo.currentData(),
+                                    _extra_value('databar_type'))
         for widget in (mode_combo, mode_label):
             widget.setVisible(features['mode'])
         for widget in (ratio_spin, ratio_label):
@@ -2229,18 +2259,19 @@ def barcode_form(element) -> EditorForm:
                          zpl_tips.CHECK_DIGIT[features['check_digit']], form)
         # A matrix symbology's size is its own grid, so it has no bar height
         # to offer and its module width is a magnification of that grid.
-        for widget in (height_spin, height_label):
-            widget.setVisible(features['height'] is not None)
-        if features['height'] is not None:
-            height_spin.setRange(*features['height'])
+        _update_height_row()
         for widget in (module_spin, module_label):
             widget.setVisible(features['module_width'] is not None)
         if features['module_width'] is not None:
             module_label.setText(features['module_width'] + ":")
+            module_spin.setMaximum(
+                largest_module(symbology_combo.currentData()))
         # ...and no interpretation line, so neither the line nor its font.
-        for widget in (text_combo, form.labelForField(text_combo),
-                       font_spin, form.labelForField(font_spin)):
+        for widget in (text_combo, form.labelForField(text_combo)):
             widget.setVisible(bool(features['text']))
+        # The printer sets every line but a Code 128's in a font of its own.
+        for widget in (font_spin, form.labelForField(font_spin)):
+            widget.setVisible(features['text_font'])
         # A MaxiCode has no orientation to set, and a message built out of
         # characters only the Insert buttons can write.
         for widget in (orientation_combo,
@@ -2250,14 +2281,17 @@ def barcode_form(element) -> EditorForm:
             widget.setVisible(features['control_chars'])
         for widget in (positions_box, positions_label):
             widget.setVisible(symbology_combo.currentData() in BARCODE_SERIES)
-        _load_extra_rows()
 
     symbology_combo.currentIndexChanged.connect(_update_visible_rows)
+    # Some types of GS1 DataBar have a height and some are given one
+    extra_rows['databar_type'][0].currentIndexChanged.connect(
+        _update_height_row)
     _update_visible_rows()
+    asked = {'height': font_spin.value()}
 
     def _apply():
         element.symbology = symbology_combo.currentData()
-        element.barcode_value = value_edit.text()
+        element.set_own_data(value_edit.text())
         element.hex_indicator = pending['indicator']
         element.bar_height = height_spin.value()
         element.module_width = module_spin.value()
@@ -2279,11 +2313,18 @@ def barcode_form(element) -> EditorForm:
         element.set_series_positions(_position_rows()
                                      if element.symbology in BARCODE_SERIES
                                      else [])
-        if element.show_text:
-            # With the line switched on, name the font it prints in rather than
-            # leaving it to whatever the printer happens to have selected.
+        if element.takes_font() and font_spin.value() != asked['height']:
+            # Only a height asked for names a font. One the label gave no ^A
+            # prints in the printer's own, which an edit of anything else has
+            # no business changing.
             code = element.font[0] if element.font else element.DEFAULT_FONT[0]
             element.font = (code, font_spin.value(), font_spin.value())
+        # The printer's own font goes by the module width, so the row keeps up
+        # with an edit of that. Filling it in is not an edit of it.
+        font_spin.blockSignals(True)
+        font_spin.setValue(int(element.text_font()[1]))
+        font_spin.blockSignals(False)
+        asked['height'] = font_spin.value()
         element.sync_box()
 
     return editor.finish(_apply)

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>LinuxZPL</title>
+  <rect x="4" y="4" width="120" height="120" rx="30" fill="#000"/>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="#fff"/>
+  <g fill="#000">
+    <path d="M23 26H105V42L57 84H105V102H23V86L71 44H23Z"/>
+    <path d="M23 51H31V71L23 78ZM36 51H40V63L36 67ZM45 51H53L45 58Z"/>
+    <path transform="rotate(180 64 64)" d="M23 51H31V71L23 78ZM36 51H40V63L36 67ZM45 51H53L45 58Z"/>
+  </g>
+</svg>

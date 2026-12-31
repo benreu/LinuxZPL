@@ -184,6 +184,10 @@
       since moving it would change what prints.</p></item>
       <item><p>The author's comments (<code>^FX</code>) stay with their
       fields.</p></item>
+      <item><p>A file that holds several labels opens with all of them
+      together on one label, and a warning says so. Saving would replace the
+      separate labels with that one, so to keep them, close the file without
+      saving and put each label in a file of its own.</p></item>
       <item><p>Commands LinuxZPL does not understand are listed when the
       file opens. They are not drawn, and saving does not keep
       them.</p></item>

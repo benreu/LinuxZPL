@@ -232,9 +232,11 @@ def _painted(element, under=None):
 
 dark = _painted(EllipseElement(50, 50, 200, 100, 10))
 check("the GTK canvas paints ^GE as a ring, the corners and the middle empty",
-      dark(150, 54) and dark(54, 100) and dark(245, 100)
+      dark(150, 60) and dark(60, 100) and dark(239, 100)
+      and not dark(150, 62) and not dark(62, 100)
       and not dark(52, 52) and not dark(150, 100),
-      (dark(150, 54), dark(54, 100), dark(245, 100), dark(52, 52), dark(150, 100)))
+      (dark(150, 60), dark(60, 100), dark(239, 100), dark(150, 62), dark(62, 100),
+       dark(52, 52), dark(150, 100)))
 dark = _painted(EllipseElement(50, 50, 200, 100, 50))
 check("and fills it once the border reaches half the shorter side",
       dark(150, 100) and not dark(52, 52), (dark(150, 100), dark(52, 52)))
@@ -244,6 +246,53 @@ dark = _painted(reversed_oval, under=(50, 50, 100, 100))
 check("and inverts under the ring for ^FR, ignoring its colour",
       not dark(54, 100) and dark(245, 100) and dark(100, 100),
       (dark(54, 100), dark(245, 100), dark(100, 100)))
+
+# --- an image's white dots print nothing -----------------------------------
+
+from PIL import Image
+from zplcore import graphic_store
+from zplcore.model import (FrameElement, ImageElement,
+                           StoredGraphicElement)
+
+
+def _over_a_rule(element):
+    """The element drawn over a black rule: whether each of four dots is
+    dark - in its black half and its white, on the rule and off it."""
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 100, 60)
+    ctx = cairo.Context(surface)
+    ctx.set_source_rgb(1, 1, 1); ctx.paint()
+    ctx.set_source_rgb(0, 0, 0); ctx.rectangle(0, 22, 100, 4); ctx.fill()
+    window.design_canvas._draw_element(ctx, element, False)
+    surface.flush()
+    data, stride = surface.get_data(), surface.get_stride()
+    return [data[y * stride + 4 * x] < 100
+            for x, y in ((23, 24), (23, 29), (33, 24), (33, 29))]
+
+
+_halves = Image.new('1', (16, 12), 1)
+_halves.paste(0, (0, 0, 8, 12))
+graphic_store.store('R:HALVES.GRF', _halves)
+_stored = StoredGraphicElement(20, 20, 16, 12, 'XG', 'R:HALVES.GRF')
+_embedded = ImageElement(20, 20, 16, 12, _pil_image=_halves.convert('L'))
+_shown = []
+for _element in (_stored, _embedded):
+    for _element.reverse_print in (False, True):
+        _shown.append(_over_a_rule(_element))
+check("the GTK canvas lets what is under an image's white dots show, and ^FR "
+      "turns over what is under its black ones",
+      _shown == [[True, True, True, False], [False, True, True, False]] * 2,
+      _shown)
+_elsewhere = window.design_canvas.document.transform
+window.design_canvas.document.transform = _elsewhere.copy()
+window.design_canvas.document.transform.reverse = True
+_turned = []
+for _element in (_stored, _embedded, FrameElement(20, 20, 8, 12, 8)):
+    _element.reverse_print = False
+    _turned.append(_over_a_rule(_element))
+check("and ^LR, the whole label's, as ^FR does", _turned
+      == [[False, True, True, False]] * 3, _turned)
+window.design_canvas.document.transform = _elsewhere
+graphic_store.delete('R:HALVES.GRF')
 
 # --- + Symbol and Edit Symbol: the five ^GS symbols ------------------------
 
@@ -846,6 +895,19 @@ _p_wrap.set_active(False)
 _p_shown = _p_buffer.get_text(_p_buffer.get_start_iter(), _p_buffer.get_end_iter(), False)
 check("clearing Wrap joins the lines, and the text box shows them joined",
       p_text.block is None and '\n' not in _p_shown, _p_shown)
+_p_steps = []
+for _p_do in (lambda: _p_buffer.set_text('C:\\dir'),
+              lambda: _p_wrap.set_active(True),
+              lambda: _p_buffer.set_text('C:\\dirs'),
+              lambda: _p_wrap.set_active(False)):
+    _p_do()
+    _p_steps.append((p_text.text, _p_buffer.get_text(
+        _p_buffer.get_start_iter(), _p_buffer.get_end_iter(), False)))
+check("a backslash prints wrapped and unwrapped, and the text box always "
+      "shows the one that was typed",
+      _p_steps == [('C:\\dir', 'C:\\dir'), ('C:\\\\dir', 'C:\\dir'),
+                   ('C:\\\\dirs', 'C:\\dirs'), ('C:\\dirs', 'C:\\dirs')],
+      _p_steps)
 pp.finish_edit()
 
 # X and Y, on one element and on a group
@@ -1528,6 +1590,20 @@ def _gtk_pixel(surface, x, y):
     return data[offset + 2], data[offset + 1], data[offset]
 
 
+_through = cairo.ImageSurface(cairo.FORMAT_ARGB32, 200, 100)
+_through_cr = cairo.Context(_through)
+_through_cr.set_source_rgb(1, 0, 0)
+_through_cr.paint()
+gtk_canvas.DesignCanvas(
+    document=_PlDocument(400, 400, dpi=203))._draw_barcode_element(
+        _through_cr, _PlBarcode(20, 20, 60, '1'), False)
+_through.flush()
+_through_seen = {_gtk_pixel(_through, x, y)
+                 for x in range(24, 60) for y in range(24, 70)}
+check("GTK: what a bar code is drawn over shows through it, as it prints",
+      _through_seen == {(255, 0, 0), (0, 0, 0)}, _through_seen)
+
+
 def _gtk_is_line(rgb):
     return rgb[0] > 150 and rgb[1] < 80 and rgb[2] < 80
 
@@ -1577,10 +1653,51 @@ def _bf_pixels(element, label_font=None):
 
 
 bf_plain = _PlBarcode(20, 20, 60, '12345', font=('0', 30, 30))
+bf_same = _PlBarcode(20, 20, 60, '12345', font=('@', 30, 30))
+bf_same.font_path = bf_bar.font_path
 check("GTK: the canvas draws a barcode's line in its own font",
       bf_bar.font_path
-      and _bf_pixels(bf_bar) == _bf_pixels(bf_plain, bf_bar.font_path)
-      != _bf_pixels(bf_plain))
+      and _bf_pixels(bf_bar) == _bf_pixels(bf_same) != _bf_pixels(bf_plain))
+check("GTK: and one in font 0 in font 0, whatever font the label's text is in",
+      _bf_pixels(bf_plain, bf_bar.font_path) == _bf_pixels(bf_plain))
+
+# The printer sets every other symbology's line in a font of its own, and so a
+# Code 128's that has no ^A: only its Text Height gives it one
+from zplcore import symbology as bf_symbology
+
+
+def _bf_editor(element):
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    form = gtk_editors.barcode_form(window, box, element)
+    box.show_all()
+    form.after_show()
+    spins = _find_all(box, Gtk.SpinButton)
+    return form, spins, next(s for s in spins if s.get_name() == 'text_height')
+
+
+bf_shown = [name for name in bf_symbology.SYMBOLOGIES
+            if _bf_editor(_PlBarcode(20, 20, symbology=name))[2]
+            .get_parent().get_visible()]
+check("GTK: Code 128 is the one symbology with a Text Height to set",
+      bf_shown == ['code128'], bf_shown)
+bf_bare = zpl_parser.parse_zpl(
+    '^XA^FO20,20^BY2^BCN,60^FD12345^FS^XZ')[0].elements[0]
+bf_form, bf_spins, bf_height = _bf_editor(bf_bare)
+bf_module = next(s for s in bf_spins if s.get_value() == 2)
+bf_shown = [bf_height.get_value()]
+next(s for s in bf_spins if s.get_value() == 60).set_value(70)
+bf_form.apply()
+bf_shown.append((bf_bare.bar_height, bf_bare.font, '^A' in bf_bare.to_zpl()))
+bf_module.set_value(3)
+bf_form.apply()
+bf_shown.append((bf_height.get_value(), bf_bare.font))
+bf_height.set_value(30)
+bf_form.apply()
+bf_shown.append((bf_bare.font, '^A0N,30,30' in bf_bare.to_zpl()))
+check("GTK: a Code 128 with no ^A gains one when its Text Height changes, and "
+      "not before",
+      bf_shown == [18, (70, None, False), (27, None), (('0', 30, 30), True)],
+      bf_shown)
 
 # --- a rotated fallback field still honours font_width -----------------------
 # The toy-font fallback (^AF, i.e. no downloaded font) used to scale a field
@@ -1669,8 +1786,8 @@ def fp_ink(font_path):
 
 from zplcore import fonts as zpl_fonts
 STANDIN = zpl_fonts.resident_face('0')
-# Without a font file, font 0 is drawn in its stand-in where that is
-# installed, and in the toy font where it is not - which is how this machine
+# Without a font file, font 0 is drawn in its stand-in where there is one, and
+# in the toy font where there is not - which is how this machine
 # is made to look for the second
 for fp_path, fp_standin, fp_how in (
         (zpl_fonts.file_for_family('DejaVu Sans'), STANDIN, "with a font file"),
@@ -1828,6 +1945,40 @@ check("OK writes the gap as ^FP and keeps the ^SN",
       sf_zpl)
 document.elements.remove(sf_el)
 
+# A file may have the number in its ^SN alone, or other data in the ^FD. The
+# row shows what prints, and an edit elsewhere leaves both as they are.
+def sf_edit(field, start=None):
+    element = zpl_parser.parse_zpl(
+        f"^XA^FO9,9{field}^FS^XZ")[0].elements[0]
+    document.elements.append(element)
+    window.open_editor_window(element)
+    dialog = window._editors[id(element)]
+    body = _editor_body(dialog)
+    if element.element_type == 'barcode':
+        row = next(e for e in _find_all(body, Gtk.Entry)
+                   if e.get_text() == element.own_data() != '')
+    else:
+        row = next(e for e in _find_all(body, Gtk.Entry)
+                   if e.get_name() == 'serial_start')
+        next(w for w in _find_all(body, Gtk.SpinButton)
+             if w.get_name() == 'char_gap').set_value(7)
+    shown = row.get_text()
+    if start is not None:
+        row.set_text(start)
+    dialog.response(Gtk.ResponseType.OK)
+    document.elements.remove(element)
+    return shown, element.to_zpl().strip().split('\n')[-1]
+sf_seen = [sf_edit(*a) for a in (
+    ('^A0N,30,30^SN001,1,Y',), ('^A0N,30,30^FDab^SN5,1,N',),
+    ('^A0N,30,30^SN001,1,Y', '020'), ('^A0N,30,30^FD001^SN001,1,Y', '020'),
+    ('^BCN,60^SN001,1,Y',), ('^BCN,60^SN001,1,Y', '020'),
+    ('^BCN,60^FD12^SN12,1,N', '34'))]
+check("the number an ^SN has alone is shown, kept, and changed where it prints",
+      sf_seen == [('001', '^FD^SN001,1,Y^FS'), ('5', '^FDab^SN5,1,N^FS'),
+                  ('001', '^FD^SN020,1,Y^FS'), ('001', '^FD020^SN020,1,Y^FS'),
+                  ('001', '^FD^SN001,1,Y^FS'), ('001', '^FD^SN020,1,Y^FS'),
+                  ('12', '^FD34^SN34,1,N^FS')], sf_seen)
+
 # --- Edit Numbered Field: the same font, direction and wrap rows ------------
 
 nf_el = document.add_numbered_element(7, 'Batch')
@@ -1870,8 +2021,7 @@ for nm_label, nm_el in (
 # --- font 0 is drawn in its stand-in ----------------------------------------
 # The Qt half is in test_core. With the stand-in installed a font 0 field has
 # a face, so the canvas draws it with the shared raster, its H standing where
-# the preview's does, within the canvas's own two-dot margin; the toy font it
-# used to be drawn in stands just above the foot of the cell, 8 dots lower.
+# the preview's does.
 
 if STANDIN:
     from zplcore.renderer import ZPLRenderer
@@ -1879,27 +2029,212 @@ if STANDIN:
     f0_el.font_code, f0_el.font_height, f0_el.font_width = '0', 40, 40
     f0_el.font_path = f0_el.font_family = None
     f0_el.x, f0_el.y = 50, 50
-    document.sync_text_width(f0_el)
-    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 300, 200)
+    def f0_edges(text):
+        """The last dot across and down of the canvas's ink and the
+        preview's, and the width of the box."""
+        f0_el.text = text
+        document.sync_text_width(f0_el)
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 300, 200)
+        ctx = cairo.Context(surface)
+        ctx.set_source_rgb(1, 1, 1); ctx.paint()
+        canvas._draw_text_element(ctx, f0_el, False)
+        data, stride = surface.get_data(), surface.get_stride()
+        dots = [(x, y) for y in range(200) for x in range(300)
+                if max(data[y * stride + 4 * x:y * stride + 4 * x + 3]) < 100]
+        preview = ZPLRenderer(300, 200).render(
+            f"^XA^PW300^LL200^FO50,50^A0N,40,40^FD{text}^FS^XZ").convert('L')
+        shown = [(x, y) for y in range(200) for x in range(300)
+                 if preview.getpixel((x, y)) < 100]
+        return [(max((d[i] for d in dots), default=-9),
+                 max(d[i] for d in shown)) for i in (0, 1)], f0_el.width
+    (_across, f0_down), _wide = f0_edges("HHHH")
+    check("the GTK canvas draws font 0 in the stand-in, standing where the "
+          "preview's does", abs(f0_down[0] - f0_down[1]) <= 2, f0_down)
+    # as wide as a printer drew it, whatever face draws the letters
+    (f0_across, _down), f0_wide = f0_edges("Illinois 111|")
+    check("and each letter across it where the preview's is",
+          f0_wide == 176 + 20 and abs(f0_across[0] - f0_across[1]) <= 2,
+          (f0_wide, f0_across))
+    document.elements.remove(f0_el)
+else:
+    print("SKIPPED: neither face font 0 is drawn in is installed - the GTK "
+          "canvas's is not checked")
+
+# --- text stands on its baseline ---------------------------------------------
+# The Qt half is in test_core, with the rows a printer put each on: 3/4 of the
+# way down a scalable font's height, or a bitmap font's own baseline, whatever
+# letters the text has.
+
+def bl_foot(element):
+    """The last row of ink the canvas draws for an element, down from its y."""
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 600, 300)
     ctx = cairo.Context(surface)
     ctx.set_source_rgb(1, 1, 1); ctx.paint()
-    canvas._draw_text_element(ctx, f0_el, False)
-    document.elements.remove(f0_el)
+    if element.element_type == 'text':
+        document.sync_text_width(element)
+        canvas._draw_text_element(ctx, element, False)
+    else:
+        element.sync_box()
+        canvas._draw_barcode_element(ctx, element, False)
     data, stride = surface.get_data(), surface.get_stride()
-    f0_bottom = max((y for y in range(200) for x in range(300)
-                     if max(data[y * stride + 4 * x:y * stride + 4 * x + 3])
-                     < 100), default=None)
-    preview = ZPLRenderer(300, 200).render(
-        "^XA^PW300^LL200^FO50,50^A0N,40,40^FDHHHH^FS^XZ").convert('L')
-    p_bottom = max(y for y in range(200) for x in range(300)
-                   if preview.getpixel((x, y)) < 100)
-    check("the GTK canvas draws font 0 in the stand-in, standing where the "
-          "preview's does",
-          f0_bottom is not None and abs(f0_bottom - p_bottom) <= 2,
-          (f0_bottom, p_bottom))
+    return max((y for y in range(300) for x in range(600)
+                if max(data[y * stride + 4 * x:y * stride + 4 * x + 3]) < 100),
+               default=-1) + 1 - element.y
+
+from zplcore import geometry as bl_geometry
+from zplcore.model import (BarcodeElement as BlBarcode, FieldBlock as BlBlock,
+                           TextElement as BlText)
+bl_font = zpl_fonts.file_for_family('DejaVu Sans')
+for bl_code, bl_path, bl_block, bl_want in (
+        ('0', None, None, 66), ('F', bl_font, None, 66),
+        ('0', None, BlBlock(400, 1, 0, 'L', 0), 66),
+        ('F', bl_font, BlBlock(400, 1, 0, 'L', 0), 66),
+        ('F', None, None, 63), ('F', None, BlBlock(500, 1, 0, 'L', 0), 63),
+        ('P', None, None, 60), ('P', None, BlBlock(500, 1, 0, 'L', 0), 48)):
+    bl_got = []
+    for bl_text in ('H', 'vxz'):
+        bl_size = (78, 39) if bl_code == 'F' and not bl_path else (89, 89)
+        bl_el = BlText(20, 50, bl_text, *bl_size, font_code=bl_code)
+        bl_el.font_path, bl_el.block = bl_path, bl_block
+        bl_got.append(bl_foot(bl_el))
+    check(f"the GTK canvas stands capitals and lower case on one line: font "
+          f"{bl_code}{' with a file' if bl_path else ''}"
+          f"{', wrapped' if bl_block else ''}",
+          all(abs(foot - bl_want) <= 1 for foot in bl_got), (bl_got, bl_want))
+# And where a field's text starts: its H at the font's own side bearing, which
+# for Liberation Sans was 3 dots at 30 high, 5 at 60, 7 at 90
+bl_file = zpl_fonts.file_for_family('Liberation Sans')
+if bl_file:
+    bl_got = {}
+    for bl_high in (30, 60, 90):
+        bl_el = BlText(20, 50, 'H', bl_high, bl_high, font_code='F')
+        bl_el.font_path = bl_file
+        canvas = gtk_canvas.DesignCanvas(document=_PlDocument(600, 300, dpi=203))
+        canvas.document.sync_text_width(bl_el)
+        canvas.set_zoom(1.0)
+        bl_surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 600, 300)
+        bl_ctx = cairo.Context(bl_surface)
+        bl_ctx.set_source_rgb(1, 1, 1)
+        bl_ctx.paint()
+        canvas._draw_text_ink(bl_ctx, bl_el, False)
+        bl_surface.flush()
+        bl_got[bl_high] = min(x for y in range(50, 140) for x in range(200)
+                              if max(_gtk_pixel(bl_surface, x, y)) < 128) - 20
+    check("the GTK canvas starts TrueType text where it prints",
+          all(abs(bl_got[h] - printed) <= 1
+              for h, printed in ((30, 3), (60, 5), (90, 7))), bl_got)
 else:
-    print("SKIPPED: font 0's stand-in is not installed "
-          "(apt install fonts-urw-base35) - the GTK canvas's is not checked")
+    print("SKIPPED: Liberation Sans is not installed")
+
+for bl_path in (bl_font, None):
+    bl_got = []
+    for bl_text in ('HHH', 'vxz'):
+        bl_el = BlBarcode(20, 50, 60, bl_text, module_width=2,
+                          font=('0', 40, 40))
+        bl_el.font_path = bl_path
+        bl_got.append((bl_foot(bl_el),
+                       bl_geometry.barcode_layout(bl_el)['texts'][0].y + 30))
+    check("the GTK canvas stands a bar code's line on its baseline "
+          f"({'with' if bl_path else 'without'} a font file)",
+          all(abs(foot - line) <= 1 for foot, line in bl_got), bl_got)
+
+# Where that line starts and stands, and where the bars are for the ^FO that
+# names them. The printed numbers, and the other half of this, are in test_core.
+from PIL import Image as BlImage, ImageChops as BlChops
+from zplcore import parser as bl_parser
+
+def bl_ink(turn, line, path):
+    """What the canvas draws for a bar code at 200,200, ink white on black."""
+    element = bl_parser.parse_zpl(
+        f"^XA^PW600^LL400^FO200,200^BY1^A0N,30,30^BC{turn},40,"
+        f"{'Y' if line else 'N'},{line or 'N'}^FDHE^FS^XZ")[0].elements[0]
+    element.font_path = path
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 600, 400)
+    ctx = cairo.Context(surface)
+    ctx.set_source_rgb(1, 1, 1); ctx.paint()
+    canvas._draw_barcode_element(ctx, element, False)
+    surface.flush()
+    image = BlImage.frombuffer('RGBA', (600, 400), bytes(surface.get_data()),
+                               'raw', 'BGRA', surface.get_stride(), 1)
+    # Darker than the grey outline round the element's box
+    return image.convert('L').point(lambda v: 255 if v < 90 else 0)
+
+bl_printed = {('N', 'N'): (2, 46, 31, 68), ('R', 'N'): (-29, 2, -7, 31),
+              ('I', 'N'): (26, -29, 55, -7), ('B', 'N'): (46, 26, 68, 55),
+              ('N', 'Y'): (2, -38, 31, -16), ('R', 'Y'): (55, 2, 77, 31),
+              ('I', 'Y'): (26, 55, 55, 77), ('B', 'Y'): (-38, 26, -16, 55)}
+# The end the line starts from, then its two long sides; the far end is the
+# length of whatever face draws it
+bl_sides = {'N': (0, 1, 3), 'R': (1, 0, 2), 'I': (2, 1, 3), 'B': (3, 0, 2)}
+for bl_path in (bl_font, None):
+    bl_off = []
+    for (bl_turn, bl_above), bl_want in bl_printed.items():
+        bl_bars = bl_ink(bl_turn, None, bl_path)
+        bl_box = (200, 200) + ((257, 240) if bl_turn in 'NI' else (240, 257))
+        bl_line = BlChops.difference(
+            bl_bars, bl_ink(bl_turn, bl_above, bl_path)).getbbox()
+        if (bl_bars.getbbox() != bl_box or bl_line is None
+                or any(abs(bl_line[i] - 200 - bl_want[i]) > 3
+                       for i in bl_sides[bl_turn])):
+            bl_off.append((bl_turn, bl_above, bl_bars.getbbox(), bl_line,
+                           bl_want))
+    check("the GTK canvas draws a bar code's bars and its line where they "
+          f"print ({'with' if bl_path else 'without'} a font file)",
+          not bl_off, bl_off)
+
+# Every other symbology's line, in the printer's font A magnified by the module
+# width and centred, whatever ^A comes before it: the first cell of an
+# Interleaved 2 of 5's 1234 stood this far in at module widths 1 to 4
+bl_off = []
+for bl_module, bl_in in zip((1, 2, 3, 4), (10, 21, 31, 42)):
+    bl_el = bl_parser.parse_zpl(
+        f"^XA^PW600^LL400^FO200,200^BY{bl_module}^A0N,60,60^B2N,40,Y,N,N"
+        "^FD1234^FS^XZ")[0].elements[0]
+    bl_surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 600, 400)
+    bl_ctx = cairo.Context(bl_surface)
+    bl_ctx.set_source_rgb(1, 1, 1)
+    bl_ctx.paint()
+    canvas._draw_barcode_element(bl_ctx, bl_el, False)
+    bl_surface.flush()
+    bl_line = BlImage.frombuffer(
+        'RGBA', (600, 400), bytes(bl_surface.get_data()), 'raw', 'BGRA',
+        bl_surface.get_stride(), 1).convert('L').point(
+        lambda v: 255 if v < 90 else 0).crop((0, 242, 600, 400)).getbbox()
+    bl_end = bl_in + 23 * bl_module
+    if not (bl_line and bl_in - 1 <= bl_line[0] - 200 <= bl_in + 3 * bl_module
+            and bl_end - 3 * bl_module <= bl_line[2] - 200 <= bl_end + 1
+            and abs(bl_line[3] + 42 - 46 - 7 * bl_module) <= 1):
+        bl_off.append((bl_module, bl_line, bl_in, bl_end))
+check("the GTK canvas draws another symbology's line in the printer's own "
+      "font, where it prints", not bl_off, bl_off)
+
+# An EAN-13's digits among its guard bars, the first of them left of the bars:
+# font A twice over at 2 dots a module, and font E at 3
+bl_off = []
+for bl_module, bl_first, bl_feet in ((2, -18, 58), (3, -27, 67)):
+    bl_el = bl_parser.parse_zpl(
+        f"^XA^PW600^LL400^FO100,100^BY{bl_module}^BEN,40,Y,N"
+        "^FD123456789012^FS^XZ")[0].elements[0]
+    bl_surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 600, 400)
+    bl_ctx = cairo.Context(bl_surface)
+    bl_ctx.set_source_rgb(1, 1, 1)
+    bl_ctx.paint()
+    canvas._draw_barcode_element(bl_ctx, bl_el, False)
+    bl_surface.flush()
+    bl_page = BlImage.frombuffer(
+        'RGBA', (600, 400), bytes(bl_surface.get_data()), 'raw', 'BGRA',
+        bl_surface.get_stride(), 1).convert('L').point(
+        lambda v: 255 if v < 90 else 0)
+    bl_line = bl_page.getbbox()
+    # The second bar, a guard bar, is one module wide two modules in
+    bl_bar = bl_page.crop((100 + 2 * bl_module, 100, 100 + 3 * bl_module,
+                           153)).getextrema()
+    if not (bl_first - 1 <= bl_line[0] - 100 <= bl_first + 6
+            and bl_line[2] - 100 == 95 * bl_module
+            and abs(bl_line[3] - 100 - bl_feet) <= 1 and bl_bar == (255, 255)):
+        bl_off.append((bl_module, bl_line, bl_bar))
+check("the GTK canvas draws an EAN-13's digits and guard bars where they print",
+      not bl_off, bl_off)
 
 # --- a field whose ^FT leaves a coordinate out follows as the canvas paints -
 # The Qt half is in test_core. Whatever edits the field before it, the
@@ -2992,6 +3327,32 @@ check("clearing the font is a change, though no input shows it",
       ff_heard == ['text'], ff_heard)
 document.elements.remove(ff_text)
 
+# A font that is not installed is named in the Font row, and Clear takes it, or
+# an installed one, back to font F rather than to an ^A@ naming none.
+def _mf_clear(name):
+    mf_text = zpl_parser.parse_zpl(
+        f"^XA^FO20,20^A@N,60,60,E:{name}.TTF^FDx^FS^XZ")[0].elements[0]
+    document.elements.append(mf_text)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    form = gtk_editors.text_form(window, box, mf_text)
+    shown = [w.get_text() for w in _find_all(box, Gtk.Label)]
+    form.apply()
+    kept = mf_text.to_zpl()
+    next(b for b in _find_all(box, Gtk.Button)
+         if b.get_label() == "Clear").clicked()
+    form.apply()
+    document.elements.remove(mf_text)
+    return shown, kept, mf_text.to_zpl()
+
+mf_shown, mf_kept, mf_cleared = _mf_clear('NOSUCHXX')
+check("GTK: the Font row shows a missing font's name",
+      'NOSUCHXX (not installed)' in mf_shown, mf_shown)
+check("GTK: which stays until Clear, and is then font F",
+      '^A@N,60,60,E:NOSUCHXX.TTF' in mf_kept and '^AFN,60,60' in mf_cleared,
+      (mf_kept, mf_cleared))
+check("GTK: as an installed one is",
+      '^AFN,60,60' in _mf_clear('DEJAVUSA')[2], _mf_clear('DEJAVUSA')[2])
+
 # Typing past the bottom of a wrapped block shrinks its font, and the rows
 # show the size it went to. Font 0, since font F's smallest cell is 26.
 from zplcore.model import FieldBlock as _ShBlock
@@ -3281,6 +3642,23 @@ check("GTK editors take ZPL's ranges: a frame typed 3 dots tall and solid, "
       and lim_thick.get_adjustment().get_upper() == 2 and lim_bar.bar_height == 600,
       (lim_frame.height, lim_frame.thickness, lim_thick.get_adjustment().get_upper(),
        lim_bar.bar_height))
+
+# The module width a printer takes: a QR code's stops at 10, a Data Matrix's
+# goes past what the row used to.
+mod_bar = BarcodeElement(0, 0, 100, '1234', symbology='datamatrix',
+                         module_width=30)
+mod_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+mod_form = gtk_editors.barcode_form(window, mod_box, mod_bar)
+mod_form.after_show()
+mod_spin = next(w for w in _find_all(mod_box, Gtk.SpinButton)
+                if w.get_name() == 'module_width')
+mod_seen = [(mod_spin.get_value(), mod_spin.get_adjustment().get_upper())]
+next(w for w in _find_all(mod_box, Gtk.ComboBoxText)
+     if w.get_active_text() == 'Data Matrix').set_active(
+         [key for _label, key in gtk_editors.model.BARCODE_SYMBOLOGIES].index('qr'))
+mod_seen.append((mod_spin.get_value(), mod_spin.get_adjustment().get_upper()))
+check("GTK: a 30 dot Data Matrix opens at 30, and made a QR code goes to 10",
+      mod_seen == [(30, 100), (10, 10)], mod_seen)
 
 # A stored graphic's box is the size it prints: the graphic times ^XG's
 # magnification, followed through the editor, and drawn dot for dot.
@@ -4133,7 +4511,8 @@ from zplcore import symbology as _tip_sym
 def _tip_barcode(symbology):
     """What the barcode editor should explain for `symbology`: the keys,
     and the tips the table keys by symbology or label."""
-    features = _tip_sym.BARCODE_FEATURES[symbology]
+    # A GS1 DataBar as it is made, of a type the printer gives a height
+    features = _tip_sym.features(symbology, '1')
     keys = {'reverse_print', 'element_id'} | _tip_fn_rows
     keys |= {key for key, on in (
         ('orientation', features['orientation']),
@@ -4177,6 +4556,19 @@ for _symbology in _tip_sym.SYMBOLOGIES:
 check("GTK: every barcode symbology's shown rows carry their tips, its own "
       "rows and its Check Digit the ones for it",
       not _tip_bc_wrong and not _tip_bc_rows, (_tip_bc_wrong, _tip_bc_rows))
+
+# A GS1 DataBar's Bar Height is there for the two types that have a height
+_box = _tip_barcode_form('databar')
+_type_combo = next(c for c in _find_all(_box, Gtk.ComboBoxText)
+                   if c.get_name() == 'databar_type')
+_type_codes = [code for _l, code
+               in _tip_sym.BARCODE_PARAMETERS['databar'][0][2]]
+_heights = []
+for _number in ('11', '7', '12', '1'):
+    _type_combo.set_active(_type_codes.index(_number))
+    _heights.append('bar_height' in _gtk_tips(_box, shown_only=True)[0])
+check("GTK: choosing a GS1 DataBar's type shows Bar Height or hides it",
+      _heights == [True, False, True, False], _heights)
 
 # One editor switched from symbology to symbology: a row two of them share
 # (a Data Matrix's columns, a PDF417's) takes the new one's tip

@@ -7,22 +7,23 @@ space (0). What it has that MSI does not is a cyclic redundancy check: eight
 bits generated over the whole message, which is not optional and which ^BP's
 own e parameter therefore only chooses whether to *show*.
 
-Unlike every other symbology here, Plessey is drawn at fixed proportions
-rather than at ^BY's ratio - see FUNCTIONAL_SPEC.md section 18.
+The elements are the ones a ZT410 printed, at ^BY's ratio. BWIPP's Plessey has
+the same bits in other proportions - see FUNCTIONAL_SPEC.md section 18.
 """
 
 ALPHABET = "0123456789ABCDEF"
 
-# A bit as its modules: bar then space. A wide bar and a narrow space is a
-# one; a narrow bar and a wide space is a zero.
-_ONE = (3, 2)
-_ZERO = (1, 4)
+# A bit as its elements, 1 narrow and 2 wide: bar then space. A wide bar and a
+# narrow space is a one; a narrow bar and a wide space is a zero.
+_ONE = (2, 1)
+_ZERO = (1, 2)
 
 # Plessey's start is the bits 1101, and its terminator is a fixed pattern
-# rather than four more bits - the last bar is stretched, which is what
-# tells a reader the message has ended rather than merely paused.
+# rather than four more bits - its first bar is a wide and a narrow one
+# together, 3 here, which is what tells a reader the message has ended rather
+# than merely paused.
 _START_BITS = (1, 1, 0, 1)
-_TERMINATOR = (5, 4, 1, 4, 1, 2, 3, 2, 3)
+_TERMINATOR = (3, 2, 1, 2, 1, 1, 2, 1, 2)
 
 # The CRC generator, as the nine bits it exclusive-ors in: x^8 + x^7 + x^6 +
 # x^5 + x^3 + 1, applied to each set bit of the message in turn.
@@ -61,8 +62,18 @@ def check_bits(data: str) -> list:
     return working[len(message):]
 
 
+def check_digits(data: str) -> str:
+    """The check as the two characters a printer shows it as: its bits read
+    as every other character's are, least significant first."""
+    bits = check_bits(data)
+    return ''.join(ALPHABET[sum(bit << place for place, bit in
+                                enumerate(bits[start:start + 4]))]
+                   for start in (0, 4))
+
+
 def encode(data: str) -> list:
-    """Module widths for a Plessey barcode, alternating bar/space."""
+    """The elements of a Plessey barcode, alternating bar/space: 1 narrow, 2
+    wide, 3 the terminator's bar."""
     mods = []
     for bit in list(_START_BITS) + _bits(data) + check_bits(data):
         mods.extend(_ONE if bit else _ZERO)

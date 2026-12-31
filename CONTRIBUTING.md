@@ -27,8 +27,11 @@ A feature is finished when:
 2. **Both frontends are wired up** - or the difference is written into
    `FUNCTIONAL_SPEC.md` as deliberate. Section 18 is where behaviours that are
    decisions rather than requirements are recorded.
-3. `tests/test_conformance.py` passes.
-4. Both frontends have been run and looked at.
+3. A ZPL command it reads, or stops reading, has its row in `ZPL_SUPPORT.md`,
+   with a note where the design can differ from the print.
+   `tests/test_zpl_support.py` checks the row is there, not what it says.
+4. `tests/test_conformance.py` passes.
+5. Both frontends have been run and looked at.
 
 ## Running the tests
 

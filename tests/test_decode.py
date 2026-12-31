@@ -45,8 +45,15 @@ def check(name, cond, extra=""):
 def decoded(zpl: str, width=600, height=600, dpi=203) -> list:
     """Everything a decoder finds in the preview of this label."""
     image = ZPLRenderer(width, height, dpi).render(zpl).convert('L')
-    return [(result.format.name, result.text)
-            for result in zxingcpp.read_barcodes(image)]
+    found, ends = [], set()
+    for result in zxingcpp.read_barcodes(image):
+        # zxing-cpp takes one tall UPC-E, a ^B9's as well as a ^BR's, for two
+        # or three, each starting on the row under the last
+        key = (result.format.name, result.text, result.position.top_left.x)
+        if key + (result.position.top_left.y - 1,) not in ends:
+            found.append((result.format.name, result.text))
+        ends.add(key + (result.position.bottom_left.y,))
+    return found
 
 
 def reads(name: str, zpl: str, expect: str, symbology: str, alt=()) -> None:
@@ -98,11 +105,9 @@ for level in "LMQH":
           f"^XA^PW600^LL600^FO20,20^BQ,2,6,{level}^FDMM,ALEVEL{level}^FS^XZ",
           f"LEVEL{level}", 'QRCode')
 
-# A turned symbol is the same symbol: the preview rotates the drawn panel, so
-# a quarter turn that lost a row or a column would show up here and nowhere
-# else.
+# The letter moves a QR code and never turns it, so it reads at every one.
 for facing in "NRIB":
-    reads(f"a symbol turned {facing} still reads",
+    reads(f"a QR code whose letter is {facing} still reads",
           f"^XA^PW600^LL600^FO20,20^BQ{facing},2,6^FDMM,ATURN{facing}^FS^XZ",
           f"TURN{facing}", 'QRCode')
 
@@ -196,6 +201,10 @@ reads("...and one sized from ^BY's height rather than its own parameter",
       "^XA^PW600^LL600^FO60,60^BY3,3,200^BXN,,200"
       "^FDZEBRA TECHNOLOGIES CORPORATION^FS^XZ",
       "ZEBRA TECHNOLOGIES CORPORATION", 'DataMatrix')
+for _text in ("AXFXGF GDAYEXZIB", "hjjzah", "-B#)?+(+-=-++A", "Lot 42/A, 2026-12-30",
+              "FCHGA*05*A6 764>QX", "4 ,2 6g  t 23/2,A0LL-", "caf\u00e9 cr\u00e8me 1234567890"):
+    reads(f"a Data Matrix of {_text!r} reads, whichever schemes it goes through",
+          f"^XA^PW600^LL600^FO60,60^BXN,6,200^FD{_text}^FS^XZ", _text, 'DataMatrix')
 for facing in "NRIB":
     reads(f"a Data Matrix turned {facing} still reads",
           f"^XA^PW600^LL600^FO60,60^BX{facing},8,200^FDTURN{facing}^FS^XZ",
@@ -248,6 +257,10 @@ for name, value in (("upper-case text", "ZEBRA TECHNOLOGIES"),
     reads(f"^B7 compacts {name}",
           f"^XA^PW800^LL600^FO60,60^BY2^B7N,4,3^FD{value}^FS^XZ",
           value, 'PDF417')
+
+reads("^B7 reads the escapes the manual gives it",
+      "^XA^PW800^LL600^FO60,60^BY2^B7N,4,3^FDone\\&two\\\\three\\four^FS^XZ",
+      "one\r\ntwo\\threefour", 'PDF417')
 
 # --- ^BF, MicroPDF417 -------------------------------------------------------
 
@@ -398,7 +411,13 @@ for name, value in (("upper case", "ZEBRA TECHNOLOGIES"),
                     ("digits, in their own four-bit mode", "1234567890"),
                     ("punctuation", "a.b, c: d"),
                     ("bytes above ASCII", "caf\u00e9 r\u00e9sum\u00e9"),
-                    ("a URL", "https://example.com/a?b=1")):
+                    ("a URL", "https://example.com/a?b=1"),
+                    ("an accent among digits", "123\u00e9456"),
+                    ("accents after punctuation", "(((:::\u00e9\u00e9 No 7"),
+                    # \u00ff keeps zxing from taking two \u00e9 for one kanji
+                    ("more bytes than a short run counts",
+                     "\u00e9\u00ff" * 20 + "7"),
+                    ("switches too close to be worth making", "9cA3b!!)#@1+/")):
     reads(f"^B0 encodes {name}",
           f"^XA^PW700^LL500^FO60,60^B0N,5^FD{value}^FS^XZ", value, 'Aztec')
 
@@ -483,8 +502,8 @@ check("and a plain ^BC of the same digits is not a GS1 symbol",
 
 # ^BI, ^BJ, ^B1, ^BM and ^BP have no decoder here - zxing reads none of
 # Industrial or Standard 2 of 5, Code 11, MSI or Plessey. Each was checked
-# module for module against BWIPP, the reference implementation, while it was
-# written; see FUNCTIONAL_SPEC.md section 18.
+# against BWIPP, the reference implementation, while it was written, and since
+# then bar for bar against a printer's; see FUNCTIONAL_SPEC.md section 18.
 
 if fails:
     print(f"\n{len(fails)} DECODE CHECK(S) FAILED")

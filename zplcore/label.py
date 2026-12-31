@@ -184,7 +184,7 @@ class Label:
             self._edits.append((target % len(elements), data))
             return
         indexes = [i for i, e in enumerate(self._template.elements)
-                   if e.data_attribute and e.data_literal() == target]
+                   if e.data_attribute and e.own_data() == target]
         if not indexes:
             raise KeyError(f"no element carries the data {target!r}")
         self._edits.extend((i, data) for i in indexes)
@@ -215,20 +215,16 @@ class Label:
     def _build(self, template: bool):
         document, _ = self._parse()
         elements = document.elements
-        # A serial field's literal is what a canvas shows and ^SN's start is
-        # what a printer counts from; a file may give either, so both move.
         for index, start, increment, zeros in self._serials:
             element = elements[index]
-            element.serial_start = start
+            element.set_own_data(start)
             element.serial_increment = increment
             element.serial_leading_zero = zeros
-            if element.data_literal():
-                setattr(element, element.data_attribute, start)
         # IDs go first so an ^FN value, the more specific, wins.
         for element in elements:
             ident = element.element_id
             if ident in self._by_id and element.data_attribute:
-                setattr(element, element.data_attribute, self._by_id[ident])
+                element.set_own_data(self._by_id[ident])
         pairs = sorted(self._fields.items())
         if template:
             workflow.apply_field_data(document, pairs)
@@ -238,7 +234,7 @@ class Label:
         else:
             workflow.fill_template(document, pairs)
         for index, data in self._edits:
-            setattr(elements[index], elements[index].data_attribute, data)
+            elements[index].set_own_data(data)
         if self._copies is not None:
             document.print_quantity = self._copies
         return document

@@ -20,7 +20,7 @@ _UPPER = ("\0 ABCDEFGHIJKLMNOPQRSTUVWXYZ\0\0\0\0")
 _LOWER = ("\0 abcdefghijklmnopqrstuvwxyz\0\0\0\0")
 _MIXED = ("\0 \x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d"
           "\x1b\x1c\x1d\x1e\x1f@\\^_`|~\x7f\0\0\0\0")
-_PUNCT = ("\0\0\0\0\0\0!\"#$%&'()*+,-./:;<=>?[]{}\0")
+_PUNCT = ("\0\r\0\0\0\0!\"#$%&'()*+,-./:;<=>?[]{}\0")
 _DIGIT = ("\0 0123456789,.\0\0")
 
 _WIDTH = {'upper': 5, 'lower': 5, 'mixed': 5, 'punct': 5, 'digit': 4}
@@ -32,38 +32,28 @@ _MODES = ('upper', 'lower', 'mixed', 'punct', 'digit')
 # what makes a sentence cheaper than its characters suggest.
 _PAIRS = {'\r\n': 2, '. ': 3, ', ': 4, ': ': 5}
 
-# What it costs to get from one mode to another: the values to emit, and
-# whether the change lasts (a latch) or covers one character (a shift).
+# The changes of mode that last (latches), as the (value, width) pairs that
+# make each. A change that is missing is made of two that are here: lower to
+# upper, say, goes by way of digit, which is a bit shorter than any other.
 _LATCH = {
-    ('upper', 'lower'): (28,), ('upper', 'mixed'): (29,),
-    ('upper', 'digit'): (30,), ('upper', 'punct'): (29, 30),
-    ('lower', 'mixed'): (29,), ('lower', 'digit'): (30,),
-    ('lower', 'upper'): (29, 29), ('lower', 'punct'): (29, 30),
-    ('mixed', 'lower'): (28,), ('mixed', 'upper'): (29,),
-    ('mixed', 'punct'): (30,), ('mixed', 'digit'): (29, 30),
-    ('punct', 'upper'): (31,), ('punct', 'lower'): (31, 28),
-    ('punct', 'mixed'): (31, 29), ('punct', 'digit'): (31, 30),
-    ('digit', 'upper'): (14,), ('digit', 'lower'): (14, 28),
-    ('digit', 'mixed'): (14, 29), ('digit', 'punct'): (14, 29, 30),
+    'upper': {'lower': ((28, 5),), 'mixed': ((29, 5),),
+              'punct': ((29, 5), (30, 5)), 'digit': ((30, 5),),
+              'binary': ((31, 5),)},
+    'lower': {'mixed': ((29, 5),), 'punct': ((29, 5), (30, 5)),
+              'digit': ((30, 5),), 'binary': ((31, 5),)},
+    'mixed': {'upper': ((29, 5),), 'lower': ((28, 5),), 'punct': ((30, 5),),
+              'binary': ((31, 5),)},
+    'punct': {'upper': ((31, 5),)},
+    'digit': {'upper': ((14, 4),)},
 }
-_SHIFT = {('upper', 'punct'): 0, ('lower', 'punct'): 0, ('mixed', 'punct'): 0,
-          ('digit', 'punct'): 0, ('lower', 'upper'): 28, ('digit', 'upper'): 15}
-# Binary is a shift from any mode, followed by a length.
-_BINARY_SHIFT = {'upper': 31, 'lower': 31, 'mixed': 31, 'punct': 31, 'digit': 14}
-
-
-class _Bits:
-    """The message as a string of bits, built a value at a time."""
-
-    def __init__(self):
-        self.bits = []
-
-    def add(self, value: int, width: int) -> None:
-        self.bits.extend((value >> shift) & 1
-                         for shift in range(width - 1, -1, -1))
-
-    def __len__(self):
-        return len(self.bits)
+# And the ones that cover a single character (shifts).
+_SHIFT = {'upper': {'punct': (0, 5)}, 'lower': {'punct': (0, 5), 'upper': (28, 5)},
+          'mixed': {'punct': (0, 5)}, 'punct': {},
+          'digit': {'punct': (0, 4), 'upper': (15, 4)}}
+# A run of bytes counts itself in five bits up to this many, and in eleven
+# more past it, up to the second.
+_SHORT_RUN = 31
+_LONGEST_RUN = 2047 + _SHORT_RUN
 
 
 def _find(mode: str, char: str):
@@ -74,109 +64,125 @@ def _find(mode: str, char: str):
     return index if index > 0 else None
 
 
-def _binary_run(text: str, start: int) -> int:
-    """How many characters from here no mode can carry."""
-    count = 0
-    while start + count < len(text):
-        char = text[start + count]
-        if any(_find(mode, char) is not None for mode in _MODES):
-            break
-        count += 1
-    return count
+def _change_modes(best: dict, entered: str) -> str:
+    """Offer every mode the ways into it from the others.
+
+    `best` is _encode_text's, changed in place, and `entered` the mode its
+    run of bytes goes back to. Returns the mode it goes back to now.
+
+    Two ways of one length leave the first found, so the order here is part
+    of the answer. It is the ZT410's: a run of bytes first, and capitals or
+    lower case to punctuation tried as one change where every other pair of
+    changes is two.
+    """
+    changed = True
+    while changed:
+        changed = False
+        for mode in ('binary',) + _MODES:
+            if mode not in best:
+                continue
+            bits, path = best[mode]
+            ways = {entered: ()} if mode == 'binary' else _LATCH[mode]
+            for into, steps in ways.items():
+                cost = bits + sum(width for _value, width in steps)
+                if into == 'binary':
+                    cost += 5                   # the run's own length
+                if into in best and best[into][0] <= cost:
+                    continue
+                way = path
+                for step in steps:
+                    way = (way, step)
+                if into == 'binary':
+                    way, entered = (way, b''), mode
+                best[into] = (cost, way)
+                changed = True
+    return entered
 
 
 def _encode_text(text: str) -> list:
-    """The message as bits: a value at a time, switching mode as needed.
+    """The message as bits, in the fewest that carry it.
 
-    Greedy rather than optimal - a shift where one exists and only one
-    character needs it, a latch otherwise - which is valid and within a few
-    bits of the best for label data. Bytes no mode can carry go into a
-    binary run, which carries its own length.
+    Worked out a character at a time, keeping the shortest way to have
+    written everything so far for each mode it could leave the message in.
+    'binary' is one of them: a run of bytes, for what no mode holds and for
+    stretches that would change mode too often to be worth it.
+
+    A ZT410 prints the same bits, down to which of two equally short ways it
+    takes (tests/fixtures/aztec_words.json).
     """
-    out = _Bits()
-    mode = 'upper'
-    index = 0
-    while index < len(text):
-        pair = text[index:index + 2]
-        if mode == 'punct' and pair in _PAIRS:
-            out.add(_PAIRS[pair], 5)
-            index += 2
+    raw = text.encode('latin-1')
+    best = {'upper': (0, None)}     # mode: (bits so far, the way there)
+    entered = 'upper'
+    paired = {}                     # the same, for a pair ending on the next
+    for index, byte in enumerate(raw):
+        entered = _change_modes(best, entered)
+        char, pair = chr(byte), _PAIRS.get(text[index:index + 2])
+        after, ahead = {}, {}
+        for mode, (bits, path) in best.items():
+            if mode == 'binary':
+                run = path[1] + raw[index:index + 1]
+                longer = 11 if len(run) == _SHORT_RUN + 1 else 0
+                after[mode] = (bits + 8 + longer, (path[0], run))
+                continue
+            shifts = _SHIFT[mode]
+            if pair and mode == 'punct':
+                ahead[mode] = (bits + 5, (path, (pair, 5)))
+            elif pair:
+                ahead[mode] = (bits + shifts['punct'][1] + 5,
+                               ((path, shifts['punct']), (pair, 5)))
+            value = _find(mode, char)
+            if value is not None:
+                after[mode] = (bits + _WIDTH[mode],
+                               (path, (value, _WIDTH[mode])))
+                continue
+            for into, shift in shifts.items():
+                value = _find(into, char)
+                if value is not None:
+                    after[mode] = (bits + shift[1] + 5,
+                                   ((path, shift), (value, 5)))
+        for mode, way in paired.items():
+            if mode not in after or way[0] < after[mode][0]:
+                after[mode] = way
+        best, paired = after, ahead
+
+    mode = min((name for name in _MODES + ('binary',) if name in best),
+               key=lambda name: best[name][0])
+    return _spelled(best[mode][1])
+
+
+def _spelled(path) -> list:
+    """The bits of a way _encode_text found, which holds its last step first."""
+    steps = []
+    while path is not None:
+        path, step = path
+        steps.append(step)
+    out = []
+
+    def add(value, width):
+        out.extend((value >> shift) & 1 for shift in range(width - 1, -1, -1))
+
+    for step in reversed(steps):
+        if isinstance(step, tuple):
+            add(*step)
             continue
-
-        char = text[index]
-        value = _find(mode, char)
-        if value is not None:
-            out.add(value, _WIDTH[mode])
-            index += 1
-            continue
-
-        wanted = next((name for name in _MODES
-                       if _find(name, char) is not None), None)
-        if wanted is None:
-            index += _binary(out, text, index, mode)
-            continue
-
-        # A two-character punct sequence is worth a latch of its own.
-        if wanted == 'punct' and text[index:index + 2] in _PAIRS:
-            for step in _LATCH[(mode, 'punct')]:
-                out.add(step, _WIDTH[mode] if step != 30 or mode != 'mixed' else 5)
-            mode = 'punct'
-            continue
-
-        shift = _SHIFT.get((mode, wanted))
-        nxt = text[index + 1:index + 2]
-        if shift is not None and (not nxt or _find(mode, nxt) is not None):
-            out.add(shift, _WIDTH[mode])
-            out.add(_find(wanted, char), _WIDTH[wanted])
-            index += 1
-            continue
-
-        current = mode
-        for step in _LATCH[(current, wanted)]:
-            out.add(step, _WIDTH[mode])
-            # A two-step latch passes through a mode on the way; the second
-            # value is spelled in the width of the one it lands in.
-            mode = _through(mode, step)
-        mode = wanted
-    return out.bits
-
-
-def _through(mode: str, value: int) -> str:
-    """Which mode a latch value lands in, so the next one is the right width."""
-    if mode == 'digit':
-        return 'upper' if value == 14 else mode
-    if mode == 'punct':
-        return 'upper' if value == 31 else mode
-    return {28: 'lower', 29: 'mixed' if mode != 'mixed' else 'upper',
-            30: 'punct' if mode == 'mixed' else 'digit'}.get(value, mode)
-
-
-def _binary(out: _Bits, text: str, index: int, mode: str) -> int:
-    """A run of bytes no mode carries, with its own length in front.
-
-    Up to 31 bytes are counted in five bits; a longer run spends eleven more
-    and reaches 2047, which is past anything a label holds.
-    """
-    raw = text[index:index + _binary_run(text, index)].encode('utf-8')
-    out.add(_BINARY_SHIFT[mode], _WIDTH[mode])
-    if mode == 'digit':
-        # Digit mode has no binary shift of its own, so it goes up first.
-        out.add(31, 5)
-    if len(raw) <= 31:
-        out.add(len(raw), 5)
-    else:
-        out.add(0, 5)
-        out.add(min(len(raw), 2047) - 31, 11)
-    for byte in raw[:2047]:
-        out.add(byte, 8)
-    return _binary_run(text, index)
+        if len(step) > _LONGEST_RUN:
+            raise ValueError("an Aztec code cannot count that many accented "
+                             "characters in a row")
+        if len(step) <= _SHORT_RUN:
+            add(len(step), 5)
+        else:
+            add(0, 5)
+            add(len(step) - _SHORT_RUN, 11)
+        for byte in step:
+            add(byte, 8)
+    return out
 
 
 # --- sizes ------------------------------------------------------------------
 
 # The correction ^B0 spends when its own d parameter says nothing: the
-# specification's own recommendation, a little under a quarter of the symbol.
-DEFAULT_PERCENT = 23
+# specification's own recommendation, 23% of the symbol and a little over.
+DEFAULT_PERCENT = 0
 
 
 def _codeword_bits(layers: int, compact: bool) -> int:
@@ -235,29 +241,52 @@ def _stuffed(bits: list, width: int) -> list:
     return out
 
 
-def _choose(bits: list, layers: int = 0, compact: bool = None,
-            percent: int = 23):
-    """The smallest symbol that holds this message with the correction asked
-    for, as (layers, compact, codewords)."""
-    shapes = []
-    if compact is None:
-        shapes = [(n, True) for n in range(1, 5)] + [(n, False) for n in range(1, 33)]
-    else:
-        shapes = [(n, compact) for n in range(1, 5 if compact else 33)]
-    if layers:
-        shapes = [(n, c) for n, c in shapes if n == layers]
+def _room(layers: int, compact: bool, percent: int) -> int:
+    """How many bits of message a ZT410 puts in this size, before stuffing.
 
-    for count, is_compact in sorted(shapes, key=lambda s: _capacity(*s)):
+    What a percentage leaves of the spiral, or for the default, what 23% and
+    17.3 bits leave: at every size from one layer to thirty-two that is the
+    last length it printed there before moving up. A compact symbol also has
+    only six bits to count its codewords in.
+    """
+    capacity = _capacity(layers, compact)
+    room = (capacity * (100 - percent) // 100 if percent
+            else (capacity * 770 - 17300) // 1000)
+    return min(room, 64 * _codeword_bits(layers, compact)) if compact else room
+
+
+def _choose(bits: list, layers: int = 0, compact: bool = None,
+            percent: int = DEFAULT_PERCENT):
+    """The symbol that holds this message with the correction asked for, as
+    (layers, compact, codewords, codeword width).
+
+    A size asked for outright takes whatever goes into it. Otherwise the
+    compact symbols are tried first and then the full-range ones, which
+    start at four layers: a smaller one is never printed unless asked for.
+    """
+    shapes = ([(layers, bool(compact))] if layers
+              else [(n, True) for n in range(1, 5)]
+              + [(n, False) for n in range(4, 33)])
+    for count, is_compact in shapes:
         width = _codeword_bits(count, is_compact)
-        stuffed = _stuffed(bits, width)
+        if not layers and len(bits) > _room(count, is_compact, percent):
+            continue
         total = _capacity(count, is_compact) // width
-        # The message plus its correction, rounded up to whole codewords.
-        needed = -(-len(stuffed) // width)
-        checks = max(3, -(-(total * percent) // 100) + 3)
-        if needed + checks <= total:
+        needed = -(-len(_stuffed(bits, width)) // width)
+        if needed <= (min(total, 64) if is_compact else total):
             return count, is_compact, total, width
+        if not layers:
+            # The size goes by the message as it was before the stuffing. A
+            # little correction can be less than that adds, and the printer
+            # then draws a symbol that is not all there.
+            raise ValueError(
+                f"{percent}% error correction is too little for this data: "
+                f"the printer would print a code that does not scan")
     raise ValueError(
-        f"{len(bits)} bits do not fit any Aztec symbol at {percent}% correction")
+        "this is too much data for "
+        + ("an Aztec code of this size" if layers else "an Aztec code")
+        + (f" with {percent}% error correction" if percent and not layers
+           else ""))
 
 
 # --- Reed-Solomon -----------------------------------------------------------
@@ -286,6 +315,8 @@ def _field(width: int):
 
 def error_codewords(data: list, count: int, width: int) -> list:
     """The Reed-Solomon check codewords over the field of this width."""
+    if not count:
+        return []       # a message that fills its symbol leaves no room
     exp, log = _field(width)
 
     def multiply(a, b):
@@ -333,8 +364,14 @@ def _mode_message(layers: int, codewords: int, compact: bool) -> list:
 
 
 def encode(data: str, layers: int = 0, compact: bool = None,
-           percent: int = 23) -> list:
-    """The symbol as rows of booleans, one per module, dark where True."""
+           percent: int = DEFAULT_PERCENT) -> list:
+    """The symbol as rows of booleans, one per module, dark where True.
+
+    A percentage of 0 is the printer's own default, a little over 23%.
+    """
+    for char in data:
+        if ord(char) > 255:
+            raise ValueError(f"Aztec has no way to carry {char!r}")
     bits = _encode_text(data)
     layers, compact, total, width = _choose(bits, layers, compact, percent)
 

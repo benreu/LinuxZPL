@@ -20,56 +20,65 @@ arrangement ^FB, ^GB, ^GF and ^FN already have.
 
 import re
 
-# A position or a number, and nothing else. ^FX comments run only to the next
-# caret, so prose mentioning ^LH becomes a real ^LH command carrying words -
-# treating that as (0, 0) let it take the place of the format's actual home.
-_POSITION = re.compile(r'\s*[-+]?\d*\s*(?:,\s*[-+]?\d*\s*)?$')
-_NUMBER = re.compile(r'\s*[-+]?\d*\s*$')
+# What a printer makes of each value of these commands: the number it starts
+# with, whatever follows it. One left out, or that starts with no number, is
+# no value, and leaves what was in force: after ^LH30,20 a ZT410 took ^LH as
+# 30,20, ^LH,50 and ^LHx,50 as 30,50 and ^LH50 as 50,20. So a ^LH that is
+# really prose - an ^FX comment runs only to the next caret - is no origin.
+_WHOLE = re.compile(r'\s*\+?(\d+)')         # ^LH's range starts at 0
+_SIGNED = re.compile(r'\s*([-+]?\d+)')
 
 
-def _number(text, fallback=0):
-    try:
-        return int(str(text).strip())
-    except (TypeError, ValueError):
-        return fallback
+def _value(pattern, text):
+    """The number `text` starts with, or None."""
+    match = pattern.match(text or '')
+    return int(match.group(1)) if match else None
 
 
-def read_home(params):
+def read_home(params, current=(0, 0)):
     """^LHx,y - the origin every later ^FO is measured from, or None.
 
-    None when the parameters are not a position at all, so junk cannot pass
-    itself off as an origin of (0, 0).
+    A coordinate it does not give stays as it is in `current`, the home in
+    force. None when it gives neither, and so changes nothing.
     """
-    if not _POSITION.match(params or ''):
-        return None
     parts = (params or '').split(',')
-    x = _number(parts[0]) if parts and parts[0].strip() else 0
-    y = _number(parts[1]) if len(parts) > 1 and parts[1].strip() else 0
-    return (x, y)
+    given = [_value(_WHOLE, part) for part in (parts + [''])[:2]]
+    if given == [None, None]:
+        return None
+    return tuple(now if new is None else new
+                 for new, now in zip(given, current))
 
 
 def read_shift(params):
-    """^LSa - dots every field moves to the left, or None if not a number."""
-    return _number(params) if _NUMBER.match(params or '') else None
+    """^LSa - dots every field moves to the left, or None for no number, which
+    changes nothing."""
+    return _value(_SIGNED, params)
 
 
 def read_top(params):
-    """^LTx - dot rows the label moves down the media, or None if not a number."""
-    return _number(params) if _NUMBER.match(params or '') else None
+    """^LTx - dot rows the label moves down the media, or None for no number,
+    which changes nothing."""
+    return _value(_SIGNED, params)
 
 
-def read_flag(params, on='Y'):
+def read_flag(params, on='Y', current=False):
     """^LRa / ^PMa / ^POa - a one-letter switch.
 
     `on` is the letter that means yes, which is Y for ^LR and ^PM and I - for
-    invert - for ^PO.
+    invert - for ^PO. Any letter but that and N, or none, leaves the switch as
+    it is in `current`: a ZT410 went on reversing after ^LRY^LR and ^LRY^LRX.
     """
     letter = (params or '').strip()[:1].upper()
-    return letter == on.upper()
+    return letter == on.upper() or (letter != 'N' and current)
 
 
-def field_offset(home, shift) -> tuple:
+def field_offset(home, shift, invert=False) -> tuple:
     """What a ^LH origin and a ^LS shift add to every ^FO, as (dx, dy).
+
+    Under ^POI the shift goes the other way: the format is turned end for end
+    afterwards, and ^LS is to the left of the label as it prints. A ZT410 put
+    a field at 75 rather than 25 under ^LS25 after ^POI, and at 25 again after
+    a ^PON; ^PM, though it mirrors the label, makes no difference to it.
 
     A function as well as a method because the parser tracks a *running* home -
     ^LH affects only the fields after it - while the document keeps the first
@@ -82,7 +91,7 @@ def field_offset(home, shift) -> tuple:
     ^LT is not in it. It registers the label against the media rather than
     laying fields out on it - see the module docstring.
     """
-    return (home[0] - shift, home[1])
+    return (home[0] + (shift if invert else -shift), home[1])
 
 
 class LabelTransform:
@@ -90,9 +99,9 @@ class LabelTransform:
 
     Defaults are ZPL's own, and to_zpl writes nothing for a value still at its
     default, so a label this designer created serialises exactly as it always
-    did. Printing is different: real printers keep ^PO, ^PM and ^LR after the
-    job that set them, so the print path asks to_zpl for explicit ^PON/^PMN/
-    ^LRN too - see to_zpl's explicit_flips.
+    did. Printing is different: real printers keep all but ^LT after the job
+    that set them, so the print path asks to_zpl for explicit ^LH0,0, ^LS0,
+    ^PON, ^PMN and ^LRN too - see to_zpl's explicit_flips.
     """
 
     def __init__(self):
@@ -111,7 +120,7 @@ class LabelTransform:
 
     def field_offset(self):
         """What this transform's ^LH and ^LS add to every ^FO, as (dx, dy)."""
-        return field_offset(self.home, self.shift)
+        return field_offset(self.home, self.shift, self.invert)
 
     def moves_fields(self) -> bool:
         """Whether anything here displaces a field at all."""
@@ -123,17 +132,20 @@ class LabelTransform:
         ^LH goes first: it is the reference point for everything after it, and
         the manual recommends it as one of the first commands in a format.
 
-        explicit_flips is for the print path only. ^PO, ^PM and ^LR are sticky
-        on the printer itself and survive past ^XA...^XZ, so a label that does
-        not use them still has to say so, or a flag a previous job left in
-        effect (from this app or elsewhere) keeps being applied silently. A
-        save has no such printer state to correct, so it goes on omitting them
-        at default.
+        explicit_flips is for the print path only. ^LH, ^LS, ^PO, ^PM and ^LR
+        are sticky on the printer itself and survive past ^XA...^XZ, so a
+        label that does not use them still has to say so, or one a previous
+        job left in effect (from this app or elsewhere) keeps being applied
+        silently: after another job's ^LH30,20 a ZT410 put every field of a
+        label that gave no home 30 dots right and 20 down. A save has no such
+        printer state to correct, so it goes on omitting them at default.
+        ^LT is never stated for a label without one: it is the printer's own
+        adjustment, set at the printer.
         """
         out = ''
-        if self.home != (0, 0):
+        if self.home != (0, 0) or explicit_flips:
             out += f"^LH{self.home[0]},{self.home[1]}\n"
-        if self.shift:
+        if self.shift or explicit_flips:
             out += f"^LS{self.shift}\n"
         if self.top:
             out += f"^LT{self.top}\n"
@@ -169,11 +181,16 @@ class LabelTransform:
         dx, dy = self.field_offset()
         fit = self.copy()
         # ^LS feeds the x offset alongside ^LH, so the home absorbs the change
-        # and the shift is left as the file gave it.
+        # and the shift is left as the file gave it - unless it moves fields
+        # right by more than there is room for, and only it can give way.
+        shifted = field_offset((0, 0), self.shift, self.invert)[0]
+        if shifted > max(0, lowest[0]):
+            shifted = max(0, lowest[0])
+            fit.shift = shifted if self.invert else -shifted
         # Never below zero: ^LH's range starts there, and an element that has
         # somehow been placed at a negative x would otherwise be described by
         # a home outside the range instead of an ^FO outside it.
-        fit.home = (max(0, min(dx, lowest[0])) + self.shift,
+        fit.home = (max(0, min(dx, lowest[0]) - shifted),
                     max(0, min(dy, lowest[1])))
         return fit
 

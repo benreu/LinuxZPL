@@ -8,7 +8,9 @@ comes out of the printer, and two copies of these rules would eventually
 disagree about it without ever raising an error.
 """
 
-from . import symbology
+from typing import NamedTuple
+
+from . import maxicode, micropdf417, postal, symbology
 
 # Handles are squares this many dots across, and a click within this distance
 # of a handle's centre counts as grabbing it.
@@ -17,9 +19,6 @@ HANDLE_HALF = HANDLE_SIZE // 2
 
 # Smallest an element may be dragged down to
 MIN_SIZE = 20
-
-# Gap between a barcode's bars and its interpretation line, in dots
-TEXT_BASELINE_GAP = 2
 
 # Corner and edge-midpoint handles, in the order they are drawn
 HANDLE_NAMES = ('tl', 'tm', 'tr', 'ml', 'mr', 'bl', 'bm', 'br')
@@ -30,6 +29,33 @@ HANDLE_NAMES = ('tl', 'tm', 'tr', 'ml', 'mr', 'bl', 'bm', 'br')
 # right of where it prints. Auto is script dependent; for the Latin scripts a
 # label designer here writes it resolves to left, and is carried unchanged.
 JUSTIFY_LEFT, JUSTIFY_RIGHT, JUSTIFY_AUTO = 0, 1, 2
+
+
+class Placing(NamedTuple):
+    """How the frame a printer places a field's characters by differs from
+    the box they print in. All in dots of the field's own upright frame, as a
+    203 dpi printer placed them; FUNCTIONAL_SPEC.md section 8 has the rules.
+    """
+    # Down to the line an ^FT names
+    line: int = 0
+    # How far the frame reaches past the box, along it and down it: the point
+    # an ^FO names is that frame's corner, wherever a turn has put it
+    over: tuple = (0, 0)
+    # From the point an ^FT names to where the pen stops, along and down
+    pen: tuple = (0, 0)
+    # Whether the dot an ^FT names is the last one before the line, and in the
+    # characters, rather than the first one after
+    inside: bool = False
+    # Down to the point a right justified block's ^FO names at R, and at B
+    right: tuple = (0, 0)
+    # The character cell all this was worked out from (model.TextCell)
+    cell: object = None
+
+
+def placing(element) -> Placing:
+    """A text field's or a ^GS symbol's Placing: as it was when its box was
+    last measured, or as if the frame were the box where it never was."""
+    return getattr(element, 'placing', None) or Placing()
 
 
 def justified_origin(x: int, width: int, justify) -> int:
@@ -50,6 +76,13 @@ def field_anchor(element) -> tuple:
     baseline instead, which named_offset finds by the same justification and
     direction.
 
+    A bar code's is measured from its bars (symbol_box), never from the line of
+    text with them: a 203 dpi printer put the bars' corner on the ^FO at every
+    turn, with the line above them or below, and let the line hang outside. The
+    footprint holds both, so its own corner is not the one to name. Right
+    justified, upright and at I and B the bars ended just left of the point;
+    at R they ended on it (symbology.RIGHT_EDGE_INSIDE).
+
     The manual's Field Interactions charts (Tables 45-48) are the authority.
     Left to right (^FPH) and top to bottom (^FPV) the point is the footprint's
     top-left, or its top-right when right justified, at every orientation -
@@ -58,17 +91,23 @@ def field_anchor(element) -> tuple:
 
     - left justified, the top-left of the first character's cell, wherever
       the turn has put that character: the right end upright, the bottom at
-      R, and the footprint's own top-left at I and B, where the first
+      R, and about the footprint's own top-left at I and B, where the first
       character lands there anyway
     - right justified, the top-right of the cell at the footprint's left end
       (N, I) or bottom (R, B) - the last character upright and at B, the
       first at I and R
 
-    The ^FPR cells are read off the charts' drawings and are not tested on a
-    printer; FUNCTIONAL_SPEC.md section 18 says so. `ends` - the first and
-    last characters' advances - is kept on a text element by
+    The right justified ^FPR cells are read off the charts' drawings and are
+    not tested on a printer; FUNCTIONAL_SPEC.md section 18 says so. `ends` -
+    the first and last characters' advances - is kept on a text element by
     Document.sync_text_width. A block is placed as ^FPH: the manual does not
     say what ^FB does with the direction.
+
+    The corner is that of the frame the printer places the characters by,
+    which is not quite their footprint (Placing): it holds the gap after a
+    bitmap font's last character, every line a ^FB has room for, printed or
+    not, and in a scalable font is a dot short. Upright and left justified the
+    corner is the same one.
 
     The parser takes this off the point the file named and origin_zpl puts it
     back, both through named_offset, so the two are inverses by construction
@@ -77,29 +116,55 @@ def field_anchor(element) -> tuple:
     """
     width, height = element.width, element.height
     right = getattr(element, 'justify', None) == JUSTIFY_RIGHT
-    # Text only: a ^GD's `direction` is which way it leans, and its R is not
-    # ^FP's
-    if (getattr(element, 'element_type', None) != 'text'
-            or element.direction != 'R' or element.block is not None):
+    if getattr(element, 'element_type', None) == 'barcode':
+        x, y, w, _h = symbol_box(element)
+        inside = symbology.RIGHT_EDGE_INSIDE.get(element.symbology, (90,))
+        if (right and not element.in_series()
+                and turn(element)['angle'] in inside):
+            # The dot named is the bars' last one, not the one after it
+            w -= 1
+        return (x + w if right else x, y)
+    if getattr(element, 'element_type', None) not in ('text',
+                                                      'graphic_symbol'):
         return (width if right else 0, 0)
+    block = getattr(element, 'block', None)
+    reversed_ = (getattr(element, 'direction', 'H') == 'R' and block is None)
+    orientation = (getattr(element, 'orientation', 'N') or 'N').upper()
+    placed = placing(element)
+    along, down = placed.over
+    if right and block is not None:
+        run, _stack = frame_size(element)
+        if orientation == 'R':
+            return frame_point(element, 0, placed.right[0])
+        if orientation == 'I':
+            return (width - placed.inside, -down)
+        if orientation == 'B':
+            return (placed.right[1], -along)
+        return (run, 0)
+    if right and not reversed_:
+        return (width, 0)
 
     first, last = getattr(element, 'ends', None) or (0, 0)
-    orientation = (getattr(element, 'orientation', 'N') or 'N').upper()
     if orientation == 'R':          # reads downward, first character at the bottom
-        return (width if right else 0, max(0, height - first))
+        if right:
+            return (width, max(0, height - first))
+        return (-down, max(0, height - first) if reversed_ else 0)
     if orientation == 'B':          # reads upward, first character at the top
-        return (width, max(0, height - last)) if right else (0, 0)
+        return (width, max(0, height - last)) if right else (0, -along)
     if orientation == 'I':          # upside down, first character at the left
-        return (first, 0) if right else (0, 0)
-    return (last, 0) if right else (max(0, width - first), 0)
+        return (first, 0) if right else (-along, -down)
+    if right:
+        return (last, 0)
+    return (max(0, width - first) if reversed_ else 0, 0)
 
 
 def typeset_depth(element, font_path, dpi) -> int:
-    """Dots down an element to the line an ^FT names for it: the first
-    baseline of text - down its own frame, which turns with it
-    (named_offset) - the bottom of a ^GS symbol's cell, and
-    the bottom of everything else - the bottom-left corner the manual gives
-    ^FT for boxes, bar codes and images.
+    """Dots down an element to the line an ^FT names for it: the baseline of
+    text, a block's last line's (TextElement.typeset_line) - down its own
+    frame, which turns with it (named_offset) - the bottom of a ^GS symbol's
+    cell, the bottom of a bar
+    code's bars, and the bottom of everything else - the bottom-left corner
+    the manual gives ^FT for boxes, bar codes and images.
 
     What a field placed by ^FT keeps as `typeset`, and what one placed by ^FO
     is asked for when the field after it follows it: the printer's pen stops
@@ -107,11 +172,38 @@ def typeset_depth(element, font_path, dpi) -> int:
     """
     kind = getattr(element, 'element_type', None)
     if kind == 'text':
-        # A bitmap font's own baseline, magnified with it; a face's measured
-        return element.baseline(font_path, dpi)
+        return element.typeset_line(font_path, dpi)
     if kind == 'graphic_symbol':
         return element.baseline_offset()
+    if kind == 'barcode' and not element.in_series():
+        # Down the bars' own frame, past a line of text above them
+        return frame_size(element)[1] - element.below_line()
     return element.height
+
+
+def placed_run(element) -> int:
+    """Dots along a bar code that a printer places it by: how far its bars
+    run, but for a MicroPDF417, which one places by a width of its own
+    whatever the symbol's (micropdf417.placed_width), and a MaxiCode, which
+    has blank modules either side."""
+    if element.symbology == 'maxicode':
+        return maxicode.placed_width(element.dpi)
+    if element.symbology == 'micropdf417' and not element.in_series():
+        return (micropdf417.placed_width(element.micro_mode)
+                * max(1, element.module_width))
+    return frame_size(element)[0]
+
+
+def symbol_box(element) -> tuple:
+    """The box a bar code is placed by, as (x, y, width, height) from its
+    footprint's top-left: all of the footprint but the line of text, which a
+    turn carries round to any side. Its bars fill it, but for a
+    MicroPDF417's (placed_run)."""
+    run, stack = frame_size(element)
+    above, below = element.text_space()
+    return _turned_rects([(0, above, placed_run(element),
+                           stack - above - below)], run, stack,
+                         (element.orientation or 'N').upper())[0]
 
 
 def typeset_point(element) -> tuple:
@@ -121,10 +213,8 @@ def typeset_point(element) -> tuple:
     return (element.x + dx, element.y + dy)
 
 
-# Which way a field's characters run in its own upright frame, by ^FP's
-# direction, and what each of ^A's turns does to that: a quarter turn
-# clockwise at R, so a line that ran right runs down.
-_RUNS = {'H': (1, 0), 'V': (0, 1), 'R': (-1, 0)}
+# What each of ^A's turns does to a way across a field's own upright frame: a
+# quarter turn clockwise at R, so a line that ran right runs down.
 _TURNS = {'N': lambda u, v: (u, v), 'R': lambda u, v: (-v, u),
           'I': lambda u, v: (-u, -v), 'B': lambda u, v: (v, -u)}
 
@@ -155,9 +245,9 @@ def named_offset(element) -> tuple:
     """Where the point a field's ^FO or ^FT names sits in its footprint, as
     (dx, dy) from the footprint's top-left.
 
-    ^FO names field_anchor's corner. ^FT names a line `typeset` dots down
-    the field - the first baseline of text, the bottom of a box, bar code or
-    image - and for text that line is in the field's own frame, turning with
+    ^FO names field_anchor's corner. ^FT names a line typeset_depth() down
+    the field - the baseline of text, a block's last one, the bottom of a box,
+    bar code or image - and for text that line is in the field's own frame, turning with
     it, as the manual's Field Interactions charts (Tables 45-48) draw it: ^FT
     names where the first baseline starts, which is its left end upright, its
     top at R, its right end at I and its bottom at B; where it ends when
@@ -169,15 +259,59 @@ def named_offset(element) -> tuple:
     ^FT250,150^GSR,48,48 printed its cell from x = 249.6 and y = 149.6 down,
     and at I and B the cell hung below the line and stood left of it, where
     keeping the offset down the label had drawn each 48 dots away. Upright
-    this is field_anchor's corner with the baseline under it; anything else
-    keeps its offset down the label.
+    this is field_anchor's corner with the baseline under it.
+
+    A bar code's line is the last row of its bars, wherever its line of text
+    is, and turns with them too: a printer put the bars of ^FT with ^BC at R
+    from the point right and down, at I left of it and down, and at B left of
+    it and up - every kind of bar code the same, matrix codes included. The
+    dot named is in that row and not under it, so upright the bars' bottom
+    edge is a dot below y. An Aztec's or a ^BR's is in the last column as well,
+    where the point is at that end of it (symbology.END_NAMED). It is measured from the box each time
+    rather than from `typeset`: an edit to the bars' height or to the line
+    moves it.
+
+    A QR code is placed by a rule of its own (_qr_offset).
+
+    Anything else keeps its offset down the label. The dot named is in the
+    last row of a box, circle, ellipse, diagonal line or stored image, as a
+    bar code's is, but a ^GF's last row is two above it: a printer put the
+    bottom of ^FT100,300^GB50,30,3 at y = 300 and that of a ^GF at 298.
     """
+    if getattr(element, 'symbology', None) == 'qr':
+        return _qr_offset(element)
     dx, dy = field_anchor(element)
     if element.typeset is None:
         return dx, dy
     kind = getattr(element, 'element_type', None)
+    if kind == 'barcode' and not element.in_series():
+        run = placed_run(element)
+        right = getattr(element, 'justify', None) == JUSTIFY_RIGHT
+        dx, dy = frame_point(element, run if right else 0,
+                             typeset_depth(element, None, None))
+        # An edge at the right or bottom of a box is the dot after its last
+        # row, which is the one the ^FT names; at the left or top it is it.
+        angle = turn(element)['angle']
+        if angle == 270:
+            dx -= 1
+        elif angle == 0:
+            dy -= 1
+        if element.symbology in symbology.END_NAMED:
+            if angle == 180:
+                dx -= 1
+            elif angle == 270 or angle == 90 and right:
+                dy -= 1
+        return dx, dy
+    # Measured from the element as it is now, as a bar code's is above: an
+    # edit to a box's height or a symbol's font height moves the line. Text's
+    # needs its cell, so Document.sync_text_width keeps `typeset` up to date
+    # with that.
+    depth = (element.typeset if kind == 'text'
+             else typeset_depth(element, None, None))
     if kind not in ('text', 'graphic_symbol'):
-        return dx, dy + element.typeset
+        if kind == 'image':
+            return dx, dy + depth + 1
+        return dx, dy + depth - (kind != 'barcode')
     run, _stack = frame_size(element)
     right = getattr(element, 'justify', None) == JUSTIFY_RIGHT
     if kind == 'text' and element.direction == 'R' and element.block is None:
@@ -185,7 +319,72 @@ def named_offset(element) -> tuple:
         along = last if right else max(0, run - first)
     else:
         along = run if right else 0
-    return frame_point(element, along, element.typeset)
+    return _on_line(element, along, depth)
+
+
+def _on_line(element, along: int, depth: int) -> tuple:
+    """Where an ^FT naming the point `along` the line `depth` down a text
+    field's or a ^GS symbol's frame puts it in the footprint. In a bitmap font
+    the dot named is one of the characters', the last above the line and, at
+    I and B, the one at that end of the run - as the dot an ^FT names is in a
+    bar code's last row. A ^TB is named by the bottom of its block, which no
+    dot of it is in."""
+    dx, dy = frame_point(element, along, depth)
+    placed = placing(element)
+    angle = turn(element)['angle']
+    block = getattr(element, 'block', None)
+    cut = block is not None and block.cuts_off
+    if cut and angle == 90:
+        dx -= placed.over[1]
+    elif cut and angle == 180:
+        dy -= placed.over[1]
+    if placed.inside:
+        if angle in (180, 270):         # the end of the run
+            if angle == 180:
+                dx -= 1
+            else:
+                dy -= 1
+        if not cut and angle in (0, 270):       # the row above the line
+            if angle == 0:
+                dy -= 1
+            else:
+                dx -= 1
+    return dx, dy
+
+
+def _qr_margin(element) -> int:
+    """The dots a printer leaves right of a QR code, and below one by ^FT:
+    what fills it out to a multiple of 8 modules."""
+    module = max(1, element.module_width)
+    return -(element.width // module) % 8 * module
+
+
+def _qr_offset(element) -> tuple:
+    """named_offset for a QR code, which a printer does not put at its point.
+
+    A 203 dpi one put an ^FO's `by_height` less one dots down from it, and
+    left it a margin on its right that fills it out to a multiple of 8
+    modules, 3 or 7 of them, so a right justified point is past that. The way
+    down turns with the letter ^BQ gives - rightward at B, and
+    away from the point at R and I, where nothing shows of it but at R right
+    justified - though the code itself is always upright. An ^FT's stood on
+    the same margin at every turn, whatever ^BY said. Read at 1 to 7 dots a
+    module, 21 to 77 modules, and ^BY heights of 1 to 100.
+    """
+    margin = _qr_margin(element)
+    right = getattr(element, 'justify', None) == JUSTIFY_RIGHT
+    across = element.width + margin if right else 0
+    if element.typeset is not None:
+        return across, element.height + margin - 1
+    drop = element.by_height() - 1
+    orientation = (element.orientation or 'N').upper()
+    if orientation == 'R':
+        return (across + drop if right else 0), 0
+    if orientation == 'I':
+        return across, 0
+    if orientation == 'B':
+        return (across if right else -drop), 0
+    return across, -drop
 
 
 def pen_after(element, depth, named) -> tuple:
@@ -198,21 +397,20 @@ def pen_after(element, depth, named) -> tuple:
     its justification, since the characters end there either way; the
     manual's own example strings five fields along one baseline that way.
     Every other line of text continues the same rule along the way its
-    characters run, in its own frame and turned with it (frame_point): down
-    a column, or down a line turned to R, on the baseline ^FT names there.
-    That is where a copy of the field would sit if it carried straight on,
-    which is exact for a copy and only close for a field of another size. A
-    block runs as ^FPH, as it is drawn and placed.
+    characters run, turned with it, from the point an ^FT would name for it
+    (Placing.pen): past the gap after a bitmap font's last character, and a
+    block's width along the line an ^FT names, or back along it when right
+    justified. A column or a right to left
+    line does not go on: a 203 dpi printer started the next field on the last
+    character's own cell, over it.
 
-    Anything but text leaves the pen at `named`, the point its own ^FO or ^FT
-    named, in absolute dots: the pen is where the field was put, and only
-    characters move it on. Page 199's table says the last formatted *text*
-    field, and a 203 dpi printer agrees: `^FT` after `^FO300,120^GB60,60,4`
-    put its baseline on the box's top edge at x = 300, not after the box nor
-    after the text before it. A ^GS symbol is characters, and moves it on
-    along its run, in its own frame as text's, past the gap after its last
-    cell - as a printer showed upright and at R, I and B.
-    FUNCTIONAL_SPEC.md section 18 says which of this has been printed.
+    A bar code leaves it at the other end of its bars from the point it was
+    placed by, on the line an ^FT names or on the bars' last row, and an image
+    the same (_past_bars). `named` is the point the field's own ^FO or ^FT
+    named, in absolute dots, and is where a box, circle, ellipse or diagonal
+    line leaves it by ^FO; by ^FT, one of those leaves it at its other end
+    too. Page 199's table says only a text field moves it on, but this is what
+    a ZT410 did at every turn. FUNCTIONAL_SPEC.md section 8.3 has the table.
     """
     kind = getattr(element, 'element_type', None)
     if kind == 'barcode' and element.in_series():
@@ -222,16 +420,93 @@ def pen_after(element, depth, named) -> tuple:
         first = next((p for p in element.origins if p is not None), None)
         if first is not None:
             return (element.x + first[0], element.y + first[1])
+    if kind == 'barcode':
+        return _past_bars(element, named)
     if kind not in ('text', 'graphic_symbol'):
+        return _past_box(element, kind, named)
+    start = 0
+    block = element.block if kind == 'text' else None
+    if kind == 'text' and element.direction == 'R' and block is None:
+        start = max(0, frame_size(element)[0] - element.ends[0])
+    dx, dy = _on_line(element, start, depth)
+    facing = (element.orientation or 'N').upper()
+    du, dv = _TURNS.get(facing, _TURNS['N'])(*placing(element).pen)
+    if block is None:
+        return element.x + dx + du, element.y + dy + dv
+    right = element.justify == JUSTIFY_RIGHT
+    if right:
+        # The other end of a block from the point: where its line starts
+        du = dv = 0
+    x, y = element.x + dx + du, element.y + dy + dv
+    if element.typeset is None and facing == 'I':
         return named
-    if kind == 'text':
-        direction = 'H' if element.block is not None else element.direction
-        run, stack = frame_size(element)
-        du, dv = _RUNS.get(direction, (1, 0))
-        dx, dy = frame_point(element, du * run, depth + dv * stack)
-        return (element.x + dx, element.y + dy)
-    dx, dy = frame_point(element, element.advance(), depth)
-    return (element.x + dx, element.y + dy)
+    if element.typeset is None and facing == 'B':
+        return (named[0], y) if right else (x, named[1])
+    return x, y
+
+
+def moves_pen(element) -> bool:
+    """Whether a field moves the printer's pen at all. A ^GF placed by ^FO
+    does not: on a ZT410 the next one started where the field before the ^GF
+    had left it, as if the ^GF were not there."""
+    return not (getattr(element, 'element_type', None) == 'image'
+                and element.typeset is None)
+
+
+def _past_box(element, kind, named) -> tuple:
+    """pen_after for an image, or a box, circle, ellipse or diagonal line."""
+    right = element.justify == JUSTIFY_RIGHT
+    if element.typeset is None and kind != 'stored_graphic':
+        return named
+    along = -element.width if right else element.width
+    if kind == 'image':
+        # On its own last row, two above the point its ^FT names
+        return named[0] + along, named[1] - 2
+    if kind == 'diagonal':
+        # A run of dots past its corner: the line's own thickness
+        along += _diagonal_run(element) - 1
+    if element.typeset is None:
+        return named[0] + along, named[1] + element.height - 1
+    return named[0] + along, named[1]
+
+
+def _past_bars(element, named) -> tuple:
+    """pen_after for a bar code: the other end of its bars from the one it was
+    placed by."""
+    right = element.justify == JUSTIFY_RIGHT
+    if element.symbology == 'qr':
+        # Past the margin that fills it out, and by ^FO on a row counted from
+        # the top of the label, whatever its ^FO's y
+        filled = element.width + _qr_margin(element)
+        if element.typeset is not None:
+            return named[0] + (-filled if right else filled), named[1]
+        return element.x + filled, filled - 1
+    if (element.symbology == 'maxicode' and (right or element.typeset is None)
+            or element.symbology == 'tlc39' and element.typeset is None):
+        return named
+    facing = (element.orientation or 'N').upper()
+    # Two whose last dot along is the one named, a dot of it still in the way
+    inside = element.symbology in symbology.END_NAMED
+    if element.typeset is not None:
+        along, down = placed_run(element), 0
+        if right:
+            along = inside * (facing == 'R') - along
+        if element.symbology == 'tlc39':
+            # Up at its MicroPDF417, which a printer reckons 35 modules wide
+            narrow, micro = element.module_width, 35 * element.micro_width
+            along = -micro - 89 * narrow if right else micro + narrow
+            down = -element.bar_height - narrow
+        du, dv = _TURNS.get(facing, _TURNS['N'])(along, down)
+        return named[0] + du, named[1] + dv
+    x, y, w, h = symbol_box(element)
+    x, y = element.x + x, element.y + y
+    if facing == 'R':
+        return x, y if right else y + h
+    if facing == 'I':
+        return x + w if right else x, y
+    if facing == 'B':
+        return (x + w, y + h) if right else (x + w - 1, y)
+    return x + inside if right else x + w, y + h - 1
 
 
 def following(element) -> tuple:
@@ -591,7 +866,8 @@ def resize_origin(element) -> dict:
 # The attributes a scale touches, on whichever element types have them.
 SCALED_ATTRIBUTES = ('x', 'y', 'width', 'height', 'typeset', 'font_height',
                      'font_width', 'thickness', 'diameter', 'module_width',
-                     'bar_height', 'font', 'origins', 'char_gap', 'ends')
+                     'bar_height', 'font', 'origins', 'char_gap', 'ends',
+                     'placing')
 
 
 def scale_state(element) -> dict:
@@ -645,12 +921,6 @@ def scale_element(document, element, ax: int, ay: int, sx: float, sy: float) -> 
     kind = element.element_type
     if kind in ('text', 'barcode', 'graphic_symbol'):
         run, stack = (sy, sx) if element.rotated() else (sx, sy)
-    if element.typeset is not None:
-        # The gap to the ^FT baseline is in dots down a text field's own
-        # frame, which a quarter turn lays across the label, and down the
-        # label for anything else (named_offset)
-        element.typeset = int(round(
-            element.typeset * (stack if kind == 'text' else sy)))
     if kind == 'text':
         element.font_height = _scaled(element.font_height, stack)
         element.font_width = _scaled(element.font_width, run)
@@ -668,7 +938,8 @@ def scale_element(document, element, ax: int, ay: int, sx: float, sy: float) -> 
             # left unscaled would re-wrap at the old physical width -
             # narrower text in a box the same size on paper.
             element.block.scale(run, stack)
-        # text width is derived from font metrics, not scaled directly
+        # text width is derived from font metrics, not scaled directly, and
+        # so is the gap down to its ^FT baseline
         document.sync_text_width(element)
     elif kind == 'graphic_symbol':
         # ^GS's h and w, which are independent as ^A's are
@@ -712,7 +983,8 @@ def scale_element(document, element, ax: int, ay: int, sx: float, sy: float) -> 
                 None if p is None
                 else (int(round(p[0] * sx)), int(round(p[1] * sy)))
                 for p in element.origins)
-        element.module_width = _scaled(element.module_width, run)
+        element.module_width = min(_scaled(element.module_width, run),
+                                   symbology.largest_module(element.symbology))
         element.bar_height = _scaled(element.bar_height, stack)
         # Any other length a command carries in dots - a TLC39's
         # MicroPDF417 module and row height - goes the same way.
@@ -962,15 +1234,13 @@ def resize_by_handle(document, element, handle: str, dx: int, dy: int,
                 # handle moves is read: a column is one character wide, often
                 # under MIN_SIZE, so the clamped width of a drag down it is
                 # not a width anyone asked for.
-                from . import textraster
                 shown = document.display_text(element)
-                rows = max(1, len(textraster.clusters(shown)))
-                if down:
-                    element.font_height = max(1, int(round(
-                        (stack - (rows - 1) * element.char_gap) / rows)))
                 if across:
                     element.font_width = element.font_width_for(
                         run, document.font_path, shown, document.dpi)
+                if down:
+                    element.font_height = element.font_height_for(
+                        stack, document.font_path, shown, document.dpi)
             else:
                 element.font_height = stack
                 element.font_width = element.font_width_for(
@@ -1050,9 +1320,11 @@ def _resize_barcode(element, run: int, stack: int) -> None:
     that keeps the symbol inside the box the pointer drew.
     """
     kind, payload = element.symbol()
-    if kind == 'linear':
-        element.module_width = max(1, round(run / max(1, sum(payload))))
-        element.bar_height = max(MIN_SIZE, stack)
+    if kind in ('linear', 'postal'):
+        _take_module_width(element, run, kind, payload)
+        if symbology.features(element.symbology,
+                              element.databar_type)['height'] is not None:
+            element.bar_height = max(MIN_SIZE, stack)
         return
     if kind == 'grid':
         # The grid is fixed by the data, so the only thing a drag can ask for
@@ -1062,7 +1334,9 @@ def _resize_barcode(element, run: int, stack: int) -> None:
         # dragged less.
         rows = len(payload) or 1
         columns = len(payload[0]) if payload else 1
-        element.module_width = max(1, round(min(run / columns, stack / rows)))
+        element.module_width = min(
+            max(1, round(min(run / columns, stack / rows))),
+            symbology.largest_module(element.symbology))
         return
     if kind == 'stacked':
         # Rows of modules each its own height in dots, so the two axes are
@@ -1073,16 +1347,27 @@ def _resize_barcode(element, run: int, stack: int) -> None:
         element.module_width = max(1, round(run / columns))
         element.bar_height = max(1, round(stack / rows))
         return
-    if kind == 'postal':
-        bars = max(1, 2 * len(payload) - 1)
-        element.module_width = max(1, round(run / bars))
-        element.bar_height = max(MIN_SIZE, stack)
-        return
     if kind == 'dots':
         # A MaxiCode is the one size the printer fixes; there is nothing a
         # drag could ask it for.
         return
     raise ValueError(f"unknown symbol kind {kind!r}")
+
+
+def _take_module_width(element, run: int, kind: str, payload) -> None:
+    """The module width whose symbol is nearest `run` dots long. Not quite in
+    proportion to it: a wide bar and a postal code's pitch are whole dots,
+    rounded down, so the widths either side are measured too."""
+    module = max(1, element.module_width)
+    most = symbology.largest_module(element.symbology)
+    nearest = min(most, max(1, round(
+        run * module / element.payload_size(kind, payload)[0])))
+    lengths = {}
+    for width in range(max(1, nearest - 1), min(most, nearest + 1) + 1):
+        element.module_width = width
+        lengths[width] = element.symbol_size()[0]
+    element.module_width = min(lengths, key=lambda w: (abs(lengths[w] - run),
+                                                       w != nearest))
 
 
 def turn(element) -> dict:
@@ -1094,6 +1379,8 @@ def turn(element) -> dict:
     hit-testing, dragging and clamping never have to know about rotation.
     """
     orientation = (getattr(element, 'orientation', 'N') or 'N').upper()
+    if getattr(element, 'symbology', None) == 'qr':
+        orientation = 'N'           # its letter only places it (_qr_offset)
     if orientation == 'R':          # 90 degrees, reading downward
         return {'angle': 90, 'offset': (element.width, 0)}
     if orientation == 'I':          # upside down
@@ -1103,26 +1390,59 @@ def turn(element) -> dict:
     return {'angle': 0, 'offset': (0, 0)}
 
 
+def _diagonal_run(element) -> int:
+    """The dots a ^GD puts on each row: its thickness, and never under 2."""
+    return max(2, element.thickness)
+
+
 def diagonal_points(element) -> list:
     """The four corners of a ^GD line, as (x, y) in dots, in the element's
     own frame with the box's top-left at 0,0.
 
-    The line is a run of `thickness` dots on every row, so its ends are
-    horizontal cuts along the top and bottom of the box: a parallelogram that
-    fills the w x h box exactly, and fills it solid once the runs are as long
-    as the box is wide. Both canvases and the preview draw from this, so none
-    of them can hold a different opinion about which way it leans or how
-    thick it is - the same reason barcode_rects exists.
+    The line is a run of dots on every row, so its ends are horizontal cuts
+    along the top and bottom of the box. The left end of the run goes from one
+    corner of the box to the opposite one, and the run lies to its right, so
+    the line reaches past the box's right edge by its own thickness - as a
+    ZT410 drew it, dot for dot. Both canvases draw from this, and the preview
+    from the rows it stands for (diagonal_rows), so none of them can hold a
+    different opinion about which way it leans or how thick it is - the same
+    reason barcode_rects exists.
 
     In order: the left and right ends of the run on one edge of the box, then
     the right and left ends of the run on the other - so the second and third
     are the two right ends.
     """
     w, h = element.width, element.height
-    t = max(1, min(element.thickness, w))
+    t = _diagonal_run(element)
     if element.direction == 'L':        # top-left to bottom-right
-        return [(0, 0), (t, 0), (w, h), (w - t, h)]
-    return [(0, h), (t, h), (w, 0), (w - t, 0)]
+        return [(0, 0), (t, 0), (w + t, h), (w, h)]
+    return [(0, h), (t, h), (w + t, 0), (w, 0)]
+
+
+def diagonal_rows(element) -> list:
+    """A ^GD line's rows from the top, as (x, length) in dots from its box's
+    left edge: the dots a printer puts down. It counts the slope in parts of
+    a dot, rounded down, so a run that would start on a whole dot after
+    others that did not starts one before it."""
+    slope = (element.width << 16) // max(1, element.height)
+    leans_left = element.direction == 'L'
+    rows = []
+    for row in range(1, element.height + 1):
+        across = row * slope >> 16
+        rows.append((across if leans_left else element.width - across,
+                     _diagonal_run(element)))
+    return rows
+
+
+def printed_border(element) -> int:
+    """How thick the border of a box, circle or ellipse prints, in dots. A
+    ZT410 at 203 and at 300 dpi made a circle's or an ellipse's a dot thicker
+    than asked and never under 3, and a rounded box's never under 2; only a
+    square cornered box's is the thickness it is given."""
+    thickness = max(1, element.thickness)
+    if element.element_type in ('circle', 'ellipse'):
+        return max(3, thickness + 1)
+    return max(2, thickness) if element.corner_radius() > 0 else thickness
 
 
 def ellipse_hole(element):
@@ -1131,14 +1451,12 @@ def ellipse_hole(element):
     border meets in the middle and the ellipse is solid.
 
     The ring is the outer ellipse less this one: the outer box inset by the
-    thickness on every side, so the border is `thickness` dots deep at the
-    ends of both axes. Both canvases and the preview cut the ring with this,
-    so none of them can draw a different border - the same reason
-    diagonal_points exists. That it is an inset ellipse rather than a true
-    constant-width offset curve is inferred (FUNCTIONAL_SPEC.md section 18).
+    border on every side, which is how a printer cut it. Both canvases and
+    the preview cut the ring with this, so none of them can draw a different
+    border - the same reason diagonal_points exists.
     """
     w, h = element.width, element.height
-    t = max(1, element.thickness)
+    t = printed_border(element)
     if 2 * t >= min(w, h):
         return None
     return (t, t, w - 2 * t, h - 2 * t)
@@ -1174,14 +1492,17 @@ def symbol_rects(element, kind: str, payload) -> list:
 
     if kind == 'linear':
         # Bars are at the even indices, spaces at the odd ones, and every
-        # width is in modules.
+        # width is in modules. A UPC or EAN's guard bars reach past the rest.
         module = max(1, element.module_width)
+        guards = symbology.GUARD_BARS.get(element.symbology, ())
         rects = []
-        x = 0
+        x = element.quiet_modules() * module
         for index, width in enumerate(payload):
+            dots = int(width * module)
             if index % 2 == 0 and width:
-                rects.append((x, 0, width * module, stack))
-            x += width * module
+                drop = element.GUARD_DROP if index // 2 in guards else 0
+                rects.append((x, 0, dots, stack + drop))
+            x += dots
         return rects
 
     if kind == 'grid':
@@ -1224,15 +1545,15 @@ def symbol_rects(element, kind: str, payload) -> list:
         return rects
 
     if kind == 'postal':
-        # Every bar is one module wide with one module between them; what
-        # differs is how tall each is and where it sits, which is what the
-        # encoder returns as a fraction of the symbol's height.
+        # Every bar is one module wide and as far from the next; what differs
+        # is how tall each is and where it sits, which is what the encoder
+        # returns as a fraction of the symbol's height.
         module = max(1, element.module_width)
+        pitch = postal.pitch(module)
         rects = []
-        for index, (top, bottom) in enumerate(payload):
-            y = round(top * stack)
-            height = max(1, round(bottom * stack) - y)
-            rects.append((index * 2 * module, y, module, height))
+        for index, extent in enumerate(payload):
+            y, height = postal.bar_span(extent, stack)
+            rects.append((index * pitch, y, module, height))
         return rects
 
     if kind == 'dots':
@@ -1264,6 +1585,9 @@ def barcode_layout(element) -> dict:
     rotated content back onto it. The footprint stays axis-aligned at every
     quarter turn, which is why nothing else here has to know about rotation.
 
+    `texts` is the line of text, as elements a canvas draws as it draws any
+    text field, in this frame.
+
     `rects` is the symbol itself, already offset to sit where the
     interpretation line leaves room for it - the one thing a canvas has to
     draw, whatever the symbology.
@@ -1277,15 +1601,13 @@ def barcode_layout(element) -> dict:
     if element.in_series():
         return _series_layout(element)
     run, stack = element.symbol_size()
-    text_h = element.text_height()
 
     facing = turn(element)
     angle, offset = facing['angle'], facing['offset']
 
     # The line goes above the symbol or below it, and the symbol moves down
     # to make room when it is above.
-    bars_y = text_h if (element.show_text and element.text_above) else 0
-    text_y = 0 if (element.show_text and element.text_above) else stack + TEXT_BASELINE_GAP
+    bars_y, _below = element.text_space()
     # Built before the error is read, so the error is this build's
     rects = [(x, y + bars_y, w, h) for x, y, w, h in barcode_rects(element)]
 
@@ -1297,10 +1619,7 @@ def barcode_layout(element) -> dict:
         'bars': (0, bars_y, run, stack),
         'rects': rects,
         'error': element.symbol_error,
-        'text': element.encoded_value() if element.show_text else None,
-        'text_y': text_y,
-        'font': element.font or element.DEFAULT_FONT,
-        'font_path': element.font_path,
+        'texts': element.text_pieces(),
     }
 
 
@@ -1337,8 +1656,5 @@ def _series_layout(element) -> dict:
         # series() has just built every piece, and said so if any failed or
         # there were more of them than origins
         'error': element.symbol_error,
-        'text': None,
-        'text_y': 0,
-        'font': element.font or element.DEFAULT_FONT,
-        'font_path': element.font_path,
+        'texts': [],
     }

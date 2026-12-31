@@ -12,6 +12,7 @@ import os
 import re
 from typing import Optional, Tuple
 
+from . import databar
 from . import fields as zpl_fields
 from . import geometry
 from . import fonts as zpl_fonts
@@ -137,6 +138,10 @@ _ORIENTATION_LETTERS = frozenset(code for _label, code in ORIENTATIONS)
 # no ^BY has given one, which is a different thing from one having given 100.
 DEFAULT_BARCODE = {'module_width': 2, 'ratio': 3.0, 'height': None}
 
+# The height ^BY has when a printer is switched on, which a QR code's ^FO is
+# measured by (geometry.named_offset).
+POWER_UP_BY_HEIGHT = 10
+
 # What a ^BC with no height of its own draws when no ^BY supplied one either.
 # ZPL's power-up default is 10 dots, which a printer honours and which would
 # make such a barcode a hairline on the canvas, so this is deliberately not it.
@@ -166,6 +171,33 @@ FIELD_COMMANDS = frozenset({'^FB', '^TB', '^FP', '^FR', '^GS', '^GB', '^GC',
 
 def _belongs_to_field(cmd: str) -> bool:
     return cmd in FIELD_COMMANDS or cmd[:2] in ('^A', '^B')
+
+
+# The commands that give a format something to print, or to store: the ones
+# _has_content finds a field drawn by, and the two that recall what the
+# printer holds. A format with none of them is set-up.
+CONTENT_COMMANDS = frozenset({'^FD', '^FV', '^FN', '^SN', '^GB', '^GC', '^GD',
+                              '^GE', '^GF', '^IM', '^XG', '^IL', '^XF'})
+
+
+def count_labels(zpl_content: str) -> int:
+    """How many of the text's ^XA...^XZ formats are labels in themselves.
+
+    parse_zpl reads every format in a file onto one Document. That is right
+    for a format that only sets the printer up - ZebraDesigner writes one
+    ahead of every label, and its ^MN and ^PR belong to that label - so those
+    are not counted. It is wrong for two that each print, or for a template
+    and the format that recalls it, and a count above one is how a caller
+    knows (workflow.warn_several_labels).
+    """
+    tokens = tokenise(_expand_hidden(canonicalise(zpl_content)[0]))
+    labels, counted = 0, True       # nothing before the first ^XA is a format
+    for cmd, _ in tokens:
+        if cmd == '^XA':
+            counted = False
+        elif not counted and cmd in CONTENT_COMMANDS:
+            labels, counted = labels + 1, True
+    return labels
 
 
 def read_field_origin(params: str) -> tuple:
@@ -641,6 +673,8 @@ def parse_zpl(zpl_content: str, renderer=None) -> Tuple[Document, Optional[int]]
     # The last font ^A@ named by path, as (name, spec): the one a later ^A@
     # that gives no path means - see read_font.
     named_font = None
+    # How many elements came before each ^LR that turned reversing on or off
+    turned = []
 
     def open_field(own_origin):
         opened = _new_field(0, 0, default_font, default_barcode,
@@ -691,9 +725,10 @@ def parse_zpl(zpl_content: str, renderer=None) -> Tuple[Document, Optional[int]]
             # keeps the first one to write back; later ones still land every
             # field in the right absolute place.
             if cmd == '^LH':
-                home = zpl_transforms.read_home(params)
-                if home is None:        # not a position; not an origin
+                moved = zpl_transforms.read_home(params, home)
+                if moved is None:       # no position; the home stays put
                     continue
+                home = moved
                 if not seen_home:
                     doc.transform.home, seen_home = home, True
             elif cmd == '^LS':
@@ -707,12 +742,19 @@ def parse_zpl(zpl_content: str, renderer=None) -> Tuple[Document, Optional[int]]
                     continue
                 doc.transform.top = top
             elif cmd == '^PO':
-                doc.transform.invert = zpl_transforms.read_flag(params, 'I')
+                doc.transform.invert = zpl_transforms.read_flag(
+                    params, 'I', doc.transform.invert)
             elif cmd == '^PM':
-                doc.transform.mirror = zpl_transforms.read_flag(params)
+                doc.transform.mirror = zpl_transforms.read_flag(
+                    params, current=doc.transform.mirror)
             else:
-                doc.transform.reverse = zpl_transforms.read_flag(params)
-            if cmd in ('^LH', '^LS'):
+                was = doc.transform.reverse
+                doc.transform.reverse = zpl_transforms.read_flag(params,
+                                                                 current=was)
+                if doc.transform.reverse != was:
+                    turned.append(len(doc.elements))
+            if cmd in ('^LH', '^LS', '^PO'):
+                # ^PO is here because a shift goes the other way under ^POI.
                 # ^LT is not in the offset: it registers the label against the
                 # media rather than laying fields out on it, so applying it
                 # would move the design on screen to describe a printer
@@ -722,7 +764,8 @@ def parse_zpl(zpl_content: str, renderer=None) -> Tuple[Document, Optional[int]]
                 # the arithmetic could have a sign wrong and the round-trip
                 # would still look right, since folding in and taking back out
                 # would make the same mistake.
-                origin = zpl_transforms.field_offset(home, doc.transform.shift)
+                origin = zpl_transforms.field_offset(
+                    home, doc.transform.shift, doc.transform.invert)
             continue
 
         if cmd == '^DF':
@@ -922,6 +965,12 @@ def parse_zpl(zpl_content: str, renderer=None) -> Tuple[Document, Optional[int]]
             field['barcode'] = _read_barcode(cmd, params, field['bar_height'],
                                              default_orientation,
                                              loaded_dpi or doc.dpi)
+            if cmd == '^BQ':
+                # Its magnification is ^BY's module width from here on - see
+                # default_after_qr.
+                default_barcode = default_after_qr(field['barcode'],
+                                                   default_barcode)
+                field['module_width'] = default_barcode['module_width']
         elif cmd.startswith('^B'):
             # Code 49 and the rest - a symbology this designer
             # cannot draw. Recorded so the field is dropped, because falling
@@ -952,13 +1001,11 @@ def parse_zpl(zpl_content: str, renderer=None) -> Tuple[Document, Optional[int]]
             if read is not None:
                 field['field_number'], field['field_prompt'] = read
         elif cmd == '^SN':
-            read = zpl_fields.read_serial(params)
-            if read is not None:
-                (field['serial_start'], field['serial_increment'],
-                 field['serial_leading_zero']) = read
-                # ^SN's starting value is field data, read as ^FD's is
-                field['serial_start'] = _field_data(field['serial_start'],
-                                                    field['hex_indicator'])
+            (field['serial_start'], field['serial_increment'],
+             field['serial_leading_zero']) = zpl_fields.read_serial(params)
+            # ^SN's starting value is field data, read as ^FD's is
+            field['serial_start'] = _field_data(field['serial_start'],
+                                                field['hex_indicator'])
         elif cmd == '^SF':
             field['serial_field_raw'] = params
         elif cmd == '^FC':
@@ -978,6 +1025,7 @@ def parse_zpl(zpl_content: str, renderer=None) -> Tuple[Document, Optional[int]]
             field['variable_data'] = True
 
     _flush(field, doc, renderer, pending, comments)
+    _settle_reverse(doc, turned)
     doc.trailing_comments = comments
     # Every field is built, so each one whose ^FT left a coordinate out can
     # be put where the one before it ends.
@@ -1239,6 +1287,18 @@ def _read_barcode_default(params: str, current: dict) -> dict:
     return default
 
 
+def default_after_qr(barcode: dict, current: dict) -> dict:
+    """^BY's running defaults after a ^BQ.
+
+    A printer keeps a QR code's magnification as the module width, whether the
+    ^BQ gave it or left it out, so a ^BC with no ^BY of its own after a
+    ^BQN,2,6 has bars 6 dots wide, and 2 after a ^BY4 and a ^BQN,2. The ratio
+    and the height are left alone, and no other matrix command does it. The
+    manual does not say so; a ZT410 did it.
+    """
+    return dict(current, module_width=barcode['magnification'])
+
+
 def _read_print_quantity(params: str) -> tuple:
     """^PQq,p,r,o,e - copies, pause count, RFID replicates, override-pause
     flag and cut-on-error flag (whether the cutter still cuts after a label
@@ -1488,7 +1548,8 @@ def _read_barcode(cmd: str, params: str, default_height=None,
     exists to put back into one shape: the (show, above, check, mode) order
     `options` always uses regardless of symbology, plus the rest by name.
 
-    An omitted height is ^BY's, which is what its third parameter is for.
+    An omitted height is ^BY's, which is what its third parameter is for - but
+    not a ^BR's, which a ZT410 drew 25 modules high after any ^BY.
     Hard-coding 100 here turned ^BY3,3.0,150^BCN into a barcode a third
     shorter than the file asked for.
 
@@ -1537,10 +1598,11 @@ def _read_barcode(cmd: str, params: str, default_height=None,
     except ValueError:
         height = 0
     if not height:
-        # Left out. PDF417's row height means "divide ^BY's whole-symbol
-        # height by however many rows the data needs", which cannot be worked
-        # out until the data has been encoded, so it is left at zero for the
-        # element to resolve. Everything else takes ^BY's height as it stands.
+        # Left out. A PDF417's or MicroPDF417's row height means "divide
+        # ^BY's whole-symbol height by however many rows there are", which
+        # cannot be worked out until the data has been encoded, so it is left
+        # at zero for the element to resolve. Everything else takes ^BY's
+        # height as it stands.
         height = 0 if symbology in symbologies.HEIGHT_FROM_ROWS else fallback
 
     magnification = None
@@ -1556,6 +1618,17 @@ def _read_barcode(cmd: str, params: str, default_height=None,
             # everything else means the manual's default for this head.
             if symbology not in symbologies.SIZED_BY_HEIGHT:
                 magnification = symbologies.default_magnification(dpi)
+        if symbology in symbologies.LARGEST_MODULE:
+            magnification = min(magnification,
+                                symbologies.largest_module(symbology))
+    if symbology == 'databar':
+        # ^BR's height is so many of its modules, and 25 when it is left out,
+        # whatever ^BY's is
+        try:
+            height = int(fields.get('h') or 0)
+        except ValueError:
+            height = 0
+        height = (height or databar.DEFAULT_HEIGHT) * magnification
 
     # A ratio the command carries itself - ^BT's r1, 2.0 to 3.0 in tenths -
     # rather than ^BY's; None for every command that has none.
@@ -1577,6 +1650,25 @@ def _read_barcode(cmd: str, params: str, default_height=None,
                         fields.get('e', ''), fields.get('m', '')),
             'params': {name: fields.get(name, '') for name in names
                        if name not in symbologies.SHARED_PARAMS}}
+
+
+def _settle_reverse(doc, turned) -> None:
+    """Give a label whose ^LR covers only some of its fields an ^FR on each of
+    those instead, which prints the same.
+
+    ^LR is for the fields after it, and the document has the one switch,
+    written ahead of them all: with it on for the last field alone, a save
+    reversed the whole label, and with it off again at the end, none of it.
+    `turned` is how many elements came before each change of it.
+    """
+    under = [element for number, element in enumerate(doc.elements)
+             if sum(before <= number for before in turned) % 2]
+    if len(under) == len(doc.elements):
+        doc.transform.reverse = bool(under) or doc.transform.reverse
+        return
+    doc.transform.reverse = False
+    for element in under:
+        element.reverse_print = True
 
 
 def _flush(field, doc, renderer, pending, comments) -> tuple:
@@ -1737,7 +1829,11 @@ def _build_element(field, doc, renderer):
                               barcode_value=value,
                               module_width=module_width,
                               params=bc['params'],
-                              total_height=field['bar_height'],
+                              total_height=(
+                                  POWER_UP_BY_HEIGHT
+                                  if field['bar_height'] is None
+                                  and bc['symbology'] == 'qr'
+                                  else field['bar_height']),
                               ratio=(bc['ratio'] if bc['ratio'] is not None
                                      else field['ratio']),
                               orientation=bc['orientation'],
@@ -1758,18 +1854,9 @@ def _build_element(field, doc, renderer):
                               font=_font_key(font) if font else None)
         if font:
             _name_font(element, font, renderer)
-        # With no ^A of its own, the line prints in whatever ^CF last set. The
-        # ^CF is read, not written back - a text field bakes it into its own
-        # ^A - so a barcode left without one would print its line in the
-        # printer's power-up font once the label was saved. Give it the ^CF's
-        # font, as a text field gets it; one the file left at the power-up
-        # font prints the same either way and is left as it was.
-        default = field['default_font']
-        if (font is None and element.show_text
-                and symbologies.BARCODE_FEATURES[element.symbology]['text']
-                and _font_key(default) != _font_key(DEFAULT_FONT)):
-            element.font = _font_key(default)
-            element.sync_box()
+        # With no ^A of its own it is left naming none, whatever ^CF says: a
+        # printer sets the line in a font of its own then, and takes no notice
+        # of the ^CF a text field would print in.
         return element
 
     if field['glyph'] is not None:

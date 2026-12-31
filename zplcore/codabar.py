@@ -45,6 +45,12 @@ def normalize(data: str) -> str:
                    if char in _TABLE and char not in START_STOP)
 
 
+def ends(start: str, stop: str) -> tuple:
+    """The start and stop characters drawn for those asked for."""
+    return tuple(char.upper() if char.upper() in START_STOP
+                 else DEFAULT_START_STOP for char in (start, stop))
+
+
 def encode(data: str, start: str = DEFAULT_START_STOP,
            stop: str = DEFAULT_START_STOP) -> list:
     """Module widths for a Codabar barcode, alternating bar/space.
@@ -53,8 +59,7 @@ def encode(data: str, start: str = DEFAULT_START_STOP,
     character's own seven elements end on a bar and the next one's begin on
     a bar.
     """
-    start = start.upper() if start.upper() in START_STOP else DEFAULT_START_STOP
-    stop = stop.upper() if stop.upper() in START_STOP else DEFAULT_START_STOP
+    start, stop = ends(start, stop)
     characters = [start] + list(normalize(data)) + [stop]
 
     mods = list(_TABLE[characters[0]])

@@ -36,23 +36,63 @@ _TERMINATOR = "1"
 # them: the manual's "Ctrl $ = &", "Ctrl % = '", "Ctrl / = (" and
 # "Ctrl + = )".
 SUBSTITUTES = "&'()"
+# The solid box a printer writes for Ctrl
+CONTROL = "\u25a0"
+
+
+def normalize(data: str) -> str:
+    """The characters of `data` a Code 93 has, in upper case. A printer leaves
+    any other out, as it does of a Code 39."""
+    return ''.join(char for char in data.upper()
+                   if char in ALPHABET[:-4] + SUBSTITUTES)
+
+
+# What the ' shift's letters stand for (Tables 5 and 6 of the manual): a
+# control character is a solid box and the character it is Ctrl of.
+_AFTER_CTRL_PERCENT = dict(zip(
+    "ABCDEFGHIJKLMNOPQRSTUVW",
+    [CONTROL + char for char in "[\\]^_"] + list(";<=>?[\\]^_{|}~")
+    + [CONTROL + ' ', CONTROL + '@', '@', '`']))
+
+
+def _pair(shift: str, char: str) -> str:
+    """The ASCII character a shift and the one after it stand for, as a printer
+    writes it in the line of text."""
+    letter = 'A' <= char <= 'Z'
+    if shift == '&':
+        return CONTROL + char
+    if shift == "'":
+        return _AFTER_CTRL_PERCENT.get(char, CONTROL + ' ')
+    if shift == '(':
+        return chr(ord(char) - 32) if letter else ' '
+    return char.lower()
+
+
+def shown(data: str, check: bool = False) -> str:
+    """The line of text for `data`: each shift and the character after it as
+    the one they stand for, )A as an a, and then the check characters if they
+    are asked for. Those are written as they are, but for a first one that is a
+    shift, which is written as a pair with the second."""
+    chars = normalize(data)
+    line, i = '', 0
+    while i < len(chars):
+        if chars[i] in SUBSTITUTES:
+            line += (_pair(chars[i], chars[i + 1]) if i + 1 < len(chars)
+                     else CONTROL if chars[i] in "&'" else '')
+            i += 2
+            continue
+        line += chars[i]
+        i += 1
+    if check:
+        first, last = check_characters(data)
+        line += (_pair(first, last) if first in SUBSTITUTES else first) + last
+    return line
 
 
 def _values(data: str) -> list:
-    """Each character's place in the alphabet, substitutes folded in.
-
-    A character outside the set scores as a space, the way Code 39 draws one
-    as a blank rather than refusing the barcode.
-    """
-    folded = []
-    for char in data.upper():
-        index = SUBSTITUTES.find(char)
-        if index >= 0:
-            folded.append(len(ALPHABET) - 4 + index)
-        else:
-            folded.append(ALPHABET.find(char) if char in ALPHABET
-                          else ALPHABET.index(' '))
-    return folded
+    """Each character's place in the alphabet, substitutes folded in."""
+    return [(ALPHABET[:-4] + SUBSTITUTES).index(char)
+            for char in normalize(data)]
 
 
 def check_characters(data: str) -> str:

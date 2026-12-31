@@ -40,14 +40,21 @@
       <item>
         <title>Font 0</title>
         <p>The printer's scalable font, used by many other programs. LinuxZPL
-        measures it with a close stand-in: see
-        <link xref="fonts#font-zero"/>.</p>
+        measures it as the printer does, letter by letter, and draws it in a
+        near match: see <link xref="fonts#font-zero"/>.</p>
+        <p>Fonts P to V, which a label from another program may use, are
+        font 0 in fixed sizes. Like a bitmap font they print only at whole
+        multiples, 1 to 10 times, so the box shows the nearest one. Wrapped
+        text in one can print smaller than its lines are spaced for, and the
+        canvas shows it that way.</p>
       </item>
       <item>
         <title>A TrueType font</title>
         <p>Measured from the font file itself, letter by letter, so
         <code>IIII</code> is narrow and <code>WWWW</code> wide, as they
-        print.</p>
+        print. When a label names a font this computer does not have,
+        LinuxZPL measures and draws the text in DejaVu Sans, so its width is
+        approximate.</p>
       </item>
     </terms>
     <p>That is why there is no <gui>Width</gui> row: the width follows from
@@ -72,7 +79,8 @@
         not, keeps the letters in the font's own shape. Pressing it makes
         the width match the height: as wide as it is tall for font 0 or a
         TrueType font, and the same multiple of the cell as the height for
-        a bitmap font such as F, so F at 26 tall becomes 13 wide. While it
+        a bitmap font such as F or for fonts P to V, so F at 26 tall becomes
+        13 wide. While it
         stays pressed, changing either size changes the other, and so does
         every handle. A side handle sizes the text from its length, and the
         top, bottom and corner handles from its height. Choosing another
@@ -94,8 +102,9 @@
         <title><gui>Direction</gui> and <gui>Character Gap</gui></title>
         <p>Lay the characters out <gui>Left to right</gui>,
         <gui>Top to bottom</gui> or <gui>Right to left</gui>, with extra dots
-        between them. Top to bottom stacks the characters upright, one font
-        height apart, in a column as wide as its widest character.</p>
+        between them, though not after a space. Top to bottom stacks the
+        characters upright, one font height apart, in a column as wide as its
+        widest character; a space there is only as deep as it is wide.</p>
       </item>
       <item>
         <title><gui>Reverse</gui></title>
@@ -110,7 +119,10 @@
     <p><gui>Font</gui> shows <gui>Default</gui> until you press
     <gui>Choose…</gui> and pick one of the TrueType fonts installed on this
     computer. <gui>Clear</gui> goes back to the default, which is the
-    printer's own built-in font unless the label names another.</p>
+    printer's own built-in font unless the label names another. A name
+    followed by <gui>(not installed)</gui> is a font the label uses and this
+    computer does not have. It still prints in that font if the printer
+    has it.</p>
     <p>A chosen font has to be on the printer too. LinuxZPL checks that
     before printing, and offers to send it: see
     <link xref="fonts"/>.</p>
@@ -142,16 +154,17 @@
         <p>Wraps to <gui>Wrap Width</gui>, up to <gui>Max Lines</gui> lines,
         with <gui>Line Spacing</gui>, a <gui>Justification</gui> of
         <gui>Left</gui>, <gui>Centred</gui>, <gui>Right</gui> or
-        <gui>Justified</gui>, and an <gui>Indent</gui> for every line after
-        the first. The block is as tall as the lines the text needs, up to
-        the maximum. A word too long for the width stays whole, on a line of
-        its own.</p>
+        <gui>Justified</gui>, and an <gui>Indent</gui> for the lines the text
+        wraps onto. The block is as tall as the lines the text needs, up to
+        the maximum. A word too long for the width is broken with a
+        hyphen.</p>
       </item>
       <item>
         <title><gui>Text block (^TB)</gui></title>
         <p>A box <gui>Wrap Width</gui> wide and <gui>Block Height</gui>
-        tall. Its lines are spaced by the printer, about 1.28 times the font
-        height apart, and text past the bottom is cut off. A word too long
+        tall. Its lines are spaced by the printer, about 1.26 times the font
+        height apart, or right under each other in a built-in font made of
+        dots, and text past the bottom is cut off. A word too long
         for the width is broken where it runs out of room. It breaks lines
         only at spaces, so a line break you type becomes a space. Its lines
         are left or right justified; a right justified block keeps its right
@@ -174,9 +187,15 @@
     an <gui>ID</gui>, a numbered field, a serial number and the printer's
     clock. So does a text block, whose size is fixed.</p>
     <note>
-      <p>LinuxZPL leaves out lines past <gui>Max Lines</gui>. Zebra's manual
-      says a printer prints the extra text over the last line instead, so
-      set <gui>Max Lines</gui> high enough for all the text.</p>
+      <p>Lines past <gui>Max Lines</gui> print on top of the last one, and the
+      canvas shows them there. Set <gui>Max Lines</gui> high enough for all
+      the text.</p>
+    </note>
+    <note>
+      <p>Press <key>Enter</key> straight after the last word of a line, with no
+      space before it. If the line is full, a printer starts a new line at
+      that space and another at the line break, which leaves an empty one
+      between.</p>
     </note>
     <p>Dragging a block's handles makes its text bigger or smaller, as it
     does for a single line, and the block grows or shrinks with it, so the
@@ -225,8 +244,9 @@
     it prints (<code>^SN</code>). <gui>Start Value</gui> is the first
     label's number, <gui>Increment</gui> what is added each time (a negative
     one counts down), and <gui>Add leading zeros</gui> keeps the number as
-    many digits long as the start value. Clearing <gui>Serial</gui> turns
-    the field into ordinary text.</p>
+    many digits long as the start value; without it, zeros at the front of
+    the start value print as spaces. Clearing <gui>Serial</gui> turns the
+    field into ordinary text.</p>
   </section>
 
   <section id="numbered">

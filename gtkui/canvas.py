@@ -24,7 +24,8 @@ import gi
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gdk, GdkPixbuf, GObject, Gtk
 
-from zplcore import geometry, graphic_store, graphic_symbols, snap, textraster, view
+from zplcore import (geometry, graphic_store, graphic_symbols, graphics, snap,
+                     textraster, view)
 from zplcore.model import (BarcodeElement, DesignElement, Document,
                            FrameElement, ImageElement, StoredGraphicElement,
                            TextElement)
@@ -82,12 +83,6 @@ def _ellipse_path(context, x, y, width, height):
     context.close_path()
     context.restore()
 
-
-
-def _toy_baseline(cell) -> int:
-    """How far down its cell a toy-font character sits: a bitmap font's own
-    baseline, or just above the cell's foot for a face with none to go by."""
-    return cell.baseline if cell.baseline is not None else cell.height - 2
 
 
 class DesignCanvas(Gtk.DrawingArea):
@@ -493,25 +488,31 @@ class DesignCanvas(Gtk.DrawingArea):
         ^FR field.
         """
         block = getattr(element, 'block', None)
+        above = textraster.headroom(element.font_height)
         if block is not None or element.by_character(self.document.font_path,
                                                      self.document.dpi):
             # A ^FB block, or a field laid out a character at a time, is
             # rasterised at its printed size, so nothing further is scaled
             # here.
             shown = self.document.display_text(element)
+            cell = element.cell(self.document.font_path, self.document.dpi)
             if block is not None:
                 drawn = textraster.raster_block(
-                    shown, font_path, element.font_height, element.font_width,
-                    block, ink, element.char_gap)
+                    shown, font_path, cell.height, cell.width,
+                    block, ink, cell.row_gap, baseline=cell.baseline,
+                    letters=cell.letters)
             else:
                 drawn = textraster.raster_directed(
-                    shown, font_path, element.font_height, element.font_width,
-                    element.direction, element.char_gap, ink)
+                    shown, font_path, cell.height, cell.width,
+                    element.direction,
+                    cell.spacing(element.direction), ink,
+                    baseline=cell.baseline, letters=cell.row)
+            above = textraster.headroom(cell.height)
             pixbuf = to_pixbuf(drawn)
             if not pixbuf:
                 return False
             context.save()
-            Gdk.cairo_set_source_pixbuf(context, pixbuf, 0, 0)
+            Gdk.cairo_set_source_pixbuf(context, pixbuf, 0, -above)
             context.paint()
             context.restore()
             return True
@@ -527,9 +528,8 @@ class DesignCanvas(Gtk.DrawingArea):
         # look like it fits, hiding any difference from what actually prints.
         h_scale = element.font_width / max(1, element.font_height)
         context.save()
-        context.translate(textraster.MARGIN, 0)
         context.scale(h_scale, 1.0)
-        Gdk.cairo_set_source_pixbuf(context, pixbuf, 0, 0)
+        Gdk.cairo_set_source_pixbuf(context, pixbuf, -textraster.MARGIN, -above)
         context.paint()
         context.restore()
         return True
@@ -684,7 +684,7 @@ class DesignCanvas(Gtk.DrawingArea):
             return
         image = graphic_store.recall(spec)
         if image is not None:
-            pixbuf = to_pixbuf(image)
+            pixbuf = to_pixbuf(graphics.ink_rgba(image))
             if pixbuf:
                 context.save()
                 Gdk.cairo_set_source_pixbuf(context, pixbuf, 0, 0)
@@ -706,7 +706,7 @@ class DesignCanvas(Gtk.DrawingArea):
     
     def _draw_text_element(self, context, element, selected: bool):
         """Draw a text element."""
-        reverse = element.reverse_print
+        reverse = self.document.reverses(element)
 
         def draw_affordance():
             # Translucent background: it is a designer affordance, and must
@@ -731,9 +731,15 @@ class DesignCanvas(Gtk.DrawingArea):
 
         if not reverse:
             draw_affordance()
+        self._draw_text_ink(context, element, reverse)
+        if reverse:
+            draw_affordance()
 
+    def _draw_text_ink(self, context, element, reverse):
+        """What prints of a line of text, a text field's or one of a bar
+        code's own (geometry.barcode_layout), where the element stands."""
         # Draw text using PIL when there is a face to draw with - a font file,
-        # or font 0's stand-in - otherwise Cairo toy font
+        # or the one font 0 is drawn in - otherwise Cairo toy font
         # ^FR: white ink under an OPERATOR_DIFFERENCE invert whatever is
         # already on the canvas under the glyphs, rather than being painted
         # a flat colour of its own.
@@ -771,9 +777,9 @@ class DesignCanvas(Gtk.DrawingArea):
             if font_path:
                 horizontal_scale = element.font_width / max(1, element.font_height)
             else:
-                # No face means the fixed-width estimate - font 0 where its
-                # stand-in is not installed: every character occupies
-                # font_width dots, so the text spans the whole box. Stretch
+                # No face means the fixed-width estimate - font 0 where neither
+                # face it is drawn in is installed, or P-V: every character
+                # occupies font_width dots, so the text spans the whole box. Stretch
                 # the proportional screen face to match rather than leaving a
                 # gap. (A bitmap font never reaches here: it is laid out in
                 # its cells by _draw_text_directed.)
@@ -789,19 +795,13 @@ class DesignCanvas(Gtk.DrawingArea):
                     font_path, self.document.display_text(element))
                 horizontal_scale = target_width / measured
             context.save()
-            context.translate(2, element.font_height - 2)
+            context.translate(
+                2, textraster.baseline_offset(element.font_height))
             context.scale(horizontal_scale, 1.0)
             context.move_to(0, 0)      # draw from here, not from a stale point
             context.show_text(shown)
             context.restore()
-
-        if reverse:
-            context.set_operator(cairo.OPERATOR_OVER)
         context.restore()
-
-        if reverse:
-            draw_affordance()
-
 
     def _draw_text_block(self, context, element, font_path, block):
         """Wrap with the Cairo toy font when the block cannot be rasterised.
@@ -818,6 +818,7 @@ class DesignCanvas(Gtk.DrawingArea):
         context.select_font_face(element.font_family or self.font_family or "monospace")
         context.set_font_size(cell.height)
         gap = cell.row_gap
+        baseline = textraster.cell_baseline(cell)
         measure, _font = textraster.measurer(font_path, cell.height,
                                              cell.width, gap)
         step = textraster.pitch(cell.height, block)
@@ -829,18 +830,20 @@ class DesignCanvas(Gtk.DrawingArea):
         context.rectangle(0, 0, block.width, block.depth(len(marked), step))
         context.clip()
         for row, (line, last) in enumerate(marked):
-            for piece, x in textraster.placements(line, measure, block, last):
+            top = block.row_top(cell.height, row)
+            for piece, x in textraster.placements(line, measure, block,
+                                                  last, gap):
                 if gap:
                     # A gap goes between the characters, so they are placed
                     # one at a time rather than stretched apart.
                     places, _size, _ends = textraster.layout(
                         piece, measure, 'H', gap, cell.height)
                     self._draw_cells(context, places, measure, x,
-                                     row * step, _toy_baseline(cell))
+                                     top, baseline)
                     continue
                 drawn = context.text_extents(piece).width or 1.0
                 context.save()
-                context.translate(x, row * step + cell.height - 2)
+                context.translate(x, top + baseline)
                 context.scale(max(1.0, measure(piece)) / drawn, 1.0)
                 # show_text() draws from the current point, and the current
                 # point is part of the path, which save/restore does not carry.
@@ -865,7 +868,8 @@ class DesignCanvas(Gtk.DrawingArea):
             self.document.display_text(element))
         context.select_font_face(element.font_family or self.font_family or "monospace")
         context.set_font_size(cell.height)
-        self._draw_cells(context, places, measure, 0, 0, _toy_baseline(cell))
+        self._draw_cells(context, places, measure, 0, 0,
+                         textraster.cell_baseline(cell))
 
     def _draw_cells(self, context, places, measure, left, top, baseline):
         """Draw each (character, x, y) of a layout, squeezed to its advance,
@@ -885,7 +889,7 @@ class DesignCanvas(Gtk.DrawingArea):
         # Always draw at the real thickness. Using the frame's own stroke as the
         # selection highlight would hide the thickness setting exactly when it
         # is being changed, since editing leaves the element selected.
-        t = max(1, element.thickness)
+        t = geometry.printed_border(element)
 
         # Selection outline first, on the element bounds where the resize handles
         # are: offsetting it by the stroke width would leave a gap from the
@@ -896,7 +900,7 @@ class DesignCanvas(Gtk.DrawingArea):
             context.rectangle(element.x, element.y, element.width, element.height)
             context.stroke()
 
-        reverse = element.reverse_print
+        reverse = self.document.reverses(element)
         if reverse:
             # ^FR replaces the field's own print outright, so colour has
             # nothing left to choose between - white drawn under
@@ -944,7 +948,7 @@ class DesignCanvas(Gtk.DrawingArea):
             context.stroke()
 
         context.save()
-        if element.reverse_print:
+        if self.document.reverses(element):
             # ^FR inverts under the ring's own ink, ignoring its colour, as
             # it does under a frame's border.
             context.set_operator(cairo.OPERATOR_DIFFERENCE)
@@ -978,7 +982,7 @@ class DesignCanvas(Gtk.DrawingArea):
             context.rectangle(element.x, element.y, element.width, element.height)
             context.stroke()
 
-        reverse = element.reverse_print
+        reverse = self.document.reverses(element)
         if reverse:
             # ^FR inverts under the line's own ink, ignoring its colour, as
             # it does under a frame's border.
@@ -1003,7 +1007,7 @@ class DesignCanvas(Gtk.DrawingArea):
     def _draw_graphic_symbol_element(self, context, element, selected: bool):
         """A ^GS field: the raster zplcore.graphic_symbols draws, which the
         Qt canvas and the preview blit too, turned the way the field faces."""
-        reverse = element.reverse_print
+        reverse = self.document.reverses(element)
 
         def draw_affordance():
             # The same translucent box a text field has, and for the same
@@ -1105,8 +1109,6 @@ class DesignCanvas(Gtk.DrawingArea):
         cannot form different opinions about it.
         """
         layout = geometry.barcode_layout(element)
-        run = layout['run']
-        stack = layout['stack'] + element.text_height()
 
         context.save()
         dx, dy = layout['offset']
@@ -1114,7 +1116,7 @@ class DesignCanvas(Gtk.DrawingArea):
         if layout['angle']:
             context.rotate(math.radians(layout['angle']))
 
-        reverse = element.reverse_print
+        reverse = self.document.reverses(element)
         if reverse:
             # ^FR: white bars drawn under OPERATOR_DIFFERENCE invert
             # whatever the canvas already has under them, rather than a
@@ -1124,12 +1126,8 @@ class DesignCanvas(Gtk.DrawingArea):
             context.set_operator(cairo.OPERATOR_DIFFERENCE)
             fg = (1, 1, 1)
         else:
-            # White behind the symbol: a barcode the printer cannot read is
-            # worse than one that covers something, so it is deliberately
-            # opaque.
-            context.set_source_rgb(1, 1, 1)
-            context.rectangle(0, 0, run, stack)
-            context.fill()
+            # Nothing behind the symbol: a printer only adds ink, so a line
+            # through a barcode prints through it, and has to be seen here.
             fg = (0, 0, 0)
 
         context.set_source_rgb(*fg)
@@ -1140,8 +1138,8 @@ class DesignCanvas(Gtk.DrawingArea):
         scale = self._scale()
         if layout['error']:
             self._draw_barcode_placeholder(context, layout, scale)
-        if layout['text']:
-            self._draw_barcode_text(context, layout, reverse)
+        for piece in layout['texts']:
+            self._draw_text_ink(context, piece, reverse)
         if reverse:
             context.set_operator(cairo.OPERATOR_OVER)
         context.restore()
@@ -1178,34 +1176,6 @@ class DesignCanvas(Gtk.DrawingArea):
         context.stroke()
         context.restore()
 
-    def _draw_barcode_text(self, context, layout, reverse=False):
-        """The interpretation line, in dots - not at a constant screen size.
-
-        It is what the printer puts under the bars, so it is measured and
-        drawn like any other text on the label.
-        """
-        text, font_height = layout['text'], max(1, int(layout['font'][1]))
-        font_path = layout['font_path'] or self.document.font_path
-        ink = (255, 255, 255, 255) if reverse else (0, 0, 0, 255)
-        pixbuf = (to_pixbuf(textraster.raster(text, font_path, font_height, ink))
-                  if font_path else None)
-        if pixbuf:
-            context.save()
-            context.translate(max(0, (layout['run'] - pixbuf.get_width()) / 2),
-                              layout['text_y'])
-            Gdk.cairo_set_source_pixbuf(context, pixbuf, 0, 0)
-            context.paint()
-            context.restore()
-            return
-
-        context.set_source_rgb(*((1, 1, 1) if reverse else (0, 0, 0)))
-        context.select_font_face("sans-serif", 0, 0)
-        context.set_font_size(font_height)
-        extents = context.text_extents(text)
-        context.move_to(max(0, (layout['run'] - extents.width) / 2),
-                        layout['text_y'] + font_height)
-        context.show_text(text)
-
     def _draw_image_element(self, context, element, selected: bool):
         """Draw an image element exactly as it will print (1-bit, dithered)."""
         # Re-dithering a large photo costs ~100ms, so while a resize handle is
@@ -1215,7 +1185,8 @@ class DesignCanvas(Gtk.DrawingArea):
         if self.active_handle is not None and self.document.is_selected(element):
             pixbuf = element.peek_print_render()
         if pixbuf is None:
-            pixbuf = element.get_print_render(to_pixbuf)
+            pixbuf = element.get_print_render(
+                to_pixbuf, self.document.reverses(element))
         if pixbuf:
             # The pixbuf is at label resolution, the same coordinate space this
             # context is scaled into, so normally this scale is 1:1. GOOD
@@ -1227,6 +1198,9 @@ class DesignCanvas(Gtk.DrawingArea):
                           element.height / pixbuf.get_height())
             Gdk.cairo_set_source_pixbuf(context, pixbuf, 0, 0)
             context.get_source().set_filter(cairo.Filter.GOOD)
+            if self.document.reverses(element):
+                # The dots are white, and turn over what is under them
+                context.set_operator(cairo.OPERATOR_DIFFERENCE)
             context.paint()
             context.restore()
         else:
@@ -1252,11 +1226,7 @@ class DesignCanvas(Gtk.DrawingArea):
     def _draw_stored_graphic_element(self, context, element, selected: bool):
         """Draw a ^XG/^IM reference: the real image if this session has it,
         otherwise a placeholder naming what it is waiting for."""
-        image = element.resolve()
-        if image is not None:
-            pixbuf = to_pixbuf(image)
-        else:
-            pixbuf = None
+        pixbuf = to_pixbuf(element.print_rgba(self.document.reverses(element)))
         if pixbuf:
             context.save()
             context.translate(element.x, element.y)
@@ -1266,6 +1236,9 @@ class DesignCanvas(Gtk.DrawingArea):
             # Each dot magnified as the printer repeats it, not smoothed: the
             # box is the graphic times ^XG's whole magnifications
             context.get_source().set_filter(cairo.Filter.NEAREST)
+            if self.document.reverses(element):
+                # The dots are white, and turn over what is under them
+                context.set_operator(cairo.OPERATOR_DIFFERENCE)
             context.paint()
             context.restore()
         else:

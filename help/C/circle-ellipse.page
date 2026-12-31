@@ -52,11 +52,8 @@
   </section>
 
   <note>
-    <p>The canvas draws an ellipse's ring the thickness you set at the ends
-    of both its axes, so on a long, narrow ellipse it is thinner where the
-    curve turns. How a printer draws that ring has not yet been checked
-    against one. The difference would be nothing on a round ellipse and
-    under a dot on a moderately long one, growing the longer and narrower
-    the ellipse is.</p>
+    <p>A printer draws the border of a circle or an ellipse a dot thicker
+    than the thickness you set, and never thinner than 3 dots, so a thickness
+    of 1 and of 2 print the same. The canvas shows what prints.</p>
   </note>
 </page>

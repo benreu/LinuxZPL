@@ -14,6 +14,7 @@ import itertools
 import math
 import os
 import re
+from fractions import Fraction
 from typing import Dict, List, NamedTuple, Optional
 
 from PIL import Image as PILImage, ImageDraw as PILImageDraw
@@ -42,6 +43,7 @@ from . import maxicode
 from . import databar
 from . import upcext
 from . import fields as zpl_fields
+from . import font0
 from . import fonts as zpl_fonts
 from . import graphic_store
 from . import graphic_symbols
@@ -78,6 +80,9 @@ class DesignElement:
     # text field's own frame, which turns with it (geometry.named_offset) -
     # or None when it was placed by ^FO. Kept rather than normalised away so
     # a file written with ^FT is written back with ^FT, at the same point.
+    # Text's is kept up to date by Document.sync_text_width. Anything else's
+    # only marks that an ^FT placed it: where its bars or its box end is
+    # measured whenever it is asked for, since an edit moves it.
     typeset = None
 
     # ^FO/^FT's third parameter, or None when the field named none. An element
@@ -208,7 +213,7 @@ class DesignElement:
     # ^SN: the printer increments this field's value each time it prints.
     # `serial_start` is kept apart from the field's own literal because ^SN
     # can appear with no ^FD at all, in which case it is the only value the
-    # file gives this field.
+    # file gives this field. Where there are both, it is what prints.
     serial_start = None
     serial_increment = None
     serial_leading_zero = False
@@ -245,6 +250,34 @@ class DesignElement:
             return ''
         return getattr(self, self.data_attribute, '') or ''
 
+    def own_data(self) -> str:
+        """The field data this field prints, as the file gave it: a serial
+        field's starting value, which a printer prints over any ^FD the field
+        has as well, and any other's literal."""
+        if self.serial_increment is not None and self.serial_start is not None:
+            return self.serial_start
+        return self.data_literal()
+
+    def set_own_data(self, data: str) -> None:
+        """Give the field other data to print. A serial field whose file has
+        its number in a ^FD too has it changed in both."""
+        if data == self.own_data():
+            return
+        serial = self.serial_increment is not None
+        if self.data_attribute and (self.data_literal() or not serial):
+            setattr(self, self.data_attribute, data)
+        if serial:
+            self.serial_start = data
+
+    def printed_data(self) -> str:
+        """own_data() as it prints on the first label: its escapes decoded,
+        and a serial number's leading zeros as spaces unless they are asked
+        for."""
+        data = zpl_fields.decode_hex(self.own_data(), self.hex_indicator)
+        if self.serial_increment is None:
+            return data
+        return zpl_fields.serial_printed(data, self.serial_leading_zero)
+
     def display_text(self, table=None) -> str:
         """What a canvas draws for this field.
 
@@ -258,11 +291,9 @@ class DesignElement:
         starting serial value, a clock-format string), not a stand-in, so it
         is shown with a marker rather than replaced by one.
         """
-        literal = zpl_fields.decode_hex(self.data_literal(), self.hex_indicator)
+        literal = self.printed_data()
         if self.serial_increment is not None:
-            base = literal or zpl_fields.decode_hex(self.serial_start or '',
-                                                     self.hex_indicator)
-            return zpl_fields.serial_display(base, self.serial_increment)
+            return zpl_fields.serial_display(literal, self.serial_increment)
         if self.clock_format:
             return zpl_fields.clock_display(literal)
         if literal or self.field_number is None:
@@ -271,6 +302,10 @@ class DesignElement:
             return table.display(self.field_number, self.field_prompt,
                                  self.hex_indicator)
         return zpl_fields.placeholder(self.field_number, self.field_prompt)
+
+    def _sendable(self, text: str) -> str:
+        """`text`, field data of this element, as a printer can be sent it."""
+        return text
 
     def data_zpl(self) -> str:
         """^FC/^FD/^SN/^SF/^FN as this field carries them, then the closing ^FS.
@@ -288,7 +323,8 @@ class DesignElement:
         manual names ^SN among the commands ^FH serves - under the same ^FH.
         """
         serial = self.serial_increment is not None
-        texts = [self.data_literal()] + ([f"{self.serial_start}"] if serial else [])
+        texts = [self._sendable(text) for text in (
+            [self.data_literal()] + ([self.own_data()] if serial else []))]
         escaped, indicator = zpl_fields.escape_texts(
             texts, zpl_fields.COMMAND_CHARACTERS, self.hex_indicator)
         literal = escaped[0]
@@ -324,22 +360,49 @@ class DesignElement:
         return None
 
 
+class Gap(int):
+    """The dots a printer leaves after each character of a field, and
+    `after_space`, those it leaves after a space: ^FP's go after a space only
+    where noted (TextElement.cell)."""
+
+    def __new__(cls, dots, after_space=None):
+        gap = super().__new__(cls, dots)
+        gap.after_space = int(dots if after_space is None else after_space)
+        return gap
+
+
 class TextCell(NamedTuple):
     """The character cell a text field is laid out in, in printed dots.
 
     The ^A sizes and ^FP's gap for a field with a font file or in the scalable
     font 0; for a resident bitmap font, the whole-number magnification the
     printer rounds them to, whose own fixed gap runs along a row with ^FP's
-    and never down a column (fonts.bitmap_cell). `baseline` is the bitmap
-    font's own depth to it in the cell, or None where it has to be measured.
+    and never down a column (fonts.bitmap_cell). `baseline` is the font's own
+    depth to it in the cell, or None for 3/4 of the height.
+
+    Fonts P to V are font 0 in sizes of their own, and `letters` holds the
+    (height, width) each line is drawn at, the last one's for any after it:
+    those of a ^FB get smaller (TextElement._as_font0). None in other fonts,
+    whose letters are the cell's size.
     """
     height: int
     width: int
-    row_gap: int
-    column_gap: int
+    row_gap: Gap
+    column_gap: Gap
     baseline: Optional[int]
+    letters: Optional[tuple] = None
 
-    def spacing(self, direction: str) -> int:
+    @property
+    def is_bitmap(self) -> bool:
+        """Whether this is a bitmap font's cell, whose frame is all of it."""
+        return self.baseline is not None and self.letters is None
+
+    @property
+    def row(self) -> int:
+        """Dots from one character down a column to the next, less the gap."""
+        return self.letters[0][0] if self.letters else self.height
+
+    def spacing(self, direction: str) -> Gap:
         """The gap between characters running in ^FP's `direction`."""
         return self.column_gap if direction == 'V' else self.row_gap
 
@@ -351,6 +414,7 @@ class FieldBlock:
     overflowing, which is what the printer does with them.
     """
 
+    KIND = 'FB'
     JUSTIFICATIONS = ('L', 'C', 'R', 'J')
     # The editors' ranges, from ^FB's own: a width up to 32000 dots (the
     # manual says "to the width of the label", which the label's own size
@@ -411,7 +475,8 @@ class FieldBlock:
     # What wrapping asks of a block (textraster.wrap_marked), which a ^TB
     # answers differently - see TextBlock.
 
-    # \& breaks a line, and a word too long for the block stays whole
+    # \& breaks a line, and a word too long for the block is broken with a
+    # hyphen
     forced_breaks = True
     breaks_words = False
 
@@ -420,18 +485,33 @@ class FieldBlock:
         spacing ^FB adds."""
         return max(1, int(font_height) + self.line_spacing)
 
+    def row_top(self, font_height: int, row: int) -> int:
+        """Dots down to line `row`, counted from 0: every line past the last
+        it has room for prints on top of that one, as the manual has it."""
+        return min(row, self.max_lines - 1) * self.pitch(font_height)
+
     def line_limit(self, pitch: int) -> int:
-        """The most lines it prints, `pitch` dots apart."""
+        """The most lines it has room for, `pitch` dots apart."""
         return self.max_lines
 
     def depth(self, lines: int, pitch: int) -> int:
         """Dots it takes down the field, holding `lines` lines."""
-        return max(1, lines * pitch)
+        return max(1, min(lines, self.max_lines) * pitch)
 
     def needs(self, lines: int, pitch: int, font_height: int) -> int:
         """Dots down the field `lines` lines need to print whole: a pitch
         each, since that is how a ^FB's depth grows."""
         return lines * pitch
+
+    # Whether text past its depth is cut off, which is what stands on the
+    # point an ^FT names, rather than its last line
+    cuts_off = False
+    # and whether what is past its last line prints on that one instead
+    overprints = True
+
+    def lines_in(self, depth: int, pitch: int) -> int:
+        """How many lines a block this deep holds."""
+        return max(1, round(depth / max(1, pitch)))
 
     def scale(self, run: float, stack: float) -> None:
         """Scale by `run` along the lines and `stack` across them. A block
@@ -442,15 +522,39 @@ class FieldBlock:
         self.line_spacing = int(round(self.line_spacing * stack))
         self.indent = int(round(self.indent * run))
 
-    @staticmethod
-    def words(paragraph: str) -> list:
-        """The words a line may break between: at any white space."""
-        return paragraph.split()
+    def fit_cell(self, cell) -> None:
+        """Take the character cell the text is printed in, which changes
+        nothing about a ^FB (TextBlock.fit_cell)."""
 
     @staticmethod
-    def printed(text: str) -> str:
-        """The field data as it prints, which ^FB leaves as it is."""
-        return text
+    def words(paragraph: str) -> list:
+        """The words a line may break between: at any white space, a run of
+        spaces kept as written inside a line, as a ^TB's is."""
+        return re.sub(r'[^\S ]+', ' ', paragraph).split(' ')
+
+    # A backslash and what it takes with it from the field data. \# takes the
+    # character after it and \( two and a ), which the manual does not have
+    _ESCAPE = re.compile(r'\\(#.?|\(..\)|.?)', re.DOTALL)
+
+    @classmethod
+    def paragraphs(cls, text: str, soft: str = '') -> list:
+        """The field data as it prints, in the pieces its \\& break it into:
+        \\\\ as one backslash, and none for one before anything else. What
+        is after that one stays, but for the codes above and a lone (.
+
+        `soft` goes where such a backslash was, which is a soft hyphen: a
+        place a word may break (textraster._wrap_field_block)."""
+        # Every other piece is what one of the escapes had after its backslash
+        pieces = cls._ESCAPE.split(text)
+        found = [pieces[0]]
+        for after, plain in zip(pieces[1::2], pieces[2::2]):
+            if after == '&':
+                found.append(plain)
+            else:
+                lost = after[:1] in ('#', '(', '\r', '\n')
+                hyphen = '' if lost or after in ('', '\\', ' ') else soft
+                found[-1] += ('' if lost else hyphen + after) + plain
+        return found
 
     def to_zpl(self, orientation: Optional[str] = None) -> str:
         """^FB. It has no turn of its own - the field's ^A turns it - so
@@ -487,14 +591,17 @@ class TextBlock:
     soft hyphen neither prints nor breaks a line.
     """
 
+    KIND = 'TB'
     # What a ^FB has and a ^TB does not, at the values that do nothing
     line_spacing = 0
     indent = 0
     # Which ^TB drops from what it prints
     SOFT_HYPHEN = '\u00ad'
-    # Its lines' pitch as a multiple of the font's height: font 0 at 30 dots
-    # printed lines 38.3 dots apart
-    LINE_PITCH = 1.277
+    # Its lines' pitch as a multiple of the font's height: font 0 printed them
+    # so far apart at 20 to 60 dots, and a bitmap font its own height apart
+    LINE_PITCH = 1.26
+    cuts_off = True
+    overprints = False
     forced_breaks = False
     breaks_words = True
 
@@ -504,6 +611,8 @@ class TextBlock:
         self.height = max(1, int(height))
         self.justification = ('R' if (justification or 'L').upper() == 'R'
                               else 'L')
+        # Whether its text is in a bitmap font (fit_cell)
+        self.bitmap = False
 
     @classmethod
     def from_zpl(cls, params: str) -> 'TextBlock':
@@ -524,12 +633,15 @@ class TextBlock:
 
     def for_field(self, justify) -> 'TextBlock':
         """This block, its lines aligned by the field justification `justify`."""
-        return TextBlock(self.width, self.height,
-                         'R' if justify == geometry.JUSTIFY_RIGHT else 'L')
+        block = self.copy()
+        block.justification = 'R' if justify == geometry.JUSTIFY_RIGHT else 'L'
+        return block
 
     def copy(self) -> 'TextBlock':
         """An independent copy, for a snapshot that a later edit must not reach."""
-        return TextBlock(self.width, self.height, self.justification)
+        block = TextBlock(self.width, self.height, self.justification)
+        block.bitmap = self.bitmap
+        return block
 
     @property
     def wrap_width(self) -> int:
@@ -538,7 +650,18 @@ class TextBlock:
 
     def pitch(self, font_height: int) -> int:
         """Dots from one line to the next, as a printer spaced them."""
-        return max(1, int(round(int(font_height) * self.LINE_PITCH)))
+        return max(1, self.row_top(font_height, 1))
+
+    def row_top(self, font_height: int, row: int) -> int:
+        """Dots down to line `row`, counted from 0: rounded once for each
+        line, not once for all, as a printer's were."""
+        return int(round(row * int(font_height) * (
+            1 if self.bitmap else self.LINE_PITCH)))
+
+    def fit_cell(self, cell) -> None:
+        """Take the character cell the text is printed in, which says how far
+        apart its lines are."""
+        self.bitmap = cell.is_bitmap
 
     def line_limit(self, pitch: int) -> int:
         """Every line that starts inside it, `pitch` dots apart - the last
@@ -578,12 +701,21 @@ class TextBlock:
                       lambda escape: '<' if escape.group(1) == '<' else '',
                       text).replace(cls.SOFT_HYPHEN, '')
 
+    @classmethod
+    def paragraphs(cls, text: str, soft: str = '') -> list:
+        """The one piece a ^TB's data is, as nothing in it breaks a line or a
+        word, whatever `soft` a ^FB would have in it."""
+        return [cls.printed(text)]
+
     def to_zpl(self, orientation: Optional[str] = None) -> str:
         """^TB, with the field's turn, since it has one of its own."""
         return f"^TB{orientation or 'N'},{self.width},{self.height}"
 
     def __eq__(self, other):
-        return isinstance(other, TextBlock) and vars(self) == vars(other)
+        # Not `bitmap`, which is the field's font and not the ^TB's own
+        return (isinstance(other, TextBlock)
+                and (self.width, self.height, self.justification)
+                == (other.width, other.height, other.justification))
 
     def __repr__(self):
         return f"TextBlock({self.width},{self.height},{self.justification})"
@@ -607,7 +739,7 @@ def _trimmed_options(given, defaults) -> str:
 
 
 # What a follower's `leader` is when no field comes before it, and its pen
-# starts at the label home
+# starts at the label's corner
 LABEL_HOME = 0
 _element_keys = itertools.count(LABEL_HOME + 1)
 
@@ -633,6 +765,11 @@ def _copy_element(element):
     return clone
 
 
+# The resident font new text is in, and text goes back to when its own is taken
+# away
+NEW_TEXT_FONT = 'F'
+
+
 class TextElement(DesignElement):
     """Text element for the designer."""
 
@@ -655,7 +792,7 @@ class TextElement(DesignElement):
 
     def __init__(self, x: int = 50, y: int = 50, text: str = "Label",
                  font_height: int = 26, font_width: int = 26,
-                 font_code: str = 'F', orientation: str = 'N',
+                 font_code: str = NEW_TEXT_FONT, orientation: str = 'N',
                  field_number=None, field_prompt=None,
                  serial_start=None, serial_increment=None,
                  serial_leading_zero=False,
@@ -724,6 +861,9 @@ class TextElement(DesignElement):
         # Kept by Document.sync_text_width alongside the box, for the same
         # reason the box is: nothing else knows the font.
         self.ends = (0, 0)
+        # Where the printer's own frame for the field lies against that box
+        # (geometry.Placing), kept the same way; None until it is measured.
+        self.placing = None
 
     def _measure(self, font_path: str, text=None) -> float:
         """Advance width of the text at em = font_height, or 0 if unmeasurable.
@@ -745,15 +885,19 @@ class TextElement(DesignElement):
     def face(self, default_font_path: Optional[str] = None) -> Optional[str]:
         """The font file this field is measured and drawn in, or None for
         none: its own, else the document's - with either it is written ^A@ -
-        else, sent as ^A0, font 0's stand-in (fonts.resident_face).
+        else, sent as ^A0, the face that draws font 0 (fonts.resident_face) -
+        or, sent as an ^A@ whose font is not installed here, the stand-in for
+        that (fonts.missing_face).
 
         The one spelling of that rule, which every measure and every drawing
-        path asks rather than choosing a face for itself. The stand-in is
+        path asks rather than choosing a face for itself. A stand-in is
         never put in font_path: that is a font this app uploads and reports
         missing, and font 0 is already in the printer.
         """
         return (self.font_path or default_font_path
-                or zpl_fonts.resident_face(self.font_code))
+                or zpl_fonts.resident_face(self.font_code)
+                or (zpl_fonts.missing_face() if self.font_code == '@'
+                    else None))
 
     def cell(self, default_font_path: Optional[str] = None,
              dpi: int = zpl_fonts.DEFAULT_DPI) -> TextCell:
@@ -763,29 +907,77 @@ class TextElement(DesignElement):
         with one writes ^A@: the same test that used to fall back to the
         fixed-width estimate, which drew ^AFN,36,20 as 20 dots a character at
         36 tall where the printer prints 26 x 26 cells 32 dots apart.
+
+        ^FP's gap follows every character but a space, as printed - except
+        down a column, where the space is only as deep as it is wide
+        (textraster.layout), and in a scalable font's ^TB.
         """
-        bitmap = (None if self.face(default_font_path)
-                  else zpl_fonts.bitmap_cell(self.font_code, self.font_height,
-                                             self.font_width, dpi))
+        code = self._matrix_code(default_font_path)
+        fixed = zpl_fonts.fixed_size(code, self.font_height, self.font_width)
+        if fixed is not None:
+            return self._fixed_cell(fixed)
+        bitmap = zpl_fonts.bitmap_cell(code, self.font_height,
+                                       self.font_width, dpi)
         if bitmap is None:
-            return TextCell(self.font_height, self.font_width, self.char_gap,
-                            self.char_gap, None)
-        return TextCell(bitmap.height, bitmap.width,
-                        self.char_gap + bitmap.gap, self.char_gap,
-                        bitmap.baseline)
+            every = self.block is not None and self.block.cuts_off
+            return TextCell(self.font_height, self.font_width,
+                            Gap(self.char_gap, self.char_gap if every else 0),
+                            Gap(self.char_gap), None)
+        gap = self.char_gap + bitmap.gap
+        return TextCell(bitmap.height, bitmap.width, Gap(gap, bitmap.gap),
+                        Gap(self.char_gap, gap), bitmap.baseline)
+
+    def _fixed_cell(self, fixed) -> TextCell:
+        """cell() for one of fonts P to V, printing as `fixed`.
+
+        In a ^FB it is font 0 at that size, line for line (_as_font0). A
+        ^TB's lines are the font's own magnified height apart, and start down
+        at its own baseline only where an ^FO places the block upright or at
+        B, at font 0's everywhere else.
+        """
+        gap = self.char_gap
+        if self.block is None:
+            return TextCell(fixed.frame, fixed.width, Gap(gap), Gap(gap),
+                            fixed.baseline, (fixed[:2],))
+        if not self.block.cuts_off:
+            return self._as_font0(fixed)
+        from . import textraster
+        down, _across = zpl_fonts.magnified(self.font_code, self.font_height,
+                                            self.font_width)
+        own = self.typeset is None and (self.orientation or 'N') in ('N', 'B')
+        return TextCell(down, fixed.width, Gap(gap, gap), Gap(gap),
+                        fixed.baseline if own
+                        else textraster.baseline_offset(fixed.height),
+                        (fixed[:2],))
+
+    def _as_font0(self, fixed) -> TextCell:
+        """The cell of font 0 at the size one of fonts P to V is there.
+
+        Its letters have been through the rounding again: ^AP,60, three times
+        P's 20, is 49 dots, and those are rounded to twice it, so the lines
+        are 49 apart and wrap as 49 wide with letters 34 high. And every line
+        is rounded once more than the one before, until it makes no
+        difference: ten times P is 129, 97, 81, 64, 49 and then 34 high.
+        """
+        sizes = [fixed[:2]]
+        while len(sizes) < 2 or sizes[-1] != sizes[-2]:
+            sizes.append(zpl_fonts.fixed_size(self.font_code, *sizes[-1])[:2])
+        return TextCell(fixed.height, fixed.width, Gap(self.char_gap, 0),
+                        Gap(self.char_gap), None, tuple(sizes[1:]))
 
     def _matrix_code(self, default_font_path: Optional[str]) -> Optional[str]:
-        """The font whose standard matrix decides one size from the other:
-        this field's resident font, or None for a scalable one - any field
-        drawn in a face - by the same test cell() makes."""
-        return None if self.face(default_font_path) else self.font_code
+        """The font whose standard matrix this field's sizes go by, or None
+        for a field with a font file, since that is written ^A@."""
+        return (None if self.font_path or default_font_path
+                else self.font_code)
 
     def natural_width(self, height: Optional[int] = None,
                       default_font_path: Optional[str] = None,
                       dpi: int = zpl_fonts.DEFAULT_DPI) -> int:
         """The width an ^A that gives only `height` (this field's own when
         None) prints at: the font's cell at the same magnification as the
-        height for a bitmap font, the height itself for a scalable one."""
+        height for a font with a matrix, the height itself for a scalable
+        one."""
         if height is None:
             height = self.font_height
         return zpl_fonts.other_size(self._matrix_code(default_font_path),
@@ -794,8 +986,8 @@ class TextElement(DesignElement):
     def natural_height(self, width: int,
                        default_font_path: Optional[str] = None,
                        dpi: int = zpl_fonts.DEFAULT_DPI) -> int:
-        """The height whose natural_width is `width`, or for a bitmap font
-        the magnification nearest it."""
+        """The height whose natural_width is `width`, or for a font with a
+        matrix the magnification nearest it."""
         return zpl_fonts.other_size(self._matrix_code(default_font_path),
                                     width=width, dpi=dpi)[0]
 
@@ -806,8 +998,8 @@ class TextElement(DesignElement):
 
         Unlocked, both are taken as they are. Locked, the one `by` names -
         'height' or 'width', whichever the user changed - decides the other,
-        and the width is then the height's natural one: a bitmap font only
-        prints whole magnifications, so a width typed between two is the
+        and the width is then the height's natural one: a font with a matrix only
+        prints whole magnifications of it, so a width typed between two is the
         nearest of them.
         """
         if not self.ratio_locked:
@@ -818,13 +1010,20 @@ class TextElement(DesignElement):
         self.font_height = height
         self.font_width = self.natural_width(height, default_font_path, dpi)
 
+    def in_font0(self, default_font_path: Optional[str] = None) -> bool:
+        """Whether this field prints in the printer's own font 0 - or fonts P
+        to V, which are its letters - whose widths are known a character at a
+        time (font0), whatever face draws it."""
+        return isinstance(self.face(default_font_path), zpl_fonts.ResidentFace)
+
     def by_character(self, default_font_path: Optional[str] = None,
                      dpi: int = zpl_fonts.DEFAULT_DPI) -> bool:
         """Whether this field is laid out a character at a time: any ^FP
         direction but H, any gap between characters - which every bitmap
-        font has - and not only the whole string at once."""
+        font has - or font 0, and not only the whole string at once."""
         return (self.direction != 'H'
-                or bool(self.cell(default_font_path, dpi).row_gap))
+                or bool(self.cell(default_font_path, dpi).row_gap)
+                or self.in_font0(default_font_path))
 
     def character_layout(self, default_font_path: Optional[str] = None,
                          dpi: int = zpl_fonts.DEFAULT_DPI, text=None):
@@ -834,25 +1033,101 @@ class TextElement(DesignElement):
         laid out with."""
         from . import textraster
         shown = self.text if text is None else text
+        if not shown and self.in_font0(default_font_path):
+            shown = " "         # a box to click on, as printed_width() gives
         cell = self.cell(default_font_path, dpi)
         gap = cell.spacing(self.direction)
         measure, _font = textraster.measurer(
             self.face(default_font_path), cell.height, cell.width, gap)
         places, size, ends = textraster.layout(shown, measure, self.direction,
-                                               gap, cell.height)
+                                               gap, cell.height, cell.row)
         return places, size, ends, measure, cell
 
     def baseline(self, default_font_path: Optional[str] = None,
                  dpi: int = zpl_fonts.DEFAULT_DPI) -> int:
-        """Dots from the field's top down to its first baseline, which is
-        what ^FT names: a bitmap font's own, font 0's from Table 33, or
-        measured from the face."""
-        cell = self.cell(default_font_path, dpi)
-        if cell.baseline is not None:
-            return cell.baseline
+        """Dots from the field's top down to its first baseline: its font's
+        own, or 3/4 of a scalable font's height."""
         from . import textraster
-        return textraster.baseline_offset(self.face(default_font_path),
-                                          self.font_height)
+        return textraster.cell_baseline(self.cell(default_font_path, dpi))
+
+    def typeset_line(self, default_font_path: Optional[str] = None,
+                     dpi: int = zpl_fonts.DEFAULT_DPI) -> int:
+        """Dots from the field's top down to the line an ^FT names."""
+        run, stack = geometry.frame_size(self)
+        return self.placed_in(self.cell(default_font_path, dpi), run,
+                              stack).line
+
+    def placed_in(self, cell: TextCell, run: int, stack: int, text=None):
+        """The geometry.Placing of this field in characters of `cell`, `run`
+        by `stack` dots in its own upright frame, showing `text` where that is
+        not its own.
+
+        Read off a 203 dpi printer, upright and at every turn. ^FO names a
+        corner of a frame that holds the gap after a bitmap font's last
+        character as well as those between, and ^FP's after any font's; and
+        that in font 0, and fonts P to V, is a dot short of the box along it
+        and down it. A column's, and a right to left line's, is as wide as the
+        font whatever is in it. A ^FB's is as deep as every line it has room
+        for, printed or not, so ^FT names the last of those lines - "from
+        bottom to top", as the manual has a block grow - and a ^TB's stands on
+        its bottom edge.
+        """
+        from . import textraster
+        bitmap = cell.is_bitmap
+        short = 0 if bitmap else -1
+        line = textraster.cell_baseline(cell)
+        block = self.block
+        if block is not None and block.cuts_off:
+            return geometry.Placing(
+                block.height, (short + 1, short), (block.width, 0), bitmap,
+                (short, block.height), cell)
+        if block is not None:
+            pitch = block.pitch(cell.height)
+            rise = (block.max_lines - 1) * pitch
+            return geometry.Placing(
+                line + rise, (short, rise + cell.height - stack + short),
+                (block.width, 0), bitmap, (short - block.line_spacing, rise),
+                cell)
+        gap = cell.spacing(self.direction)
+        if self.direction == 'V':
+            over = (cell.width - run + short, gap + short)
+            pen = (0, stack - cell.height)
+        elif self.direction == 'R':
+            over = (cell.width - self.ends[0] + short, short)
+            pen = (self.ends[0] - run, 0)
+        else:
+            shown = self.text if text is None else text
+            gap = textraster.after((shown or '')[-1:], gap)
+            over = (gap + short, short)
+            pen = (run + gap, 0)
+        return geometry.Placing(line, over, pen, bitmap, cell=cell)
+
+    def _within_reach(self) -> 'TextElement':
+        """This field, or a copy that prints the same whose ^FO or ^FT is not
+        off the label.
+
+        Turned, the frame a printer places it by can start before the
+        characters do, so a field near the edge may have no ^FO that puts it
+        there. A block does when it has room for lines that are not in it,
+        which are left out; and an ^FT names a point among the characters.
+        """
+        if self.placing is None or min(geometry.typeset_point(self)) >= 0:
+            return self
+        near = copy.copy(self)
+        run, stack = geometry.frame_size(self)
+        cell = self.placing.cell
+        if self.block is not None and not self.block.cuts_off:
+            near.block = self.block.copy()
+            near.block.max_lines = min(
+                near.block.max_lines,
+                near.block.lines_in(stack, near.block.pitch(cell.height)))
+            near.placing = near.placed_in(cell, run, stack)
+            if near.typeset is not None:
+                near.typeset = near.placing.line
+        if (near.typeset is None and near.justify != geometry.JUSTIFY_RIGHT
+                and min(geometry.typeset_point(near)) < 0):
+            near.typeset = near.placing.line
+        return near
 
     def printed_width(self, default_font_path: Optional[str] = None,
                       text=None, dpi: int = zpl_fonts.DEFAULT_DPI) -> int:
@@ -862,23 +1137,24 @@ class TextElement(DesignElement):
         ^A@ selects a downloaded TrueType, which is proportional - every glyph
         has its own advance - so the string has to be measured. Assuming fixed
         width there is what made "IIII" print far narrower and "WWWW" far
-        wider than the designer showed. ^A0 with no font file is measured the
-        same way in font 0's stand-in, and only where that is not installed
-        estimated as len(text) * font_width, which is two to four times what
-        font 0 prints. A resident bitmap font is a row of its magnified cells
-        with its own gap between them.
+        wider than the designer showed. ^A0 with no font file is the sum of
+        font 0's own character widths, read off a printer (font0). A resident
+        bitmap font is a row of its magnified cells with its own gap between
+        them.
         """
         shown = self.text if text is None else text
         font_path = self.face(default_font_path)
         cell = self.cell(default_font_path, dpi)
-        if cell.row_gap:
+        in_font0 = self.in_font0(default_font_path)
+        if cell.row_gap or in_font0:
             # A gap goes between characters, so they are measured one at a
             # time, as the printer places them - the same arithmetic the
-            # layout they are drawn from does.
+            # layout they are drawn from does. Font 0's widths are only known
+            # a character at a time.
             from . import textraster
             measure, _font = textraster.measurer(
                 font_path, cell.height, cell.width, cell.row_gap)
-            return max(1, round(measure(shown)))
+            return max(1, round(measure(shown or (" " if in_font0 else ""))))
         natural = self._measure(font_path, shown) if font_path else 0.0
         if natural <= 0:
             return max(1, len(shown) * self.font_width)
@@ -893,13 +1169,20 @@ class TextElement(DesignElement):
 
         Top to bottom (^FPV) the width is the column's, which is its widest
         character; with a gap it is the characters' and the gaps between
-        them, and only the characters scale with the font. A bitmap font can
-        only be a whole number of its base width, so the nearest is chosen.
+        them, and only the characters scale with the font. A bitmap font, or
+        one of fonts P to V, can only be a whole number of its base width, and
+        font 0 rounds every character to a dot, so for those the nearest is
+        chosen.
         """
         shown = self.text if text is None else text
         font_path = self.face(default_font_path)
-        if self.cell(default_font_path, dpi).baseline is not None:
-            return self._bitmap_width_for(target_width, shown, dpi)
+        matrix = zpl_fonts.matrix(self._matrix_code(default_font_path), dpi)
+        if matrix is not None:
+            return self._matrix_width_for(target_width, shown, matrix[1], dpi)
+        if self.in_font0(default_font_path):
+            return self._font0_width_for(
+                target_width, shown, font_path,
+                self.cell(default_font_path, dpi).row_gap)
         if self.direction == 'V' or self.char_gap:
             from . import textraster
             pieces = textraster.clusters(shown) or [" "]
@@ -908,7 +1191,8 @@ class TextElement(DesignElement):
                               for piece in pieces) if font_path else 0.0
                 count = max(len(piece) for piece in pieces)
             else:
-                target_width -= self.char_gap * (len(pieces) - 1)
+                target_width -= textraster.gaps(
+                    pieces, self.cell(default_font_path, dpi).row_gap)
                 natural = sum(self._measure(font_path, piece)
                               for piece in pieces) if font_path else 0.0
                 count = len(shown)
@@ -922,22 +1206,82 @@ class TextElement(DesignElement):
             return max(1, round(target_width / max(1, len(shown))))
         return max(1, round(target_width * max(1, self.font_height) / natural))
 
-    def _bitmap_width_for(self, target_width: int, shown: str, dpi: int) -> int:
-        """The base width times whichever magnification lays `shown` out
-        nearest `target_width` - a column's width top to bottom, a row's
-        otherwise. The smaller wins a tie."""
+    def font_height_for(self, target_height: int,
+                        default_font_path: Optional[str] = None,
+                        text=None, dpi: int = zpl_fonts.DEFAULT_DPI) -> int:
+        """The font_height that stacks this text (^FPV) target_height dots
+        deep at the font width it has: a row each but for its spaces, which
+        are as deep as they are wide."""
+        from . import textraster
+        shown = self.text if text is None else text
+        pieces = textraster.clusters(shown) or [" "]
+        cell = self.cell(default_font_path, dpi)
+        measure, _font = textraster.measurer(
+            self.face(default_font_path), cell.height, cell.width)
+        spaces = pieces[1:].count(' ')
+        rows = len(pieces) - spaces
+        left = (target_height - (rows - 1) * cell.column_gap
+                - spaces * (measure(' ') + cell.column_gap.after_space))
+        code = self._matrix_code(default_font_path)
+        if zpl_fonts.fixed_size(code, 1, 1) is not None:
+            # Its rows are closer together than the height it is asked for in
+            base = zpl_fonts.matrix(code, dpi)[0]
+
+            def stack(times):
+                size = zpl_fonts.fixed_size(code, base * times, 1)
+                return (rows - 1) * size.height + size.frame
+
+            return base * min(range(1, zpl_fonts.MAX_MAGNIFICATION + 1),
+                              key=lambda times: abs(stack(times) - left))
+        return max(1, int(round(left / rows)))
+
+    def _font0_width_for(self, target_width: int, shown: str,
+                         font_path: str, gap: Gap) -> int:
+        """The font width whose font 0 characters, each a whole number of
+        dots, come nearest `target_width` - and of those that tie, the one
+        nearest where they would without the rounding."""
         from . import textraster
         pieces = textraster.clusters(shown) or [" "]
-        base = zpl_fonts.bitmap_cell(self.font_code, 1, 1, dpi).width
+        vertical = self.direction == 'V'
+        if not vertical:
+            target_width -= textraster.gaps(pieces, gap)
+
+        def run(font_width):
+            measure, _font = textraster.measurer(font_path, self.font_height,
+                                                 font_width)
+            widths = [measure(piece) for piece in pieces]
+            return max(widths) if vertical else sum(widths)
+
+        # Wide enough that rounding to the dot is lost in it
+        wide = 10000
+        natural = run(wide)
+        if natural <= 0:
+            return max(1, round(target_width / len(pieces)))
+        guess = target_width * wide / natural
+        # Half a dot a character either way moves the width no further than
+        # this, the narrowest character being 5/54 of it
+        near = range(max(1, int(guess) - 6), max(1, int(guess) + 7) + 1)
+        return min(near, key=lambda width: (abs(run(width) - target_width),
+                                            abs(width - guess)))
+
+    def _matrix_width_for(self, target_width: int, shown: str, base: int,
+                          dpi: int) -> int:
+        """The `base` width of this font's matrix times whichever
+        magnification lays `shown` out nearest `target_width` - a column's
+        width top to bottom, a row's otherwise. The smaller wins a tie."""
+        from . import textraster
+        pieces = textraster.clusters(shown) or [" "]
+        sized = copy.copy(self)
         best = None
         for times in range(1, zpl_fonts.MAX_MAGNIFICATION + 1):
-            bitmap = zpl_fonts.bitmap_cell(self.font_code, self.font_height,
-                                           base * times, dpi)
+            sized.font_width = base * times
+            cell = sized.cell(None, dpi)
+            measure, _font = textraster.measurer(
+                sized.face(None), cell.height, cell.width)
             if self.direction == 'V':
-                run = bitmap.width * max(len(piece) for piece in pieces)
+                run = max(measure(piece) for piece in pieces)
             else:
-                run = (len(shown) * bitmap.width + (len(pieces) - 1)
-                       * (bitmap.gap + self.char_gap))
+                run = measure(shown) + textraster.gaps(pieces, cell.row_gap)
             miss = abs(run - target_width)
             if best is None or miss < best[0]:
                 best = (miss, base * times)
@@ -948,20 +1292,24 @@ class TextElement(DesignElement):
         return self.orientation in ('R', 'B')
 
     def default_block(self, default_font_path: Optional[str] = None,
-                      dpi: int = zpl_fonts.DEFAULT_DPI) -> 'FieldBlock':
+                      dpi: int = zpl_fonts.DEFAULT_DPI,
+                      block: Optional['FieldBlock'] = None) -> 'FieldBlock':
         """A block that wraps this text where it already ends.
 
         Switching wrapping on should not move anything: the width is what the
         longest line prints at now, so what the user sees first is the text
-        unchanged, ready to be narrowed.
+        unchanged, ready to be narrowed. `block` is a ^FB the text has been
+        written for already without being in one yet, where it has.
         """
         from . import textraster
         cell = self.cell(default_font_path, dpi)
         measure, _font = textraster.measurer(
             self.face(default_font_path), cell.height, cell.width,
             cell.row_gap)
-        lines = (self.text or "").split(textraster.FORCED_BREAK)
-        widest = max((measure(line) for line in lines), default=0)
+        lines = textraster.to_editor(self.own_data(),
+                                     block or self.block).split("\n")
+        widest = max((textraster.line_need(line, measure, cell.row_gap)
+                      for line in lines), default=0)
         # Rounded up, not to nearest: a block a fraction of a dot narrower than
         # the line it was measured from would wrap that line immediately.
         return FieldBlock(max(1, int(widest) + 1),
@@ -998,9 +1346,13 @@ class TextElement(DesignElement):
         from . import textraster
         wrap = (self.block if isinstance(self.block, FieldBlock)
                 else self.default_block(default_font_path, dpi))
-        cell = self.cell(default_font_path, dpi)
         unbounded = TextBlock(wrap.width, 1 << 20)
-        lines = textraster.wrap(textraster.join_lines(self.text),
+        wrapped = copy.copy(self)
+        wrapped.block = unbounded
+        cell = wrapped.cell(default_font_path, dpi)
+        unbounded.fit_cell(cell)
+        lines = textraster.wrap(textraster.join_lines(self.own_data(),
+                                                      self.block),
                                 self.face(default_font_path), cell.height,
                                 cell.width, unbounded, cell.row_gap)
         return TextBlock(wrap.width,
@@ -1010,9 +1362,10 @@ class TextElement(DesignElement):
                offset=(0, 0),
                font_device: str = zpl_fonts.DEFAULT_FONT_DEVICE) -> str:
         """Convert to ZPL commands."""
+        placed = self._within_reach()
         effective_font = self.printer_font_name or printer_font_name
         turn = self.orientation or 'N'
-        zpl = self.origin_zpl(offset)
+        zpl = placed.origin_zpl(offset)
         # Locked, the width is left for the font's standard matrix to give
         # the height: "If you specify only the height or width value, the
         # standard matrix for that font automatically determines the other
@@ -1036,13 +1389,33 @@ class TextElement(DesignElement):
         else:
             zpl += f"^A{self.font_code}{turn},{self.font_height},{self.font_width}\n"
         if self.block is not None:
-            zpl += self.block.to_zpl(turn) + "\n"
+            zpl += placed.block.to_zpl(turn) + "\n"
         zpl += self.parameter_zpl()
         # ^FR immediately before the data it reverses, not right after ^FO -
         # the working convention, and the one place this differed from it.
         zpl += self.reverse_zpl()
         zpl += self.data_zpl()
         return zpl
+
+    def _sendable(self, text: str) -> str:
+        """In a ^FB, without what in its data can stop a printer
+        (fields.without_unfinished_code)."""
+        if not isinstance(self.block, FieldBlock):
+            return text
+        return zpl_fields.without_unfinished_code(text, self.hex_indicator)
+
+    def prints_backslash(self) -> bool:
+        """Whether a backslash is in this field, and what
+        fields.keep_characters puts round it would have it print as one. It
+        would not in a serial number or in the clock's text, which have a cent
+        sign whatever is done, nor with anything outside ASCII beside it. A
+        ^FB has \\\\ for one, and drops one before anything else."""
+        if self.serial_increment is not None or self.clock_format:
+            return False
+        shown = zpl_fields.decode_hex(self.data_literal(), self.hex_indicator)
+        if isinstance(self.block, FieldBlock):
+            shown = ''.join(self.block.paragraphs(shown))
+        return '\\' in shown and shown.isascii()
 
     def parameter_zpl(self) -> str:
         """^FP, or nothing for ZPL's own default of left to right with no gap
@@ -1238,10 +1611,10 @@ class DiagonalLineElement(DesignElement):
     """^GD - a straight line from one corner of its box to the opposite one.
 
     The thickness is measured across the label, not square to the line: each
-    row of dots gets a run `thickness` long, so the ends are horizontal cuts
-    and the whole line stays inside the w x h box. A shallow line is therefore
-    thinner on paper than a steep one of the same thickness. At a thickness
-    of the full width the runs meet and the box fills solid.
+    row of dots gets a run `thickness` long, so the ends are horizontal cuts.
+    A shallow line is therefore thinner on paper than a steep one of the same
+    thickness. The box holds the run's left end, and the run reaches past its
+    right edge (geometry.diagonal_points).
     """
 
     # ^GD's own range for the box, "3 to 32000" on each side
@@ -1273,7 +1646,7 @@ class DiagonalLineElement(DesignElement):
 
     @staticmethod
     def thickness_limit(width: int) -> int:
-        """Thickest useful line: at the full width the box fills solid."""
+        """The thickest an editor offers: as long a run as the box is wide."""
         return max(1, width)
 
     def max_thickness(self) -> int:
@@ -1371,6 +1744,14 @@ class GraphicSymbolElement(DesignElement):
         return graphic_symbols.advance(self.glyphs(), self.font_height,
                                        self.font_width)
 
+    @property
+    def placing(self):
+        """The frame a printer places the symbols by (geometry.Placing): a
+        bitmap font's, which holds the gap after the last one."""
+        return geometry.Placing(self.baseline_offset(),
+                                (self.advance() - self.run(), 0),
+                                (self.advance(), 0), True)
+
     def sync_box(self) -> None:
         """Resize the footprint to the symbols it holds, turned as they are."""
         was = self.width
@@ -1410,7 +1791,12 @@ class GraphicSymbolElement(DesignElement):
         """Convert to ZPL commands. All three of ^GS's parameters are always
         written: an omitted h or w is whatever ^CF last set, which the parser
         has already folded in and a save does not write."""
-        return (self.origin_zpl(offset) +
+        near = self
+        if self.typeset is None and min(geometry.typeset_point(self)) < 0:
+            # Turned, and nearer the edge than the gap after the last symbol
+            near = copy.copy(self)
+            near.typeset = self.baseline_offset()
+        return (near.origin_zpl(offset) +
                 f"^GS{self.orientation or 'N'},{self.font_height},{self.font_width}\n" +
                 self.reverse_zpl() + self.data_zpl())
 
@@ -1419,6 +1805,26 @@ class GraphicSymbolElement(DesignElement):
 # power-up default is 10 dots, which would make such a symbol a hairline.
 # Recorded as a deviation in FUNCTIONAL_SPEC.md section 18.
 DESIGNER_BAR_HEIGHT = 100
+
+
+class BarcodeText(TextElement):
+    """A run of a bar code's line of text, as the line of text it prints as:
+    drawn by whatever draws a text field, from (x, y) in the bar code's own
+    upright frame (BarcodeElement.text_pieces).
+
+    It is in the font the bar code gives it and no other. A font set for the
+    whole label is the text fields', which are written ^A@ with it.
+    """
+
+    def face(self, default_font_path: Optional[str] = None) -> Optional[str]:
+        return super().face(None)
+
+    def _matrix_code(self, default_font_path: Optional[str]) -> Optional[str]:
+        return super()._matrix_code(None)
+
+    def _fixed_cell(self, fixed) -> TextCell:
+        """In fonts P to V a line is font 0's, as a ^FB's are."""
+        return self._as_font0(fixed)
 
 
 class BarcodeElement(DesignElement):
@@ -1457,8 +1863,16 @@ class BarcodeElement(DesignElement):
 
     data_attribute = 'barcode_value'
 
-    # Gap between the bars and the interpretation line, in dots
-    TEXT_GAP = 2
+    # Dots between the bars and the interpretation line's cell, under the bars
+    # and over them. Read off a 203 dpi printer, which kept to both whatever
+    # the font, its size, the module width and the symbology, but for the two
+    # below.
+    TEXT_GAP_BELOW, TEXT_GAP_ABOVE = 6, 8
+    # Between a UPC or EAN's bars and the digits set among its guard bars, and
+    # how far those reach past the rest
+    TEXT_GAP_GUARDED, GUARD_DROP = 4, 13
+    # Between the feet of the digits over a UPC/EAN extension and its bars
+    TEXT_GAP_EXTENSION = 4
     # The font used for the interpretation line when the line is switched on
     # and the file named none
     DEFAULT_FONT = ('0', 20, 20)
@@ -1593,10 +2007,24 @@ class BarcodeElement(DesignElement):
 
     def _raw_value(self) -> str:
         """The field data, hex-decoded, before any symbology processing."""
-        return zpl_fields.decode_hex(self.barcode_value, self.hex_indicator)
+        return self.printed_data()
+
+    def loses_characters(self) -> bool:
+        """Whether a printer would leave characters out of this one under
+        ^CI28, which a QR code alone does (qr.loses_characters)."""
+        return self.symbology == 'qr' and qr.loses_characters(
+            self._raw_value())
+
+    def line_has_backslash(self) -> bool:
+        """Whether there is a backslash in the line of text, which only a
+        Code 128's data can put there, and nothing outside ASCII in the data."""
+        return (self.symbology == 'code128' and self.show_text
+                and self._raw_value().isascii()
+                and '\\' in self.text_line())
 
     def encoded_value(self) -> str:
-        """What the interpretation line shows.
+        """The value as the interpretation line gives it, less any start and
+        stop characters the line has round it (text_line).
 
         Usually the data the symbol carries, but not always: several
         symbologies carry a check digit whether or not one is asked for, and
@@ -1608,6 +2036,8 @@ class BarcodeElement(DesignElement):
         value = self._raw_value()
         symbology = self.symbology
 
+        if symbology == 'code128':
+            return code128.symbol(value, self.mode, self.check_digit)[1]
         if symbology == 'ean13':
             return ean13.normalize(value)
         if symbology == 'upcean_extension':
@@ -1624,7 +2054,7 @@ class BarcodeElement(DesignElement):
                 return value
             return full if self.check_digit else full[:-1]
         if symbology == 'code93':
-            kept = value.upper()
+            kept = code93.normalize(value)
             return kept + (code93.check_characters(kept) if self.check_digit else '')
         if symbology == 'codabar':
             return codabar.normalize(value)
@@ -1635,14 +2065,12 @@ class BarcodeElement(DesignElement):
             if self.msi_show_check == 'Y':
                 return full
             return full[:len(full) - len(msi.check_digits(
-                ''.join(c for c in value if c.isdigit()), self.msi_check))] or full
+                ''.join(c for c in value if c.isdigit()), self.msi_check))]
         if symbology == 'plessey':
             kept = plessey.normalize(value)
             if not self.check_digit:
                 return kept
-            bits = plessey.check_bits(kept)
-            digits = sum(bit << (7 - index) for index, bit in enumerate(bits))
-            return kept + f"{digits:02X}"
+            return kept + plessey.check_digits(kept)
         if symbology in ('industrial2of5', 'standard2of5'):
             return twoof5.normalize(value)
         if symbology == 'interleaved2of5':
@@ -1650,19 +2078,19 @@ class BarcodeElement(DesignElement):
                 value += code128.ucc_check_digit(value)
             return i2of5.normalize(value)
         if symbology == 'databar':
-            return databar.normalize(value, databar.TYPES.get(
-                self.databar_type, 'omnidirectional'))
+            return databar.split(value)[0]      # there is no line to show it in
         if symbology in symbologies.POSTAL:
             return postal.normalize(self._raw_value(), self._postal_kind())
         if symbology == 'logmars':
             # LOGMARS is Code 39 with a check digit that is not optional and
             # lower case folded up, which is what the manual means by
             # "lowercase letters in the ^FD string are converted".
-            value = value.upper()
+            value = code39.normalize(value)
             return value + code39.mod43_check_digit(value)
-        if self.check_digit:
-            value += (code39.mod43_check_digit(value) if symbology == 'code39'
-                      else code128.ucc_check_digit(value))
+        if symbology == 'code39':
+            value = code39.normalize(value)
+            if self.check_digit:
+                value += code39.mod43_check_digit(value)
         return value
 
     def _code11_count(self) -> int:
@@ -1715,7 +2143,8 @@ class BarcodeElement(DesignElement):
             if kind == 'grid':
                 return ('grid', self._grid())
             if kind == 'stacked':
-                return ('stacked', self._stacked_rows(self._raw_value()))
+                return ('stacked', self._stacked_rows(
+                    pdf417.unescape(self._raw_value())))
             if kind == 'postal':
                 return ('postal', postal.encode(self._raw_value(),
                                                 self._postal_kind()))
@@ -1760,7 +2189,7 @@ class BarcodeElement(DesignElement):
         more pieces than origins for them (series()).
         """
         self.symbol_error = None
-        value = self._raw_value()
+        value = pdf417.unescape(self._raw_value())
         try:
             if self.symbology == 'pdf417':
                 pieces = pdf417.series(value, self.columns, self.rows,
@@ -1849,20 +2278,24 @@ class BarcodeElement(DesignElement):
         control block of one symbol of an ^FM series - as its rows of
         modules, each drawn bar_height dots tall."""
         if self.symbology == 'micropdf417':
-            return micropdf417.encode(value, self.micro_mode, macro)
-        rows = pdf417.encode(value, columns=self.columns, rows=self.rows,
-                             security=self.security,
-                             truncate=self.truncate == 'Y', macro=macro)
-        # With no height of its own, ^B7 divides ^BY's whole-symbol height
-        # by however many rows the data turned out to need - which is not
-        # known until here, so it is worked out now and kept.
+            rows = micropdf417.encode(value, self.micro_mode, macro)
+        else:
+            rows = pdf417.encode(value, columns=self.columns, rows=self.rows,
+                                 security=self.security,
+                                 truncate=self.truncate == 'Y', macro=macro)
+        # With no height of their own, ^B7 and ^BF divide ^BY's whole-symbol
+        # height by however many rows the symbol has, rounded down as a
+        # printer rounds it - which is not known until here, so it is worked
+        # out now and kept.
         if self.bar_height < 1:
-            height = self.total_height or DESIGNER_BAR_HEIGHT
-            self.bar_height = max(1, round(height / len(rows)))
+            height = self.total_height or symbologies.UNSET_HEIGHT.get(
+                self.symbology, DESIGNER_BAR_HEIGHT)
+            self.bar_height = max(1, height // len(rows))
         return rows
 
     def modules(self) -> list:
-        """The bar and space widths of the symbol, in modules.
+        """The bar and space widths of the symbol, in modules. A wide one can
+        be a fraction, of as many parts as the module has dots.
 
         EAN-13 and the UPC/EAN extension always fit and checksum their own
         way (see their `normalize`), which `encoded_value` also calls for the
@@ -1888,38 +2321,47 @@ class BarcodeElement(DesignElement):
         if symbology == 'ean8':
             return ean8.encode(raw)
         if symbology == 'code93':
-            return code93.encode(raw.upper())
+            return code93.encode(raw)
         if symbology == 'codabar':
             return self._ratio_scaled(
                 codabar.encode(raw, self.start_char, self.stop_char))
         if symbology == 'code11':
             return self._ratio_scaled(
-                code11.encode(raw, self._code11_count()))
+                code11.encode(raw, self._code11_count()),
+                code11.wider(max(1, self.module_width), self.ratio))
         if symbology == 'msi':
-            return msi.encode(raw, self.msi_check)
+            return self._ratio_scaled(msi.encode(raw, self.msi_check))
         if symbology == 'plessey':
-            return plessey.encode(raw)
+            return self._ratio_scaled(
+                plessey.encode(raw), self.wide_dots() + max(1, self.module_width))
         if symbology in ('industrial2of5', 'standard2of5'):
             return self._ratio_scaled(twoof5.encode(raw, symbology))
         if symbology == 'databar':
-            return databar.encode(raw, databar.TYPES.get(self.databar_type,
-                                                         'omnidirectional'))
+            return databar.encode(raw, databar.kind(self.databar_type))
 
-        value = self.encoded_value()
         if symbology == 'code128':
-            return code128.encode(value, self.mode)
+            return code128.encode(raw, self.mode, self.check_digit)
+        value = self.encoded_value()
         if symbology in ('code39', 'logmars'):
             return self._ratio_scaled(code39.encode(value))
         return self._ratio_scaled(i2of5.encode(value))  # interleaved2of5
 
-    def _ratio_scaled(self, mods: list) -> list:
-        """Code 39 and Interleaved 2 of 5 encode a wide element as 2 - twice
-        a narrow one - because neither knows this barcode's own ratio. This
-        is where that 2 becomes however many narrow modules the ratio asks
-        for, rounded to a whole one the way a module width itself always is.
+    def wide_dots(self) -> int:
+        """How many dots a wide element is: the module width by ^BY's ratio,
+        rounded down. A 203 dpi printer rounded every one of 66 combinations
+        down, as the manual's Table 12 has them, though its example under ^BY
+        rounds 21.6 up."""
+        return int(max(1, self.module_width) * self.ratio + 1e-9)
+
+    def _ratio_scaled(self, mods: list, wider: int = 0) -> list:
+        """An encoder that does not know this barcode's ratio gives a wide
+        element as 2, and one of a width all its own as 3, `wider` dots. This
+        is where they become modules: as fractions, since either is a whole
+        number of dots and need not be one of modules.
         """
-        wide = max(1, round(self.ratio))
-        return [wide if m == 2 else m for m in mods]
+        module = max(1, self.module_width)
+        dots = {2: self.wide_dots(), 3: wider}
+        return [Fraction(dots[m], module) if m in dots else m for m in mods]
 
     def symbol_size(self) -> tuple:
         """(run, stack) in dots: the symbol alone, before the line under it.
@@ -1938,8 +2380,12 @@ class BarcodeElement(DesignElement):
         if kind == 'linear':
             # A symbol that could not be built keeps a footprint, so the
             # element stays somewhere the user can select it and read why.
-            modules = sum(payload) or symbologies.PLACEHOLDER_MODULES
-            return (modules * module, max(1, self.bar_height))
+            modules = sum(payload) or self._placeholder_modules()
+            if self.symbology == 'databar':
+                fixed = databar.height(self.databar_type, self.separator)
+                return ((modules + 2 * self.quiet_modules()) * module,
+                        fixed * module if fixed else self.bar_height)
+            return (int(modules * module), max(1, self.bar_height))
         if kind == 'grid':
             # A symbol that could not be built keeps the footprint of the
             # smallest one its symbology has, so the element stays somewhere
@@ -1953,7 +2399,7 @@ class BarcodeElement(DesignElement):
                 # until the data has been encoded. Kept once it is worked
                 # out, so a save writes the size being drawn.
                 self.module_width = max(
-                    1, round((self.total_height or DESIGNER_BAR_HEIGHT) / rows))
+                    1, (self.total_height or DESIGNER_BAR_HEIGHT) // rows)
             module = max(1, self.module_width)
             return (columns * module, rows * module)
         if kind == 'stacked':
@@ -1971,9 +2417,10 @@ class BarcodeElement(DesignElement):
                 rows = max(pdf417.MIN_ROWS, self.rows or 0)
             return (modules * module, rows * max(1, self.bar_height))
         if kind == 'postal':
-            # Narrow bars at a one-to-one pitch: n bars and n - 1 gaps.
+            # The gap after the last bar is part of the symbol: a printer
+            # centres its text and turns it with that counted in
             bars = len(payload) or symbologies.PLACEHOLDER_MODULES
-            return (max(1, 2 * bars - 1) * module, max(1, self.bar_height))
+            return bars * postal.pitch(module), max(1, self.bar_height)
         if kind == 'dots' and self.symbology == 'tlc39':
             # A TLC39 that could not be built keeps its Code 39's ground.
             if payload:
@@ -1987,6 +2434,22 @@ class BarcodeElement(DesignElement):
             return maxicode.size(self.dpi)
         raise ValueError(f"unknown symbol kind {kind!r}")
 
+    def quiet_modules(self) -> int:
+        """Blank modules inside the box at either end of the bars: what a
+        printer keeps beside a ^BR's UPC, EAN or GS1-128. Every other symbol's
+        box is its ink."""
+        if self.symbology != 'databar':
+            return 0
+        return databar.QUIET.get(databar.kind(self.databar_type), 0)
+
+    def _placeholder_modules(self) -> int:
+        """How many modules wide a one-dimensional symbol that could not be
+        built is taken to be."""
+        if self.symbology == 'databar':
+            return databar.WIDTH.get(databar.kind(self.databar_type),
+                                     symbologies.PLACEHOLDER_MODULES)
+        return symbologies.PLACEHOLDER_MODULES
+
     def printed_width(self) -> int:
         """The symbol, end to end, in dots.
 
@@ -1996,12 +2459,201 @@ class BarcodeElement(DesignElement):
         """
         return self.symbol_size()[0]
 
-    def text_height(self) -> int:
-        """Dots the interpretation line occupies, including its gap."""
+    def by_height(self) -> int:
+        """The ^BY height a QR code is placed by (geometry.named_offset): the
+        one in force where it was read, or 1, which moves it nowhere."""
+        return max(1, self.total_height or 1)
+
+    def takes_font(self) -> bool:
+        """Whether an ^A sets the font of the interpretation line. A 203 dpi
+        printer let it for Code 128 alone, and set every other symbology's in
+        a font of its own whatever ^A came before."""
+        return symbologies.BARCODE_FEATURES[self.symbology]['text_font']
+
+    def text_font(self) -> tuple:
+        """The font the interpretation line prints in, as (code, height,
+        width): the ^A's, or the printer's own - font A magnified by the
+        module width, font E for the UPC/EAN family's digits when their
+        modules are wide enough, font 0 at 40 dots for an Intelligent Mail
+        barcode, or font 0 at a size that fills the bars for a Code 128 in
+        UCC/EAN mode."""
+        module = max(1, self.module_width)
+        if self.takes_font():
+            if self.mode == 'D':
+                size = self._fitted_size()
+                return ('0', size, size)
+            if self.font:
+                return self.font
+        if (self.symbology == 'postal'
+                and self._postal_kind() == 'intelligent_mail'):
+            return ('0', 40, max(10, 8 * module))
+        code, times = 'A', module
+        if self._ocr_times():
+            code, times = 'E', self._ocr_times()
+        base_h, base_w = zpl_fonts.bitmap_size(code, self.dpi)
+        return (code, base_h * times, base_w * times)
+
+    def _fitted_size(self) -> int:
+        """The size of font 0 a Code 128's line is in, in UCC/EAN mode,
+        whatever ^A it has: one that fills the bars.
+
+        A printer starts at the size that would fill them were every character
+        half as wide as it is high. It goes down from one too wide until the
+        line fits, exactly or not; from any other it goes up for as long as
+        the next leaves something over.
+        """
+        text = self.encoded_value()
+        bars = self.printed_width()
+
+        def width(size):
+            return sum(font0.char_width(char, size) or 0 for char in text)
+
+        if not width(font0.EM):
+            return 1
+        size = max(1, 2 * bars // len(text))
+        if width(size) > bars:
+            while size > 1 and width(size) > bars:
+                size -= 1
+        else:
+            while width(size + 1) < bars:
+                size += 1
+        return size
+
+    def _ocr_times(self) -> int:
+        """How many times over font E is magnified for a UPC/EAN symbol's
+        digits, or 0 where they are in font A, as every digit on the other
+        side of the bars from its own is."""
+        times = (max(1, self.module_width)
+                 // symbologies.OCR_MODULE.get(self.dpi, 3))
+        if self.symbology == 'upcean_extension':
+            return min(2, times) if self.text_above else 0
+        if self.symbology in symbologies.GUARD_BARS:
+            return 0 if self.text_above else times
+        return 0
+
+    def text_from_left(self) -> bool:
+        """Whether the interpretation line starts at the bars' left edge,
+        rather than being centred on them.
+
+        A 203 dpi printer started a Code 128's there, however long it was,
+        once an ^A had named its font, and an Intelligent Mail barcode's. It
+        centred the line of a Code 128 with no ^A, and of one in UCC/EAN mode,
+        and every other symbology's.
+        """
+        if self.symbology == 'postal':
+            return self._postal_kind() == 'intelligent_mail'
+        return self.takes_font() and bool(self.font) and self.mode != 'D'
+
+    def text_line(self) -> str:
+        """What the interpretation line says, as it prints.
+
+        Four symbologies have the start and stop characters of their bars round
+        it: a Code 39 but not a LOGMARS, a Codabar, and a Code 93 and a Code 11
+        whose own have no letter, and print as a box and a triangle.
+        """
+        value = self.encoded_value()
+        if self.symbology == 'code39':
+            return f"*{value}*"
+        if self.symbology == 'code93':
+            line = code93.shown(self._raw_value(), self.check_digit)
+            return f"\u25a1{line}\u25a1"
+        if self.symbology == 'code11':
+            return f"\u25b3{value}\u25b3"
+        if self.symbology == 'codabar':
+            start, stop = codabar.ends(self.start_char, self.stop_char)
+            return start + value + stop
+        if self.symbology in symbologies.POSTAL:
+            return postal.printed(self._raw_value(), self._postal_kind())
+        return value
+
+    def _text_piece(self, text: str = '') -> BarcodeText:
+        code, height, width = self.text_font()
+        piece = BarcodeText(0, 0, text, int(height), int(width),
+                            font_code=code)
+        piece.font_family = "monospace"
+        if self.takes_font() and self.font:
+            piece.font_path = self.font_path
+        return piece
+
+    def text_space(self) -> tuple:
+        """(above, below): dots the element's box holds over and under the
+        bars, for the interpretation line and its gap and for guard bars that
+        reach past the rest. A TLC39 has no line, but may reach up past the
+        point it is put at."""
+        if self.symbology == 'tlc39':
+            _kind, payload = self.symbol()
+            return (payload.above if payload else 0), 0
+        guarded = self.symbology in symbologies.GUARD_BARS
+        drop = self.GUARD_DROP if guarded else 0
         if not self.show_text:
-            return 0
-        font = self.font or self.DEFAULT_FONT
-        return int(font[1]) + self.TEXT_GAP
+            return 0, drop
+        cell = self._text_piece().cell(None, self.dpi)
+        if not self.text_above:
+            gap = self.TEXT_GAP_GUARDED if guarded else self.TEXT_GAP_BELOW
+            return 0, max(drop, cell.height + gap)
+        if self.symbology == 'upcean_extension':
+            return cell.baseline + self.TEXT_GAP_EXTENSION, drop
+        return cell.height + self.TEXT_GAP_ABOVE, drop
+
+    def below_line(self) -> int:
+        """Dots of the box under the last row of bars, the row an ^FT names:
+        what text_space holds there, or what a TLC39's T hangs past its Code
+        39."""
+        if self.symbology == 'tlc39':
+            _kind, payload = self.symbol()
+            return payload.height - payload.line if payload else 0
+        return self.text_space()[1]
+
+    def text_height(self) -> int:
+        """Dots of the box that are not the bars."""
+        return sum(self.text_space())
+
+    def text_pieces(self) -> list:
+        """The interpretation line as BarcodeText, each placed in the bar
+        code's own upright frame, whose top is the box's."""
+        if not self.show_text or self.in_series():
+            return []
+        run, stack = self.symbol_size()
+        line = self.text_line()
+        guarded = symbologies.GUARDED_DIGITS.get(self.symbology)
+        if guarded and not self.text_above and not self.symbol_error:
+            return self._guarded_pieces(line, guarded,
+                                        stack + self.TEXT_GAP_GUARDED)
+        piece = self._text_piece(line)
+        if not self.text_from_left():
+            piece.x = max(0, (run - self._text_run(piece)) // 2)
+        if not self.text_above:
+            piece.y = stack + self.TEXT_GAP_BELOW
+        return [piece]
+
+    def _guarded_pieces(self, line: str, runs: tuple, y: int) -> list:
+        """A UPC or EAN's digits, each run of them where the printer has it
+        among the guard bars (symbologies.GUARDED_DIGITS). Those that stand
+        outside the bars are outside the box as well, as a Code 128's line that
+        runs on past them is: ^FO and ^FT name the bars."""
+        module = max(1, self.module_width)
+        pieces = []
+        for first, last, placed, halves in runs:
+            if not line[first:last]:
+                continue        # the check digit, not shown
+            piece = self._text_piece(line[first:last])
+            piece.y = y
+            width = self._text_run(piece)
+            if placed == 'centre':
+                piece.x = (halves * module - width) // 2
+            else:
+                piece.x = halves * module // 2 - (
+                    width if placed == 'end' else 0)
+            pieces.append(piece)
+        return pieces
+
+    def _text_run(self, piece) -> int:
+        """A piece's width as the printer reckons it when centring one: each
+        character's cell with the gap after it, the last one's too."""
+        cell = piece.cell(None, self.dpi)
+        if cell.row_gap:
+            return len(piece.text) * (cell.width + cell.row_gap)
+        return piece.printed_width(dpi=self.dpi)
 
     def rotated(self) -> bool:
         """Whether the barcode is turned on its side."""
@@ -2025,12 +2677,19 @@ class BarcodeElement(DesignElement):
             # printer ignores it for any other symbology, so one switched to
             # another is placed where its box already is.
             self.origins = None
+        if self.symbology == 'databar':
+            # ^BR's height is a number of modules, not of dots
+            self.bar_height = self._modules_high() * max(1, self.module_width)
         if self.origins:
             self._sync_series_box()
             return
         run, stack = self.symbol_size()
         stack += self.text_height()
         self.width, self.height = (stack, run) if self.rotated() else (run, stack)
+
+    def _modules_high(self) -> int:
+        """The bars' height in modules, which is how ^BR gives it."""
+        return max(1, round(self.bar_height / max(1, self.module_width)))
 
     def _sync_series_box(self) -> None:
         """The box of an ^FM series: round every symbol that prints, each
@@ -2108,7 +2767,8 @@ class BarcodeElement(DesignElement):
         if name == 'o':
             return self.orientation
         if name == 'h':
-            return str(self.bar_height)
+            return str(self._modules_high() if self.symbology == 'databar'
+                       else self.bar_height)
         if name == 'w':
             # A matrix symbology spells its module width in its own command,
             # as a magnification, rather than deferring to ^BY.
@@ -2182,6 +2842,10 @@ class BarcodeElement(DesignElement):
         entirely, so writing one would state a module width that is not the
         one being drawn.
         """
+        if self.symbology == 'qr' and self.typeset is None:
+            # What an ^FO's QR code is placed by, and nothing else of ^BY's:
+            # left out, it would be whatever the last label sent set it to
+            return f"^BY,,{self.by_height()}\n"
         if self.symbology not in symbologies.READS_BY:
             return ""
         width = max(1, self.module_width)
@@ -2197,7 +2861,24 @@ class BarcodeElement(DesignElement):
         # resolution and makes it the one element that cannot be rescaled.
         #
         # The height goes on the barcode command itself, which is why ^BY's
-        # own h is read but never written: there is nowhere for it to disagree.
+        # own h is read but not written: there is nowhere for it to disagree.
+        # A QR code is the exception, being placed by it.
+        if (self.symbology == 'qr' and self.typeset is None
+                and self.by_height() > 1
+                and min(geometry.typeset_point(self)) < 0):
+            # Dragged nearer the edge than the file's height leaves room for
+            nearer = copy.copy(self)
+            nearer.total_height = 1
+            return nearer.to_zpl(offset)
+        if (self.symbology == 'micropdf417' and self.typeset is None
+                and not self.in_series()
+                and min(geometry.typeset_point(self)) < 0):
+            # One ^BF gives no mode is narrower than the box a printer places
+            # it by, so turned round and near the edge its ^FO would have to
+            # be off the label. An ^FT names the end that is on it.
+            nearer = copy.copy(self)
+            nearer.typeset, nearer.justify = self.height, None
+            return nearer.to_zpl(offset)
         placed = (self.series_zpl(offset) if self.in_series()
                   else self.origin_zpl(offset))
         preamble = placed + self._by_zpl() + self._font_zpl()
@@ -2238,12 +2919,16 @@ BARCODE_CHECK_DIGIT = (("No", False), ("Yes", True))
 # the catalogue every other reader of it uses; see zplcore/symbology.py.
 BARCODE_SYMBOLOGIES = symbologies.BARCODE_SYMBOLOGIES
 BARCODE_FEATURES = symbologies.BARCODE_FEATURES
+barcode_features = symbologies.features
 BARCODE_PARAMETERS = symbologies.BARCODE_PARAMETERS
 BARCODE_CONTROL_CHARACTERS = symbologies.CONTROL_CHARACTERS
 # The symbologies whose editor offers ^FM's origins
 BARCODE_SERIES = symbologies.SERIES
 # An extra row that is a spin button rather than a choice
 BarcodeSpin = symbologies.Spin
+# Where the module width's row stops: for any of them, and for one symbology
+WIDEST_MODULE = symbologies.WIDEST_MODULE
+largest_module = symbologies.largest_module
 
 FRAME_COLOURS = (("Black", 'B'), ("White", 'W'))
 
@@ -2545,33 +3230,28 @@ class ImageElement(DesignElement):
             return None
         return sized.convert('1')
 
-    def print_rgba(self):
-        """The printed bitmap as RGBA, with white transparent.
-
-        White becomes transparent so only black dots are painted, the way the
-        printer composites. An opaque image would hide elements underneath on
-        screen that still print on paper. Returned as PIL so each frontend can
-        wrap it in its own toolkit's image type.
-        """
+    def print_rgba(self, reverse=None):
+        """The printed bitmap as graphics.ink_rgba gives it, for each
+        frontend to wrap in its own toolkit's image type. `reverse` is what
+        Document.reverses says of it, and its own ^FR where that is not
+        given."""
         bitmap = self.get_print_bitmap()
-        if bitmap is None:
-            return None
-        grey = bitmap.convert('L')
-        rgba = grey.convert('RGBA')
-        rgba.putalpha(grey.point(lambda v: 0 if v else 255))
-        return rgba
+        reverse = self.reverse_print if reverse is None else reverse
+        return None if bitmap is None else graphics.ink_rgba(bitmap, reverse)
 
-    def get_print_render(self, convert):
+    def get_print_render(self, convert, reverse=None):
         """print_rgba() passed through a frontend's `convert`, cached by size.
 
         The conversion belongs to the frontend - GdkPixbuf for GTK, QImage for
         Qt - but the cache belongs here, keyed by the size and crop the bitmap
-        was dithered at, because that is what makes it stale.
+        was dithered at, and by whether it is reversed, because that is what
+        makes it stale.
         """
-        key = self._cache_key()
+        reverse = self.reverse_print if reverse is None else reverse
+        key = (*self._cache_key(), reverse)
         if self._render_cache is not None and self._render_cache[0] == key:
             return self._render_cache[1]
-        rgba = self.print_rgba()
+        rgba = self.print_rgba(reverse)
         if rgba is None:
             return None
         try:
@@ -2664,6 +3344,13 @@ class StoredGraphicElement(DesignElement):
     def resolve(self):
         """The real image this reference names, if this session has it."""
         return graphic_store.recall(self.device_spec)
+
+    def print_rgba(self, reverse=None):
+        """That image as graphics.ink_rgba gives it, or None without it.
+        `reverse` as ImageElement.print_rgba has it."""
+        image = self.resolve()
+        reverse = self.reverse_print if reverse is None else reverse
+        return None if image is None else graphics.ink_rgba(image, reverse)
 
     def magnification(self):
         """What the printer multiplies the graphic by: ^XG's two factors, and
@@ -2956,6 +3643,12 @@ class Document:
     def is_selected(self, element) -> bool:
         return element in self.selection
 
+    def reverses(self, element) -> bool:
+        """Whether a field prints in reverse: by its own ^FR, or by the
+        label's ^LR, which is one on every field and turns nothing over a
+        second time."""
+        return element.reverse_print or self.transform.reverse
+
     def _expand(self, elements, direct: bool = False) -> List[DesignElement]:
         """These elements, each grouped one widened to its outermost group.
 
@@ -3233,10 +3926,9 @@ class Document:
     def add_barcode_element(self, at=None) -> BarcodeElement:
         offset = self._stagger(20)
         element = BarcodeElement(50 + offset, 250 + offset)
-        # Name the font its value prints in, as its editor does the first
-        # time it applies. Left unnamed, the printer prints the value in
-        # whatever font its ^CF last selected, while the canvas drew it in
-        # DEFAULT_FONT.
+        # Name the font its value prints in, so that it prints at a size the
+        # editor can set. Left unnamed, the printer sets the value in font A,
+        # at a size that goes by the module width.
         if element.show_text and element.font is None:
             element.font = element.DEFAULT_FONT
             element.sync_box()
@@ -3955,7 +4647,15 @@ class Document:
         # is known to be before the scale moves everything.
         self.follow_chains()
         for el in self.elements:
+            point = geometry.typeset_point(el)
             geometry.scale_element(self, el, 0, 0, factor, factor)
+            if el.typeset is not None:
+                # The point its ^FT names scales outright, as an ^FO's does.
+                # Found from a corner and a size that each came out in whole
+                # dots, it could be a dot off the fields it was level with.
+                here = geometry.typeset_point(el)
+                el.x += int(round(point[0] * factor)) - here[0]
+                el.y += int(round(point[1] * factor)) - here[1]
             if el.element_type == 'image':
                 # the bitmap re-dithers from the source at the new size
                 el.reload()
@@ -3977,8 +4677,9 @@ class Document:
         the printer goes on placing it after that field whatever it becomes,
         and the design has to follow too: an edit that lengthens a line moves
         the fields strung after it, as it will on the label. The field before
-        is the last one that prints - a hidden one is never sent - and before
-        the first, the pen is at the label's home, ^LH and ^LS included.
+        is the last one that prints and moves the pen (geometry.moves_pen) -
+        a hidden one is never sent - and before the first, the pen is at the
+        label's corner.
 
         A coordinate goes on following while the field sits where the chain
         last put it, or where it puts it now - so a field dragged along with
@@ -3991,24 +4692,24 @@ class Document:
         it followed stops coming right before it - brought to front, deleted,
         hidden, or another put between them - it stays where it is and is
         written there: following the new one moved it, and after a first
-        field brought to front the rest went to the label home, above the top
+        field brought to front the rest went to the label's corner, above the top
         edge. Undo puts the chain back with the field.
         """
         before = None
         for element in self.elements:
             if element.follows and element.typeset is not None:
                 self._follow(element, before)
-            if element.print_enabled:
+            if element.print_enabled and geometry.moves_pen(element):
                 before = element
 
     def _pen_after(self, element) -> tuple:
-        """Where the printer's pen stops after `element`, or the label home
-        for None. Asked only of a field something follows, since a text
-        field placed by ^FO has its baseline measured from its face."""
+        """Where the printer's pen stops after `element`, or the label's own
+        corner for None, whatever its ^LH, as on a ZT410. Asked only of a
+        field something follows, since a text field placed by ^FO has its
+        baseline measured from its face."""
         if element is None:
-            return self.transform.field_offset()
-        depth = (element.typeset if element.typeset is not None
-                 else geometry.typeset_depth(element, self.font_path, self.dpi))
+            return (0, 0)
+        depth = geometry.typeset_depth(element, self.font_path, self.dpi)
         return geometry.pen_after(element, depth,
                                   geometry.typeset_point(element))
 
@@ -4062,6 +4763,7 @@ class Document:
             # A block is sized by ^FB, not by the string: its width is fixed
             # and its height follows however many lines the text wraps into.
             cell = element.cell(self.font_path, self.dpi)
+            block.fit_cell(cell)
             run, stack = textraster.block_size(
                 shown, font_path, cell.height, cell.width, block, cell.row_gap)
         elif by_character:
@@ -4099,7 +4801,15 @@ class Document:
         # before this runs, and a turn changes where the point is, so the box
         # as it was cannot say where its ^FT was. The point is written from
         # wherever the corner puts it, which prints what the canvas shows.
+        placing = element.placed_in(element.cell(self.font_path, self.dpi),
+                                    run, stack, shown)
+        if element.placing is not None:
+            element.placing = placing
         anchor = geometry.field_anchor(element)
+        # The first time, there was no frame to have pinned the corner of
+        element.placing = placing
+        if element.typeset is not None:
+            element.typeset = placing.line
         if anchor != pinned:
             element.x = max(0, element.x + pinned[0] - anchor[0])
             element.y = max(0, element.y + pinned[1] - anchor[1])
@@ -4157,14 +4867,18 @@ class Document:
         fits(low)
         cell = element.cell(self.font_path, self.dpi)
         if cell[:2] == before[:2]:
-            # A bitmap font already at its smallest cell: nothing smaller
+            # A font with a matrix already at its smallest: nothing smaller
             # prints, so only the numbers would change
             element.font_height, element.font_width = height, width
             return False
-        if cell.baseline is not None:
-            # A bitmap font, written as the cell it prints rather than as
-            # whichever height in that magnification the search ended on
-            element.font_height, element.font_width = cell.height, cell.width
+        prints = zpl_fonts.magnified(element._matrix_code(self.font_path),
+                                     element.font_height, element.font_width,
+                                     self.dpi)
+        if prints is not None:
+            # A font with a matrix, written as the magnification of it that
+            # prints rather than as whichever height in that the search
+            # ended on
+            element.font_height, element.font_width = prints
         if isinstance(block, FieldBlock):
             # Assigned rather than mutated: an undo snapshot may hold it
             element.block = block.copy()
@@ -4216,6 +4930,10 @@ class Document:
         # be written against the new name. This font is one this app will
         # upload, so it goes to E: like any other.
         element.printer_font_spec = None
+        if not printer_font_name and element.font_code == '@':
+            # Read from an ^A@, and now naming no font: written as one, it
+            # would print in whichever font the last ^A@ named.
+            element.font_code = NEW_TEXT_FONT
         if font_path:
             zpl_fonts.register_app_font(font_path)
         self._refit_block(element, lines, widest)
@@ -4223,15 +4941,15 @@ class Document:
 
     # --- a wrapped block's lines --------------------------------------------
 
-    def _block_measure(self, element):
-        """How wide a line of a wrapped text prints, in dots, in the face
-        and cell it has now."""
+    def _line_need(self, element):
+        """How wide a block has to be for a line of a wrapped text to print
+        whole, in dots, in the face and cell it has now."""
         from . import textraster
         cell = element.cell(self.font_path, self.dpi)
         measure, _font = textraster.measurer(element.face(self.font_path),
                                              cell.height, cell.width,
                                              cell.row_gap)
-        return measure
+        return lambda line: textraster.line_need(line, measure, cell.row_gap)
 
     def block_lines(self, element) -> list:
         """The lines a wrapped text breaks into now that fit its block - not
@@ -4242,18 +4960,19 @@ class Document:
             return []
         from . import textraster
         cell = element.cell(self.font_path, self.dpi)
-        measure = self._block_measure(element)
+        need = self._line_need(element)
         return [line for line in textraster.wrap(
                     self.display_text(element), element.face(self.font_path),
-                    cell.height, cell.width, block, cell.row_gap, measure)
-                if measure(line) <= block.width]
+                    cell.height, cell.width, block, cell.row_gap)
+                if need(line) <= block.width]
 
     def _widest_line(self, element, lines) -> float:
-        """How wide the widest of `lines` prints in the element's face now."""
+        """How wide a block the widest of `lines` needs in the element's face
+        now."""
         if not lines:
             return 0
-        measure = self._block_measure(element)
-        return max(measure(line) for line in lines)
+        need = self._line_need(element)
+        return max(need(line) for line in lines)
 
     def keep_breaks(self, element, lines) -> None:
         """Widen a block to the widest of the lines it broke into before, so
@@ -4342,10 +5061,11 @@ class Document:
 
         The lines break at the Wrap Width (FieldBlock.wrap_width), which
         becomes the block's limit - or at the edge of the label, should that
-        come first (wrap_room) - and the block is the widest of them, plus
-        the indent its lines start at for left and justified, so every line
-        still fits and none can take the next word, which did not fit the
-        wider width: ^FB breaks them where the canvas did. Never narrower
+        come first (wrap_room) - and the block is the widest of them, with
+        the indent it hangs by and, centred, room for the space a printer
+        centres it with (textraster.widest_line), so every line still fits
+        and none can take the next word, which did not fit the wider width:
+        ^FB breaks them where the canvas did. Never narrower
         than the font, below which a printer prints nothing of a ^FB. The
         point the lines are justified to stays where it was - their start,
         their end for right, their middle for centred - so the text does not
@@ -4371,13 +5091,20 @@ class Document:
             else self.block_place(element))))
         wrapped = block.copy()
         wrapped.width, wrapped.limit = wrap, None
-        widest = textraster.widest_line(
-            self.display_text(element), element.face(self.font_path),
-            cell.height, cell.width, wrapped, cell.row_gap)
-        width = int(math.ceil(widest))
-        if block.justification in ('L', 'J'):
-            width += max(0, block.indent)
-        width = min(wrap, max(FieldBlock.MIN_WIDTH, cell.width, width))
+        printed = (self.display_text(element), element.face(self.font_path),
+                   cell.height, cell.width)
+        widest = textraster.widest_line(*printed, wrapped, cell.row_gap)
+        width = min(wrap, max(FieldBlock.MIN_WIDTH, cell.width,
+                              int(math.ceil(widest))))
+        # A line that ends in a hyphen, or in a space before a \&, wants a
+        # little more room than it fills to break where it did
+        breaks = textraster.breaks(*printed, wrapped, cell.row_gap)
+        narrowed = wrapped.copy()
+        while width < wrap:
+            narrowed.width = width
+            if textraster.breaks(*printed, narrowed, cell.row_gap) == breaks:
+                break
+            width += 1
         if (block.justification == 'C' and before is not None
                 and (before[0] - width) % 2 and width < wrap):
             width += 1
@@ -4490,7 +5217,8 @@ class Document:
         cannot be uploaded - only reported as missing.
 
         A barcode that prints no line under it uses no font, whatever the ^A
-        before it names.
+        before it names, and nor does one whose line the printer sets in a
+        font of its own (BarcodeElement.takes_font).
         """
         def spec_for(element, name):
             return (getattr(element, 'printer_font_spec', None)
@@ -4499,7 +5227,8 @@ class Document:
         sources = {}
         for el in self.elements:
             name = getattr(el, 'printer_font_name', None)
-            if name and getattr(el, 'show_text', True):
+            if (name and getattr(el, 'show_text', True)
+                    and (el.element_type != 'barcode' or el.takes_font())):
                 sources.setdefault(spec_for(el, name),
                                    getattr(el, 'font_path', None))
         if self.printer_font_name:
@@ -4541,9 +5270,9 @@ class Document:
         """Generate ZPL code from the elements, with the label size settings.
 
         explicit_flips is passed through to the label transform (see
-        LabelTransform.to_zpl) and exists for the print path, not for saving
-        a file. ^CV and ^CI ride on it too, being sticky at the printer the
-        same way.
+        LabelTransform.to_zpl), which states ^LH and ^LS by it as well, and
+        exists for the print path, not for saving a file. ^CV and ^CI ride on
+        it too, being sticky at the printer the same way.
         """
         # A field dragged along with the one it follows, and not painted since,
         # is still following it - which only the chain can say.
@@ -4557,6 +5286,10 @@ class Document:
         # The body first: whether it holds a byte outside ASCII decides the
         # ^CI written ahead of it.
         body = self._body_zpl(placed.field_offset())
+        encoding = self._encoding_zpl(explicit=explicit_flips,
+                                      unicode=not body.isascii())
+        if self._some_print_otherwise(encoding):
+            body = self._body_zpl(placed.field_offset(), encoding)
 
         zpl = "^XA\n"
         # ZPL requires ^DF immediately after ^XA: everything following it is
@@ -4573,8 +5306,7 @@ class Document:
         # The encoding and the font table next: the manual wants ^CI "at the
         # beginning of each ZPL script", and a ^CW has to precede any ^A that
         # calls the letter it assigns.
-        zpl += self._encoding_zpl(explicit=explicit_flips,
-                                  unicode=not body.isascii())
+        zpl += encoding
         zpl += self._font_identity_zpl()
         zpl += placed.to_zpl(explicit_flips=explicit_flips)
         # The printer's own settings, with the label transforms: both are
@@ -4591,10 +5323,44 @@ class Document:
         zpl += "^XZ"
         return zpl
 
-    def _body_zpl(self, offset) -> str:
+    def _some_print_otherwise(self, encoding: str) -> bool:
+        """Whether `encoding`, the ^CI this label is written under, is ^CI28
+        and there may be a field here that would not print as it is under
+        that."""
+        return (re.match(r'\^CI28\b', encoding) is not None
+                and (not self.elements
+                     or any(map(self._prints_otherwise, self.elements))))
+
+    def _prints_otherwise(self, element) -> bool:
+        """Whether a printer would print `element` with other characters than
+        its own under ^CI28, and what fields.keep_characters puts round it
+        helps: a QR code loses some, and a backslash prints as a cent sign in
+        text and in a bar code's line of text."""
+        def has_cent(code):
+            """Whether that font has a cent sign for it: all but two do,
+            unless a ^CW has put another in the place of one of those."""
+            return (code not in zpl_fonts.WITH_BACKSLASH
+                    or code in self.font_identifiers)
+
+        if element.element_type == 'text':
+            return element.prints_backslash() and bool(
+                element.printer_font_name or self.printer_font_name
+                or has_cent(element.font_code))
+        if element.element_type == 'barcode':
+            return element.loses_characters() or (
+                element.line_has_backslash()
+                and has_cent(element.text_font()[0]))
+        return False
+
+    def _body_zpl(self, offset, encoding: str = '') -> str:
         """Everything between the format's header and its ^XZ: the elements
         in z-order, then the recalls, the ^IS saves, ^PQ and, for a format
-        with no elements, the field table."""
+        with no elements, the field table.
+
+        `encoding` is the ^CI over it all where some of it would not print as
+        it is under that one: such a field has what it needs round it, and
+        `encoding` is stated again after it for the fields that follow.
+        """
         zpl = ""
         groups = self._group_numbers()
         # Comments whose element wrote nothing, handed on to the next one
@@ -4612,25 +5378,29 @@ class Document:
                                       font_device=self.font_device)
             else:
                 body = element.to_zpl(offset=offset)
+            before = ""
             # The marker flags the next field the parser builds, so it goes
             # only in front of a field that will be there - an element with
             # nothing to write would hand its group to whatever came next.
             if body:
                 # Ahead of the group marker, which has to sit directly in
                 # front of the field it flags.
-                zpl += _comment_lines(orphaned + list(element.comments))
+                before = (_comment_lines(orphaned + list(element.comments))
+                          + self._group_marker(element, groups))
                 orphaned = []
-                zpl += self._group_marker(element, groups)
             else:
                 orphaned += element.comments
             if element.print_enabled:
-                zpl += body
+                kept = encoding and body and self._prints_otherwise(element)
+                body = before + body
+                zpl += (zpl_fields.keep_characters(body, encoding) if kept
+                        else body)
             elif body:
                 # ^FX comments only until the NEXT CARET, so the body has to be
                 # base64'd - inlining it raw would leave its ^FO/^FD to execute
                 # and print anyway, which is the whole point of hiding it.
                 blob = _b64.b64encode(body.encode('utf-8')).decode('ascii')
-                zpl += f"^FXDESIGNER_NOPRINT:{blob}\n"
+                zpl += f"{before}^FXDESIGNER_NOPRINT:{blob}\n"
         # A recall call is data, not geometry: the design it fills lives on
         # the printer. Re-emitting the ^XF and the pairs is the whole of it, and
         # is what stops opening such a file and saving it from emptying it.
@@ -4643,7 +5413,7 @@ class Document:
             zpl += f"^IS{saved}^FS\n"
         zpl += self._print_quantity_zpl()
         if not self.elements:
-            zpl += self.fields.to_zpl()
+            zpl += self.fields.to_zpl(encoding)
         zpl += _comment_lines(orphaned + self.trailing_comments)
         return zpl
 

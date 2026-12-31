@@ -1,4 +1,4 @@
-import base64, math, os, re, sys, tempfile, zlib
+import base64, json, math, os, re, sys, tempfile, zlib
 from pathlib import Path
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -35,10 +35,19 @@ def check(name, cond, extra=""):
     if not cond: fails.append(name)
 
 FONT = zpl_fonts.file_for_family('DejaVu Sans') or '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
-# Font 0's stand-in, Nimbus Sans Narrow Bold, or None where it is not
-# installed. Setting fonts._resident_cache['0'] to None is how a check sees
-# font 0 as such a machine does.
+# The face font 0 is drawn in: Nimbus Sans Narrow Bold, or DejaVu Sans where
+# that is not installed. Setting fonts._resident_cache['0'] to None is how a
+# check sees font 0 with neither, as the fixed-width estimate.
 STANDIN = zpl_fonts.resident_face('0')
+NIMBUS = bool(STANDIN) and STANDIN.endswith('NimbusSansNarrow-Bold.otf')
+
+# Both toolkits should get the same crisp icons, even without an SVG loader.
+icons = [QImage(path) for path in workflow.window_icons()]
+check("window icons include taskbar and high-resolution sizes",
+      {16, 24, 32, 48, 128}.issubset({icon.width() for icon in icons}))
+check("window icons are square with transparent corners",
+      all(icon.width() == icon.height() and icon.hasAlphaChannel()
+          and icon.pixelColor(0, 0).alpha() == 0 for icon in icons))
 
 # --- derived text width -----------------------------------------------------
 narrow = TextElement(0, 0, 'IIII'); narrow.font_path = FONT
@@ -51,16 +60,11 @@ builtin = TextElement(0, 0, 'IIII')   # no font -> ^AF, a bitmap font
 check("built-in font F is a row of its cells with its gap between them",
       builtin.printed_width() == 4 * 26 + 3 * 6, builtin.printed_width())
 scalable = TextElement(0, 0, 'IIII', font_code='0')   # ^A0, no font file
-if STANDIN:
-    check("the scalable font 0 with no font file is measured in its stand-in",
-          scalable.printed_width() == round(textraster.measurer(
-              STANDIN, 26, 26)[0]('IIII')) < 4 * scalable.font_width,
-          scalable.printed_width())
-else:
-    print("SKIPPED: font 0's stand-in is not installed "
-          "(apt install fonts-urw-base35) - its widths are not checked")
+check("the scalable font 0 with no font file is as wide as it prints: an I "
+      "is 15/54 of the font width, in whole dots",
+      scalable.printed_width() == 4 * 7, scalable.printed_width())
 zpl_fonts._resident_cache['0'] = None
-check("and without the stand-in, len*font_width, as it always was",
+check("and with no face at all to draw it in, len*font_width, as it always was",
       scalable.printed_width() == 4 * scalable.font_width,
       scalable.printed_width())
 zpl_fonts._resident_cache['0'] = STANDIN
@@ -77,7 +81,7 @@ check("barcode width = (35 + len*11) * module_width",
       b.printed_width() == (35 + 6 * 11) * 3, b.printed_width())
 
 # --- ^GFA encoding ----------------------------------------------------------
-from PIL import Image, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageOps
 src = Image.new('L', (40, 12), 255)
 for x in range(40): src.putpixel((x, 0), 0)          # a black top row
 img_el = ImageElement(0, 0, 13, 4, _pil_image=src.convert('RGB'))
@@ -383,7 +387,8 @@ check("a new element on a small label stays within its bounds",
 
 # the barcode's default y (250) overshoots a label this short; it should be
 # moved up to fit at full size, not trimmed down to a sliver at the bottom
-natural_barcode_height = BarcodeElement(50, 250).height
+natural_barcode_height = BarcodeElement(
+    50, 250, font=BarcodeElement.DEFAULT_FONT).height
 roomy = Document(400, 300)
 placed_barcode = roomy.add_barcode_element()
 check("a barcode that overshoots a short label is repositioned, not trimmed",
@@ -492,31 +497,41 @@ _vf_zpl = _vf_doc.to_zpl()
 check("a new barcode names its value's font, so it prints in the font the "
       "canvas draws rather than whatever ^CF the printer last selected",
       _vf.font == _vf.DEFAULT_FONT and '^BY2\n^A0N,20,20\n^BC,100' in _vf_zpl
-      and _vf.height == _vf.bar_height + _vf.DEFAULT_FONT[1] + _vf.TEXT_GAP,
+      and _vf.height == _vf.bar_height + _vf.text_height(),
       (_vf.font, _vf_zpl))
 
-# An opened barcode with no ^A prints its line in the file's ^CF font. ^CF is
-# not written back, so the barcode takes that font as its own, as a text field
-# does, and saving the label changes nothing that prints.
+# ^CF has no say in a bar code's line of text. A 203 dpi printer drew twelve
+# kinds the same to the dot under ^CF0,60, ^CF0,30,30, ^CFF,52,26 and
+# ^CFD,36,20 as under none, at the top of the label or inside the field; only
+# an ^A of its own changed one. So a bar code with no ^A goes on naming none:
+# given the ^CF's font, a save wrote an ^A that changed what printed.
 def _vf_open(src):
     opened = zpl_parser.parse_zpl(src)[0]
     return opened.elements[0], opened.to_zpl()
 
-_vf_cf, _vf_cf_zpl = _vf_open("^XA^CF0,30^FO10,10^BY2^BC,100^FD123^FS^XZ")
-check("an opened barcode with no ^A keeps the file's ^CF font when saved",
-      _vf_cf.font == ('0', 30, 30) and '^A0N,30,30\n^BC,100' in _vf_cf_zpl,
-      (_vf_cf.font, _vf_cf_zpl))
-_vf_cases = {
-    "no ^CF": "^XA^FO10,10^BY2^BC,100^FD123^FS^XZ",
-    "no value line": "^XA^CF0,30^FO10,10^BY2^BCN,100,N^FD123^FS^XZ",
-    "a matrix code": "^XA^CF0,30^FO10,10^BQN,2,4^FDQA,hello^FS^XZ",
-}
-_vf_left = {name: _vf_open(src)[0].font for name, src in _vf_cases.items()}
+for _vf_name, _vf_field in (('Code 128', '^BC,100^FD123'),
+                            ('Code 39', '^B3N,N,100,Y^FD123'),
+                            ('EAN-13', '^BEN,100,Y^FD123456789012'),
+                            ('one with no line', '^BCN,100,N^FD123')):
+    _vf_none, _vf_none_zpl = _vf_open(f"^XA^FO10,10^BY2{_vf_field}^FS^XZ")
+    for _vf_cf in ('^CF0,30^FO10,10', '^CFF,52,26^FO10,10', '^FO10,10^CF0,60'):
+        _vf_el, _vf_zpl = _vf_open(f"^XA{_vf_cf}^BY2{_vf_field}^FS^XZ")
+        check(f"a ^CF gives a bar code no font, so a save adds no ^A: "
+              f"{_vf_name}, {_vf_cf}",
+              _vf_el.font is None and _vf_zpl == _vf_none_zpl
+              and '^A' not in _vf_zpl
+              and (_vf_el.width, _vf_el.height)
+              == (_vf_none.width, _vf_none.height), (_vf_el.font, _vf_zpl))
+        _vf_seen = [ZPLRenderer(500, 300).render(
+            f"^XA{lead}^BY2{_vf_field}^FS^XZ").tobytes()
+            for lead in ('^FO10,10', _vf_cf)]
+        check(f"and the preview draws it the same: {_vf_name}, {_vf_cf}",
+              _vf_seen[0] == _vf_seen[1])
 _vf_own, _ = _vf_open("^XA^CF0,30^FO10,10^AFN,26,13^BY2^BC,100^FD123^FS^XZ")
-check("...and is left alone with no ^CF, no value line, or no line to print, "
-      "while its own ^A wins over the ^CF",
-      all(font is None for font in _vf_left.values()) and _vf_own.font == ('F', 26, 13),
-      (_vf_left, _vf_own.font))
+_vf_bare, _ = _vf_open("^XA^CF0,30,30^FO10,10^A0N^BY2^BC,100^FD123^FS^XZ")
+check("its own ^A is kept, and one with no sizes takes them from the ^CF, as "
+      "printed", _vf_own.font == ('F', 26, 13) and _vf_bare.font == ('0', 30, 30),
+      (_vf_own.font, _vf_bare.font))
 
 # --- empty document ---------------------------------------------------------
 check("blank document refuses to save", Document().is_empty())
@@ -1368,9 +1383,10 @@ check("an image member's box scales and its bitmap re-dithers at the new size",
       and im._pil_image.size == (60, 60), (im.width, im.height))
 
 d, t, f = text_and_frame()
-t.typeset = 30; box = geometry.selection_bounds([t, f])
+t.typeset = t.baseline(); box = geometry.selection_bounds([t, f]); was = t.typeset
 geometry.resize_by_handle(d, d.resize_target(), 'bm', 0, box[3])            # x2 down
-check("a ^FT baseline offset scales down the label", t.typeset == 60, t.typeset)
+check("a ^FT baseline offset scales down the label",
+      t.typeset == t.baseline() and abs(t.typeset - 2 * was) <= 1, (was, t.typeset))
 
 d, a, b, c, e, (outer, inner) = nest()
 d.select(a); was = box_of(c)
@@ -1999,9 +2015,13 @@ lines = textraster.wrap("Stainless Steel Hex Head Bolt 10mm", FONT, 40, 40, bloc
 measure, _f = textraster.measurer(FONT, 40, 40)
 check("every wrapped line fits the block",
       lines and all(measure(l) <= block.width for l in lines), lines)
-check("wrapping stops at max_lines",
+_over = FieldBlock(182, 2, 1, 'L', 0)
+check("lines past max_lines print over the last one, as the manual has it",
       len(textraster.wrap("one two three four five six seven eight",
-                          FONT, 40, 40, FieldBlock(182, 2, 1, 'L', 0))) == 2)
+                          FONT, 40, 40, _over)) > 3
+      and [_over.row_top(40, row) for row in range(4)] == [0, 41, 41, 41]
+      and textraster.block_size("one two three four five six seven eight",
+                                FONT, 40, 40, _over) == (182, 82))
 check(r"\& forces a line break",
       textraster.wrap(r"top\&bottom", FONT, 40, 40, block) == ['top', 'bottom'])
 check("a block with no font file still wraps",
@@ -2184,12 +2204,96 @@ check("mode A packs digit pairs, and the width follows",
 check("mode A is never wider than subset B",
       all(sum(code128.encode(v, 'A')) <= sum(code128.encode(v, 'N'))
           for v in ('123456789', 'ABC123', 'A1B2', '12', 'PART-12345678-X')))
-check("subset B is unchanged", code128.encode('12345', 'N') == code128.encode_b('12345'))
 
-checked = BarcodeElement(0, 0, 100, '12345678', 2, '', ('Y', 'N', 'Y'))
-check("the UCC check digit joins both the symbol and the text",
-      len(checked.encoded_value()) == 9
-      and checked.encoded_value()[:-1] == '12345678', checked.encoded_value())
+
+def _c128(data, mode='N', check_digit='N', module=2, font=None):
+    return BarcodeElement(0, 0, 100, data, module, '',
+                          ('Y', 'N', check_digit, mode), font=font)
+
+
+# Read back from a ZT410's own bars: every value of each symbol
+_c128_seen = json.loads(
+    (FIXTURES / 'code128_words.json').read_text(encoding='utf-8'))
+_c128_off = [(mode, digit, data, got, printed)
+             for mode, digit, data, printed in _c128_seen['symbols']
+             for got in [code128.symbol(data, mode, digit == 'Y')[0]]
+             if got != printed]
+check(f"{len(_c128_seen['symbols'])} Code 128 symbols carry what a printer put "
+      "in them, in every mode", not _c128_off, _c128_off[:3])
+check("a new line is written \\& in mode A, and in no other",
+      [code128.symbol('a\\&b', _m)[0] for _m in 'AN']
+      == [code128._automatic(list('a\r\nb')), [104, 65, 60, 6, 66]],
+      [code128.symbol('a\\&b', _m)[0] for _m in 'AN'])
+_c128_typed = '^BCN,60,Y,N,N,A\n^FDC:\\dir\\\\x\\&^FS'
+check("the escapes stay in the file as they were typed",
+      _c128_typed in zpl_parser.parse_zpl(
+          f'^XA^FO9,9^BY2{_c128_typed}^XZ')[0].to_zpl(),
+      zpl_parser.parse_zpl(f'^XA^FO9,9^BY2{_c128_typed}^XZ')[0].to_zpl())
+check("the bars are those values, their check character and the stop",
+      sum(_c128('>;>80012345').modules()) == 11 * 6 + 13
+      and _c128('>;>80012345').modules()[:12]
+      == code128._TABLE[105] + code128._TABLE[102],
+      _c128('>;>80012345').modules())
+
+_c128_lines = {
+    # mode, check digit, data: the line of text
+    ('N', 'N', '>;382436>6CODE128>752375152'): '382436CODE128TEST',
+    ('N', 'N', '>935473637171824'): 'CODE128',
+    ('N', 'N', '>;>80012345123451234512'): '001234512345123451',
+    ('N', 'N', 'A>0B>=C>1D>8E'): 'A>B~CDE',
+    ('N', 'N', '>;12A345'): '1234',
+    ('N', 'N', 'a~b^c'): 'abc',
+    ('N', 'N', 'a>=b><c'): 'a~b^c',
+    ('N', 'N', 'C:\\dir'): 'C:\\dir',
+    ('A', 'N', 'a~b^c'): 'a~b^c',
+    ('A', 'N', 'C:\\dir'): 'C:dir',
+    ('A', 'N', 'C:\\\\dir'): 'C:\\dir',
+    ('A', 'N', 'a\\&b'): 'ab',
+    ('D', 'N', '(10)a~b^\\c'): '(10)a~b^\\c',
+    ('N', 'Y', '>;1234567'): '12345670',
+    ('N', 'Y', '>;123456'): '123456',
+    ('N', 'Y', 'A1234'): 'A1234',
+    ('N', 'Y', '12345678'): '12345678',
+    ('A', 'N', 'AB>8CD1234'): 'AB>8CD1234',
+    ('A', 'Y', '1234567'): '1234567',
+    ('U', 'N', '0012345123451234512'): '00123451234512345120',
+    ('U', 'N', '12A4'): '1243',
+    ('U', 'N', '(00) 1'): '(00) 17',
+    ('U', 'N', '12345678901234567890123'): '123456789012345678901230',
+    ('D', 'N', '(00)10084423 7449200940'): '(00)10084423 7449200941',
+    ('D', 'N', '(01)12345678901230(10)AB12'): '(01)12345678901231(10)AB12',
+    ('D', 'N', '(10)AB>8(21)C 1'): '(10)AB(21)C 1',
+    ('D', 'N', '(10)AB\x1d(21)C'): '(10)AB(21)C',
+    ('D', 'N', '(02)12A45678901230'): '(02)1245678901230',
+    ('D', 'N', 'AB>;CD'): 'AB',
+    ('D', 'N', 'A\rB'): 'A B'}
+_c128_off = {key: _c128(key[2], key[0], key[1]).text_line()
+             for key, line in _c128_lines.items()
+             if _c128(key[2], key[0], key[1]).text_line() != line}
+check("and the line of text says what the printer's says", not _c128_off,
+      _c128_off)
+check("a check digit goes in the bars only to complete a subset C",
+      sum(_c128('1234567', 'N', 'Y').modules())
+      == sum(_c128('1234567').modules())
+      and sum(_c128('>;1234567', 'N', 'Y').modules())
+      == sum(_c128('>;1234567').modules()) + 11)
+
+_c128_off = []
+for _module, _data, _bars, _size in _c128_seen['lines']:
+    for _font in (None, ('0', 30, 30)):
+        _el = _c128(_data, 'D', module=_module, font=_font)
+        if (_el.width, _el.text_font(), _el.text_from_left()) != (
+                _bars, ('0', _size, _size), False):
+            _c128_off.append((_data, _module, _el.width, _el.text_font(),
+                              (_bars, _size)))
+check("a UCC/EAN line is centred in font 0 at the size a printer fills the "
+      "bars with, whatever its ^A", not _c128_off, _c128_off[:3])
+check("and an ^A it came with is written back",
+      '^A0N,30,30\n' in _c128('(10)AB', 'D', font=('0', 30, 30)).to_zpl(),
+      _c128('(10)AB', 'D', font=('0', 30, 30)).to_zpl())
+check("no value is a symbol too, in every mode",
+      [(_c128('', mode).width > 0, _c128('', mode).text_font()[1] > 0)
+       for mode in 'NUAD'] == [(True, True)] * 4)
 
 for code in ('R', 'B'):
     turned = BarcodeElement(0, 0, 100, '12345678', 2, code)
@@ -2286,9 +2390,10 @@ check("and a height exactly when its size is not its grid alone",
           and zpl_symbology.HEIGHT_UNIT[name] is None],
       [(n, f['height']) for n, f in BARCODE_FEATURES.items()
        if f['height'] is None])
-check("a symbology offers an orientation row exactly when its command has an o",
-      [name for name, feat in BARCODE_FEATURES.items() if feat['orientation']]
-      == [name for name in BARCODE_FEATURES if zpl_symbology.varies(name, 'o')],
+check("a symbology offers an orientation row exactly when its command has an o "
+      "- but for ^BQ, whose o turns nothing",
+      [n for n, f in BARCODE_FEATURES.items()
+       if f['orientation'] != zpl_symbology.varies(n, 'o')] == ['qr'],
       [n for n, f in BARCODE_FEATURES.items()
        if f['orientation'] != zpl_symbology.varies(n, 'o')])
 check("and only MaxiCode offers the GS, RS and EOT buttons",
@@ -2350,11 +2455,11 @@ check("its own Mod-10 check digit is added before the even-length padding",
 # UPC/EAN Extension: a 2-digit or 5-digit add-on, no check digit at all.
 ext2 = BarcodeElement(0, 0, 60, '05', symbology='upcean_extension')
 check("two digits stay a two-digit extension",
-      ext2.encoded_value() == '05' and sum(ext2.modules()) == 21,
+      ext2.encoded_value() == '05' and sum(ext2.modules()) == 20,
       (ext2.encoded_value(), sum(ext2.modules())))
 ext5 = BarcodeElement(0, 0, 60, '12345', symbology='upcean_extension')
 check("five digits are a five-digit extension",
-      ext5.encoded_value() == '12345' and sum(ext5.modules()) == 48,
+      ext5.encoded_value() == '12345' and sum(ext5.modules()) == 47,
       (ext5.encoded_value(), sum(ext5.modules())))
 check("the extension's own default prints its line above the bars, not below",
       BarcodeElement(0, 0, 60, '05', symbology='upcean_extension').text_above,
@@ -2426,12 +2531,59 @@ for full, short in (('1230000045', '123453'), ('4210000526', '425261'),
                     ('0000000015', '000150'), ('0210000005', '020051')):
     check(f"UPC-E shortens {full} to {short}",
           zpl_upce.compress(full) == short, zpl_upce.compress(full))
+    check(f"and {short} stands for {full}", zpl_upce.expand(short) == full,
+          zpl_upce.expand(short))
 _bad = BarcodeElement(0, 0, 60, '0425000026', symbology='upce')
 check("a number UPC-E cannot shorten draws nothing and says why",
       _bad.symbol() == ('linear', []) and 'UPC-E' in (_bad.symbol_error or '')
       and geometry.barcode_layout(_bad)['rects'] == [], _bad.symbol_error)
 check("and it still has a footprint, so it can be selected and corrected",
       _bad.width > 0 and _bad.height > 0, (_bad.width, _bad.height))
+
+# Field data of any length, as a printer reads it. One digit more than the
+# symbol has room for is its check digit, so the 12 digits under a UPC-A and
+# the 13 under an EAN-13 are the same symbol as the first 11 and 12 of them;
+# UPC-E is taken in its short form too.
+from zplcore import databar as _upc_databar
+_upc_commands = {'^BU': 'upca', '^BE': 'ean13', '^B8': 'ean8', '^B9': 'upce'}
+_upc_bars = {'upca': lambda value: ean13.bars(value.rjust(13, '0')),
+             'ean13': ean13.bars, 'ean8': zpl_ean8.bars, 'upce': zpl_upce.bars}
+_upc_seen = json.loads(
+    (FIXTURES / 'upc_words.json').read_text(encoding='utf-8'))['symbols']
+_upc_off, _upc_refused = [], 0
+for _command, _data, _held in _upc_seen:
+    _kind = _upc_commands.get(_command) or _upc_databar.kind(_command[4:])
+    if _command in _upc_commands:
+        _el = BarcodeElement(0, 0, 60, _data, symbology=_kind,
+                             options=('Y', 'N', 'Y'))
+    else:
+        _el = BarcodeElement(0, 0, 60, _data, symbology='databar',
+                             params={'databar_type': _command[4:]})
+    _, _bars = _el.symbol()
+    if _command == '^B9' and not _bars:
+        # A number UPC-E can't shorten, which a printer draws another's for
+        _upc_refused += 'can shorten' in _el.symbol_error
+        continue
+    if (_bars != (_upc_bars[_kind](_held) if _held else [])
+            or _command in _upc_commands and _el.text_line() != _held):
+        _upc_off.append((_command, _data, _held, _el.text_line()))
+check(f"{len(_upc_seen)} UPCs and EANs hold the digits a printer's did, "
+      "whatever the length of their data", not _upc_off, _upc_off[:4])
+check("but for the numbers UPC-E can't shorten", 0 < _upc_refused < 40,
+      _upc_refused)
+check("a UPC-A or an EAN given its own check digit is the symbol without it",
+      [BarcodeElement(0, 0, 60, whole, symbology=name).modules()
+       == BarcodeElement(0, 0, 60, whole[:-1], symbology=name).modules()
+       for name, whole in (('upca', '036000291452'), ('ean13', '9780201379624'),
+                           ('ean8', '96385074'))] == [True] * 3)
+check("a UPC-E is taken shortened, with its number system and its check digit",
+      [BarcodeElement(0, 0, 60, data, symbology='upce').text_line()
+       for data in ('425261', '0425261', '1425261', '9425261', '04252614')]
+      == ['04252614', '04252614', '14252614', '04252614', '04252614'])
+check("a UPC/EAN extension takes the first five digits, and two or five of them",
+      [upcext.normalize(data) for data in
+       ('1', '12', '123', '1234567', '1A', 'A1', '12A')]
+      == ['01', '12', '00123', '12345', '10', '01', '00120'])
 
 # Printed: the bars of each symbol tests/test_decode.py has to read back
 # through a decoder that reports UPC and Codabar differently from one build to
@@ -2463,13 +2615,11 @@ for label, _sym, _value, _params, _printed in (
     check(f"printed: {label} {_value}'s bars are the printer's, module for "
           f"module", _bars == _printed, _bars)
 # The five linear ones also printed at their own ^FO to the dot and as tall as
-# their command asked, at ^BY3 and a height of 100. The ^BR pair did not: the
-# printer indents the linear symbol 7 modules past the ^FO, draws its bars 74
-# modules tall whatever the height says (222 dots at a magnification of 3, 148
-# at 2), prints no interpretation line, and with a composite half in the data
-# draws it - 99 modules wide, starting 4 modules past the ^FO - over a
-# separator, pushing the linear symbol 12 modules down. This app honours the
-# ^FO and the height and draws the line; FUNCTIONAL_SPEC.md section 18 says so.
+# their command asked, at ^BY3 and a height of 100. The ^BR pair are placed and
+# sized by rules of their own (below), and with a composite half in the data
+# the printer draws that too - 99 modules wide, starting 4 modules past the
+# ^FO - over a separator, pushing the linear symbol 12 modules down, which this
+# app does not; FUNCTIONAL_SPEC.md section 18 says so.
 
 # Code 93's two check characters are not optional the way Code 39's is: ^BA's
 # own e says whether the line shows them, not whether the symbol carries them.
@@ -2484,6 +2634,30 @@ check("the symbol carries them either way, and only the line changes",
       and _c93.encoded_value() == 'TEST93'
       and _c93_shown.encoded_value() == 'TEST93+6',
       (_c93.encoded_value(), _c93_shown.encoded_value()))
+
+# Read back from a ZT410: a character Code 93 has not got is left out, and the
+# line writes a shift and the character after it as the one they stand for.
+_c93_lines = {
+    ("A!B", 'N'): 'AB', ('*ab{', 'Y'): 'ABV-',
+    ("'AX'EX'FX'JX'KX'OX'PX'SX", 'N'): '\u25a0[X\u25a0_X;X?X[X_X{X~X',
+    ("'TX'UX'VX'WX'YX'1X", 'N'): '\u25a0 X\u25a0@X@X`X\u25a0 X\u25a0 X',
+    ('(AX(MX(YX(ZX(1X', 'N'): '!X-X9X:X X',
+    ('&AX&ZX&1', 'N'): '\u25a0AX\u25a0ZX\u25a01', (')AX)ZX)1', 'N'): 'aXzX1',
+    # a check character that is a shift
+    ('AO', 'Y'): 'AO~S', ('AQ', 'Y'): 'AQyY', ('AT', 'Y'): 'AT2&'}
+_c93_off = {key: got for key, line in _c93_lines.items()
+            for got in [BarcodeElement(0, 0, 60, key[0], symbology='code93',
+                                       options=('Y', 'N', key[1])).text_line()]
+            if got != f'\u25a1{line}\u25a1'}
+check("Code 93's line shows what its shifts stand for, as a printer's does",
+      not _c93_off, _c93_off)
+check("and its bars leave out a character it has not got",
+      zpl_code93.encode('A!b*') == zpl_code93.encode('AB')
+      and zpl_code93.encode('A B') != zpl_code93.encode('AB'))
+check("an MSI with no digits in it has no line of text",
+      [BarcodeElement(0, 0, 60, '-', symbology='msi',
+                      params={'msi_check': c, 'msi_show_check': 'N'}).text_line()
+       for c in 'ABCD'] == [''] * 4)
 
 # Code 11 is the one command whose e reads backwards: Y is one check
 # character and N - the default - is two.
@@ -2526,7 +2700,7 @@ check("the symbol carries the check digit either way; the line may not",
 check("Plessey's check is eight bits, shown as two hex digits when asked",
       len(zpl_plessey.check_bits('1234')) == 8
       and BarcodeElement(0, 0, 60, '1234', symbology='plessey',
-                         options=('Y', 'N', 'Y')).encoded_value() == '12340B',
+                         options=('Y', 'N', 'Y')).encoded_value() == '12340D',
       BarcodeElement(0, 0, 60, '1234', symbology='plessey',
                      options=('Y', 'N', 'Y')).encoded_value())
 
@@ -2595,6 +2769,17 @@ check("its check digit brings the digit sum to a multiple of ten",
       zpl_postal.normalize('12345') == '123455'
       and sum(int(c) for c in zpl_postal.normalize('12345')) % 10 == 0,
       zpl_postal.normalize('12345'))
+# As a ZT410 did it, for each length up to 15: a digit more than a ZIP code has
+# is a check digit already there, so it is left out of the new one's sum and of
+# the line, though not of the bars.
+check("a POSTNET or PLANET given its own check digit works another out without it",
+      [(zpl_postal.normalize('987654321098765'[:n], kind)[-1],
+        len(zpl_postal.printed('987654321098765'[:n], kind)))
+       for kind in ('postnet', 'planet') for n in (5, 6, 9, 10, 11, 12, 13)]
+      == [('5', 5), ('5', 5), ('5', 9), ('5', 9), ('6', 11), ('6', 11),
+          ('1', 13)] * 2,
+      [zpl_postal.normalize('987654321098765'[:n])
+       for n in (5, 6, 9, 10, 11, 12, 13)])
 check("two of every digit's five bars are full height",
       all(sum(1 for top, _b in _post.symbol()[1][1 + n * 5:6 + n * 5] if top == 0.0) == 2
           for n in range(6)))
@@ -2622,11 +2807,11 @@ check("^BZ's reserved type draws nothing rather than a Postnet it never asked fo
       and geometry.barcode_layout(_reserved)['rects'] == [],
       _reserved.symbol_error)
 
-check("a postal barcode's bars are one module wide at a one-to-one pitch",
+check("a postal barcode's bars are one module wide, two and a half apart",
       all(r[2] == 3 for r in geometry.barcode_layout(_post)['rects'])
-      and [r[0] for r in geometry.barcode_layout(_post)['rects'][:3]] == [0, 6, 12])
-check("and its footprint is the bars and the gaps between them",
-      _post.width == (2 * 32 - 1) * 3, _post.width)
+      and [r[0] for r in geometry.barcode_layout(_post)['rects'][:3]] == [0, 7, 14])
+check("and its footprint is the bars and the gap after each, the last too",
+      _post.width == 32 * 7, _post.width)
 check("the postal codes print no interpretation line unless asked",
       not _post.show_text and not _planet.show_text
       and BarcodeElement(0, 0, 40, '1', symbology='postal',
@@ -2687,13 +2872,66 @@ except ValueError:
 check("and data that will not fit a forced size is refused, not truncated",
       _too_small, "the manual: 'no symbol is printed'")
 
+# What a printer put in the symbol for a message, codeword for codeword
+# (tests/fixtures/datamatrix_words.json): which of the codings that carry it
+# decides the symbol's size, and every module follows.
+import json as _dm_json
+_dm_words = _dm_json.loads((Path(__file__).parent / 'fixtures'
+                            / 'datamatrix_words.json').read_text())
+_dm_off, _dm_tried = {}, 0
+for _asked, _symbols in _dm_words.items():
+    if _asked == 'what':
+        continue
+    _shape = ({'rectangular': True} if _asked == 'rectangular' else
+              {'rows': int(_asked), 'columns': int(_asked)}
+              if _asked.isdigit() else {})
+    for _text, _words in _symbols.items():
+        _dm_tried += 1
+        _words = list(bytes.fromhex(_words))
+        _size = zpl_dm.choose_size(len(_words), **_shape)
+        _printed = zpl_dm._framed(zpl_dm._place(
+            _size[0] - 2 * _size[2], _size[1] - 2 * _size[3],
+            zpl_dm._interleave(_words, _size)), _size)
+        try:
+            _drawn = zpl_dm.encode(
+                _text, escape='_' if _asked == '_' else '', **_shape)
+        except ValueError as _exc:
+            _drawn = str(_exc)
+        if _drawn != _printed:
+            _dm_off[_text] = _asked
+check(f"a Data Matrix is the symbol a printer drew for its data ({_dm_tried})",
+      not _dm_off, dict(list(_dm_off.items())[:8]))
+for _text, _why in (('a\u20acb', "a character no byte holds"),
+                    ('\u65e5\u672c', "nor two of them")):
+    try:
+        _said = zpl_dm.encode(_text)
+    except ValueError as _exc:
+        _said = str(_exc)
+    check(f"{_why} is refused by name",
+          _said == f"Data Matrix has no way to carry {_text.strip('ab')[0]!r}",
+          _said)
+_mixed = ['\u00e9' * 5 + '_1' + '\u00e9' * 5, '_1' + '\u00e9' * 8,
+          'a' + '>' * 30, '_1_1_1', 'a>' * 20 + '*' * 20, '']
+check("and an FNC1 among accents, or a long run of X12's own, ends",
+      all(zpl_dm.encode(_text) for _text in _mixed))
+
 check("the encodation is whichever scheme is shortest for this data",
       len(zpl_dm.encode('ZEBRA TECHNOLOGIES CORPORATION'))
       < len(zpl_dm.encode('Zebra Technologies Corporation!')),
       "upper case packs three characters into two codewords; mixed case does not")
 
-# ^BX's escapes, which the manual introduces with an underscore on current
-# firmware and a tilde before it.
+# ^BX's escapes. The manual's default is an underscore, or a tilde before
+# that, but a printer put _1ABC in the symbol as it stood unless the command
+# named the _, and a save left it out of the one that did.
+for _named, _wrote, _same in (('', '^BXN,4,200\n', '_1ABC'),
+                              (',,,,_', '^BXN,4,200,0,0,6,_\n', None),
+                              (',,,,!', '^BXN,4,200,0,0,6,!\n', '_1ABC')):
+    _el = zpl_parser.parse_zpl(
+        f"^XA^FO10,10^BXN,4,200{_named}^FD_1ABC^FS^XZ")[0].elements[0]
+    check(f"^BXN,4,200{_named} takes _1 for "
+          + ("two characters" if _same else "an FNC1") + ", and is saved so",
+          (_el._grid() == zpl_dm.encode('_1ABC', escape='')) == bool(_same)
+          and _wrote in _el.to_zpl(), _el.to_zpl())
 check("_d065 is the character with that decimal value, and __ a literal one",
       zpl_dm.encode('AB_d065CD', escape='_') == zpl_dm.encode('ABACD', escape='')
       and zpl_dm.encode('AB__CD', escape='_') == zpl_dm.encode('AB_CD', escape=''))
@@ -2721,7 +2959,7 @@ check("^BX round-trips its shape and quality",
       (_dm_back.aspect, _dm_back.quality_dm, _dm_back.module_width) == (2, 200, 6),
       (_dm_back.aspect, _dm_back.quality_dm, _dm_back.module_width))
 check("a Data Matrix has no interpretation line either",
-      not _dm.show_text and geometry.barcode_layout(_dm)['text'] is None)
+      not _dm.show_text and geometry.barcode_layout(_dm)['texts'] == [])
 check("^BX is no longer a command a save would drop",
       workflow.unsupported_commands("^XA^FO0,0^BXN,8,200^FDHI^FS^XZ") == [])
 
@@ -2923,8 +3161,13 @@ _MODE33_PRINTED = [900, 387, 423, 146, 843, 119, 900, 838]
 check("^BF pads as a printer does - its mode 33 'Mode 33' module for module",
       zpl_micropdf417.encode('Mode 33', 33)
       == zpl_micropdf417._rows(_MODE33_PRINTED, 33)
-      and zpl_micropdf417.PADDING
+      and zpl_micropdf417.PADDING[:8]
       == (900, 838, 779, 867, 865, 898, 868, 839))
+_long_pad = zpl_micropdf417.encode('AB', 32)
+check("three times over, and then a 900 more before it starts again",
+      _long_pad == zpl_micropdf417._rows(
+          [900, 1] + (([900, 838, 779, 867, 865, 898, 868, 839] * 3 + [900])
+                      * 5)[:124], 32))
 
 # And every mode, filled to capacity with letters: a digest of zint's 34
 # symbols, since 34 symbols of up to 44 rows are too many to spell out.
@@ -2945,6 +3188,99 @@ check("a message that opens with text latches into it: MicroPDF417 starts in "
       and zpl_micropdf417.data_codewords('12345678')[0] == 902,
       (zpl_micropdf417.data_codewords('AB'),
        zpl_micropdf417.data_codewords('12345678')))
+
+# --- how a printer compacts a message -----------------------------------------
+# Read back codeword by codeword from ^BF and ^B7 symbols a ZT410 drew into its
+# memory: what each of these came out as, less the padding.
+_ZT_MICRO = {
+    '1': [902, 11],
+    '1234567': [902, 13, 782, 767],
+    '12345678A': [900, 841, 63, 125, 187, 268, 29],
+    'A1234567890123': [900, 28, 32, 94, 156, 218, 270, 32, 119],
+    'A12345678901234B': [900, 29, 902, 171, 209, 269, 12, 434, 900, 59],
+    'aABCDa': [900, 810, 810, 811, 812, 813, 29],
+    'aABCDEa': [900, 810, 868, 1, 63, 147, 29],
+    'A!".A': [900, 29, 329, 629, 510],
+    'A!".;A': [900, 28, 760, 617, 29, 29],
+    'a,.-/b': [900, 810, 865, 407, 499, 897, 59],
+    'aABC DE': [900, 810, 868, 1, 86, 94],
+    'WXYZ wxyz 7890': [900, 683, 745, 807, 683, 745, 808, 218, 270],
+    'A-1234567890123-B': [900, 29, 508, 32, 94, 156, 218, 270, 32, 106, 841],
+    'A\x01': [900, 29, 913, 1],
+    'A\x01B': [901, 65, 1, 66],
+    'ABCD\x01E': [924, 109, 326, 368, 108, 21],
+    'ABCDE\x01': [900, 1, 63, 149, 913, 1],
+    'ABCDE\x01FGHI': [900, 1, 63, 149, 901, 1, 70, 71, 72, 73],
+    'ABCDE\x01FGHIJ': [900, 1, 63, 149, 913, 1, 156, 218, 299],
+    'ABCDE\x01\x02FGHIJ': [900, 1, 63, 149, 901, 1, 2, 900, 156, 218, 299],
+    '\x01ABCD': [901, 1, 65, 66, 67, 68],
+    '\x01ABCDE': [901, 1, 900, 1, 63, 149],
+    'ABC\x01\x02\x03': [924, 109, 326, 362, 629, 399],
+    '12\x0134': [902, 112, 901, 1, 51, 52],
+    'A\x0112345678901234\x02B': [901, 65, 1, 902, 171, 209, 269, 12, 434, 901,
+        2, 66],
+    'ABCDE\x011234567\x01ABCDE': [900, 1, 63, 149, 913, 1, 841, 63, 125, 187,
+        913, 1, 840, 32, 94],
+    'ABCDE\x0112345678\x01ABCDE': [900, 1, 63, 149, 913, 1, 902, 138, 628, 478,
+        901, 1, 900, 1, 63, 149],
+    '\x0112345\x01ABCDE': [901, 1, 902, 124, 745, 901, 1, 900, 1, 63, 149],
+}
+_ZT_PDF = {
+    '1': [841],
+    '1234567': [841, 63, 125, 187],
+    'A1234567890123': [28, 32, 94, 156, 218, 270, 32, 119],
+    'A!".A': [29, 329, 629, 510],
+    'WXYZ wxyz 7890': [683, 745, 807, 683, 745, 808, 218, 270],
+    'A\x01': [29, 913, 1],
+    'A\x01B': [901, 65, 1, 66],
+    'ABCDE\x01': [1, 63, 149, 913, 1],
+    'ABCDE\x01FGHI': [1, 63, 149, 901, 1, 70, 71, 72, 73],
+    '\x01ABCD': [901, 1, 65, 66, 67, 68],
+    'ABC\x01\x02\x03': [924, 109, 326, 362, 629, 399],
+    '12\x0134': [901, 49, 50, 1, 51, 52],
+    'A\x0112345678901234\x02B': [901, 65, 1, 902, 171, 209, 269, 12, 434, 901,
+        2, 66],
+    'ABCDE\x011234567\x01ABCDE': [1, 63, 149, 913, 1, 841, 63, 125, 187, 913,
+        1, 840, 32, 94],
+    'ABCDE\x0112345678\x01ABCDE': [1, 63, 149, 913, 1, 902, 138, 628, 478, 901,
+        1, 900, 1, 63, 149],
+    '\x0112345\x01ABCDE': [913, 1, 841, 63, 125, 913, 1, 840, 32, 94],
+    '1234': [841, 63, 149],
+    '12345678': [902, 138, 628, 478],
+    '123456789': [902, 1, 486, 885, 289],
+}
+_zt_wrong = {data: zpl_micropdf417.data_codewords(data)
+             for data, printed in _ZT_MICRO.items()
+             if zpl_micropdf417.data_codewords(data) != printed}
+check("printed: ^BF compacts a message as a printer does - five capitals or "
+      "four of punctuation latch, fourteen digits are numeric, and short text "
+      "goes in with the bytes it meets", not _zt_wrong, _zt_wrong)
+_zt_wrong = {data: zpl_pdf417.compact(data)
+             for data, printed in _ZT_PDF.items()
+             if zpl_pdf417.compact(data) != printed}
+check("printed: and so does ^B7, but for starting in text, where fewer than "
+      "eight digits stay", not _zt_wrong, _zt_wrong)
+
+# Text that does not fit the size asked for goes in bytes alone if it fits so
+_BYTES_PRINTED = [924, 109, 226, 867, 437, 815, 167, 832, 536, 38, 793]
+check("printed: letters and digits by turns, too long for their size as text, "
+      "go in as bytes",
+      zpl_micropdf417.encode('A1b2C3d4E5A1', 23)
+      == zpl_micropdf417._rows(_BYTES_PRINTED + [900], 23)
+      and zpl_pdf417.byte_codewords('A1b2C3d4E5A1') == _BYTES_PRINTED)
+check("and in a ^B7 given both its columns and its rows",
+      len(zpl_pdf417.encode('A1b2C3d4E5F6', 2, 7)) == 7
+      and [len(zpl_pdf417.encode('A1b2C3d4E5F6', c, r))
+           for c, r in ((2, 0), (0, 6))] == [8, 6])
+for _encode in (lambda: zpl_micropdf417.encode('A1b2C3d4E5F6g7H8', 23),
+                lambda: zpl_pdf417.encode('A1b2C3d4E5F6g7', 2, 7)):
+    try:
+        _encode()
+        _refused = False
+    except ValueError:
+        _refused = True
+    check("printed: nothing is drawn when the bytes do not fit either",
+          _refused)
 
 # The manual's own example: ^BY6^BFN,8,3. Its drawing has modules 6 dots
 # wide and rows 8 tall, so h is each row's height in dots, not a multiple of
@@ -2970,15 +3306,16 @@ check("^BF writes itself back with the ^BY it is drawn at",
       in _bf.to_zpl(), _bf.to_zpl().replace('\n', ' '))
 
 for _source, _height, _why in (
-        ("^BY2,3,30^BF", 30, "^BY's height, when ^BF leaves its own out"),
-        ("^BF", 10, "10, the manual's figure when there is no ^BY either"),
-        ("^BFN,,5", 10, "and the same with its mode given")):
+        ("^BY2,3,30^BF", 2, "^BY's height over its eleven rows, rounded down"),
+        ("^BY2,3,65^BF", 5, "and so at any height"),
+        ("^BY2,3,65^BFN,,33", 16, "over the four rows of another mode"),
+        ("^BF", 1, "a dot when there is no ^BY either: 10 will not go round")):
     _read = zpl_parser.parse_zpl(
         f"^XA^PW812^LL1218^FO10,10{_source}^FDHELLO^FS^XZ")[0].elements[0]
     check(f"an omitted ^BF height is {_why}",
           _read.bar_height == _height, _read.bar_height)
 check("and an omitted mode is 0, left off when written back",
-      "^BF,30\n" in zpl_parser.parse_zpl(
+      "^BF,2\n" in zpl_parser.parse_zpl(
           "^XA^PW812^LL1218^FO10,10^BY2,3,30^BF^FDHELLO^FS^XZ"
       )[0].elements[0].to_zpl())
 
@@ -3064,6 +3401,46 @@ check("a PDF417 of 925 to 928 codewords is shaped inside the limit, as 22 by "
       all(c * r <= 928 for c, r in (zpl_pdf417._shape(n, 0, 0)
                                     for n in range(925, 929))),
       [zpl_pdf417._shape(n, 0, 0) for n in range(925, 929)])
+
+# Printed: the columns and rows a ^B7 is given when it names neither, as the
+# first and the last count of codewords at each number of columns, read off a
+# ZT410 at every count to 140 and every few from there on
+_SHAPES_PRINTED = {
+    1: (4, 20), 2: (21, 42), 3: (43, 72), 4: (73, 105), 5: (106, 145),
+    6: (147, 189), 7: (191, 239), 8: (241, 297), 9: (299, 358),
+    10: (363, 428), 11: (433, 503), 12: (508, 583), 13: (588, 668),
+    14: (673, 753), 15: (758, 853), 16: (858, 928)}
+_shapes = {columns: [zpl_pdf417._shape(count, 0, 0) for count in ends]
+           for columns, ends in _SHAPES_PRINTED.items()}
+check("printed: a PDF417 left to choose is the nearest it can be to twice as "
+      "wide as it is tall",
+      all(_shapes[columns] == [(columns, -(-count // columns))
+                               for count in ends]
+          for columns, ends in _SHAPES_PRINTED.items()), _shapes)
+check("printed: and a truncated one goes by its own narrower width",
+      [zpl_pdf417._shape(n, 0, 0, True) for n in (8, 19, 24, 41, 43, 63, 73)]
+      == [(1, 8), (2, 10), (2, 12), (3, 14), (3, 15), (4, 16), (4, 19)])
+_b7_plain = zpl_parser.parse_zpl(
+    f"^XA^FO10,10^BY1,3,10^B7N,2^FD{'ABCDEFGHIJKLMNOPQRSTUVWXYZ' * 4}^FS^XZ"
+    )[0].elements[0]
+check("printed: 104 letters are 3 columns by 19 rows, 120 x 38 dots",
+      (_b7_plain.width, _b7_plain.height) == (120, 38),
+      (_b7_plain.width, _b7_plain.height))
+# Printed: a size left to ^BY's height is that height divided, rounded down
+for _source, _sizes in (
+        ('^BY1,3,{}^B7N,,0,2^FDABCDEFGHIJ', {1: 4, 6: 4, 14: 12, 30: 28,
+                                             46: 44, 55: 52}),
+        ('^BY1,3,{}^BFN,,0^FDAB', {10: 11, 20: 11, 24: 22, 34: 33, 65: 55}),
+        ('^BY2,3,{}^BXN,,200^FDAB', {4: 10, 19: 10, 26: 20, 35: 30, 55: 50})):
+    _drawn = {h: zpl_parser.parse_zpl(
+        f"^XA^FO10,10{_source.format(h)}^FS^XZ")[0].elements[0].height
+        for h in _sizes}
+    check(f"printed: {_source[9:12]} with no size of its own rounds ^BY's "
+          "height down over its rows", _drawn == _sizes, _drawn)
+    _drawn = {h: ImageOps.invert(ZPLRenderer(400, 300).render(
+        f"^XA^PW400^LL300^FO10,10{_source.format(h)}^FS^XZ").convert('L')
+        ).getbbox()[3] - 10 for h in _sizes}
+    check("and the preview draws it that size", _drawn == _sizes, _drawn)
 
 # The manual's own example, p.192: the paragraph seven times over is too
 # much for one 9 by 83 symbol, and prints as three.
@@ -3218,26 +3595,124 @@ for _bad in ("12345", "ABCDEF,SERIAL"):
     except ValueError:
         _refused = True
     check(f"{_bad!r} is refused: the ECI is six digits", _refused)
-check("the MicroPDF417 is sized for its data in byte compaction, which gives "
-      "the manual's example the twelve rows it printed in",
-      zpl_tlc39.micro_mode('ABCd12345678901234*5551212*88899') == 26
-      and zpl_micropdf417.size(26)[:2] == (4, 12)
-      and zpl_micropdf417.byte_codewords('AB')[0] == 901,
-      zpl_tlc39.micro_mode('ABCd12345678901234*5551212*88899'))
+check("printed: what is not a letter or a digit is left out, and a comma at "
+      "the end",
+      [zpl_tlc39.split('123456,' + rest)[1]
+       for rest in ('AB-12 c', 'AB,', ',,', 'AB,,CD', 'A.b,(1)/2', '', '\u00e9A')]
+      == ['AB12c', 'AB', '*', 'AB**CD', 'Ab*12', '', 'A'])
+for _bad, _why in (('A' * 26, '25'), (','.join(['A' * 25] * 6), '150')):
+    try:
+        zpl_tlc39.split('123456,' + _bad)
+        _refused = ''
+    except ValueError as exc:
+        _refused = str(exc)
+    check(f"printed: more than {_why} characters draws nothing",
+          _why in _refused, _refused)
+check("up to 25 between commas, and 150 in all, is taken",
+      len(zpl_tlc39.split('123456,' + ','.join(['A' * 25] * 5 + ['A' * 20])
+                          )[1]) == 150)
+
+# How many rows of MicroPDF417 a printer leaves room for goes by the number of
+# characters: the last length at each size, read from every length there is
+_ROWS_ALONE = {1: 6, 22: 6, 23: 8, 25: 8}
+_ROWS_MORE = {13: 6, 14: 8, 20: 8, 21: 10, 27: 10, 28: 12, 34: 12, 35: 15,
+              45: 15, 46: 20, 63: 20, 64: 26, 85: 26, 86: 32, 106: 32,
+              107: 38, 128: 38, 129: 44, 150: 44}
+_rows_laid = lambda rest: zpl_micropdf417.size(
+    zpl_tlc39.laid_out_mode(rest))[1]
+check("printed: a serial number alone has six rows up to 22 characters and "
+      "eight past it",
+      {n: _rows_laid('A' * n) for n in _ROWS_ALONE} == _ROWS_ALONE
+      and _rows_laid('') == 6,
+      {n: _rows_laid('A' * n) for n in _ROWS_ALONE})
+check("printed: with more after it, as many as it needs in bytes alone",
+      {n: _rows_laid(('A' * 4 + '*') * 30 + 'A' * 150
+                     if n > 150 else (('A' * 4 + '*') * 30)[:n - 1] + 'A')
+       for n in _ROWS_MORE} == _ROWS_MORE,
+      {n: _rows_laid((('A' * 4 + '*') * 30)[:n - 1] + 'A')
+       for n in _ROWS_MORE})
+# What does not fit the rows left for it: text first, then bytes with no
+# linkage flag, then the same a size up, then none at all
+_alternate = 'A1b2C3d4E5F6g7H8i9J0k1L2m3'
+_UP = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+_micro_of = lambda rest: (len(zpl_tlc39.micro_symbol(rest)[0]),
+                          zpl_tlc39.micro_symbol(rest)[1])
+check("printed: a serial number too long for its rows is drawn a size up, in "
+      "the room of the smaller",
+      [_micro_of(rest) for rest in
+       (_UP[:20], _UP[:21], _UP[:23], _alternate[:13], _alternate[:14],
+        _alternate[:20], _alternate[:23])]
+      == [(6, 6), (8, 6), (8, 8), (6, 6), (8, 6), (8, 6), (10, 8)],
+      [_micro_of(rest) for rest in (_UP[:20], _UP[:21], _UP[:23])])
+check("printed: as text with the linkage flag if that fits, and as bytes "
+      "without it if not",
+      zpl_tlc39.micro_symbol(_alternate[:10])[0]
+      == zpl_micropdf417._rows([918] + zpl_micropdf417.data_codewords(
+          _alternate[:10]), 23)
+      and zpl_tlc39.micro_symbol(_alternate[:11])[0]
+      == zpl_micropdf417._rows(zpl_pdf417.byte_codewords(_alternate[:11])
+                               + [900], 23)
+      and zpl_tlc39.micro_symbol('')[0]
+      == zpl_micropdf417._rows(list(zpl_micropdf417.PADDING[:12]), 23))
+_bt_none = BarcodeElement(0, 0, 40, '123456,' + _alternate[:21],
+                          symbology='tlc39', module_width=2)
+check("a printer leaves the MicroPDF417 off what does not fit a size up "
+      "either, and the element says so",
+      _bt_none.symbol() == ('dots', [])
+      and 'does not fit' in _bt_none.symbol_error, _bt_none.symbol_error)
 # Read back from the new_commands label: the linkage flag, then the data in
 # text, numeric and text compaction, then a printer's padding
 _TLC_PRINTED = [918, 900, 1, 87, 119, 902, 171, 209, 269, 12, 434, 900, 892,
                 845, 155, 32, 32, 668, 248, 279, 900, 838, 779, 867, 865, 898,
                 868, 839, 900, 838]
-check("but written as a printer wrote it: the linkage flag, then the shortest "
-      "compaction, module for module",
+check("printed: the linkage flag, then the message as ^BF compacts it, module "
+      "for module",
       zpl_micropdf417.encode('ABCd12345678901234*5551212*88899', 26,
                              linked=True)
       == zpl_micropdf417._rows(_TLC_PRINTED, 26))
-check("and the smallest four-column size that holds it is chosen",
-      zpl_tlc39.micro_mode('A1') == 33
-      and zpl_tlc39.micro_mode('A' * 12) == 23,
-      (zpl_tlc39.micro_mode('A1'), zpl_tlc39.micro_mode('A' * 12)))
+check("in the twelve rows the manual's example printed in",
+      _micro_of('ABCd12345678901234*5551212*88899') == (12, 12))
+
+# Drawn by a ZT410 with these escapes and without them, dot for dot the same;
+# the manual gives the first two, for ^B7 and for ^BF
+check("a backslash starts an escape in a PDF417's data: \\& a new line, two "
+      "of them one, and dropped before anything else or at the end",
+      [zpl_pdf417.unescape(d) for d in
+       ('ab\\&cd', 'ab\\\\cd', 'ab\\cd', 'ab\\', 'ab\\\\&c', '\\&\\&', 'plain')]
+      == ['ab\r\ncd', 'ab\\cd', 'abcd', 'ab', 'ab\\&c', '\r\n\r\n', 'plain'],
+      [zpl_pdf417.unescape(d) for d in ('ab\\&cd', 'ab\\\\cd', 'ab\\cd', 'ab\\')])
+
+
+def _escaped(symbology, value, **more):
+    """The symbol a ^B7 or a ^BF makes of `value`."""
+    elem = BarcodeElement(0, 0, 8, value, symbology=symbology, **more)
+    elem.micro_mode = 25                # room for all of these
+    return elem.symbol()
+
+
+check("so both draw what a printer reads, whether typed or in ^FH's hex",
+      all(_escaped(_sym, 'ab\\&cd') == _escaped(
+              _sym, 'ab_0D_0Acd', hex_indicator='_')
+          == _escaped(_sym, 'ab_5C&cd', hex_indicator='_')
+          != _escaped(_sym, 'ab&cd')
+          and _escaped(_sym, 'ab\\cd') == _escaped(_sym, 'abcd')
+          for _sym in ('pdf417', 'micropdf417')))
+_esc_text = 'word \\& Zebra \\\\ 77 ' * 20
+_esc_series = zpl_parser.parse_zpl(
+    "^XA^FM20,20,20,220,20,420,20,620,20,820,20,1020^BY2^B7N,3,2,6,20"
+    f"^FD{_esc_text}^FS^XZ")[0].elements[0].series_symbols()
+check("and an ^FM series is cut up after they are read, not through one",
+      len(_esc_series) > 1 and [_rows for _k, _rows in _esc_series]
+      == [zpl_pdf417.encode(_piece, columns=6, rows=20, security=2,
+                            macro=zpl_pdf417.control_block(
+                                _n, len(_esc_series)))
+          for _n, _piece in enumerate(zpl_pdf417.series(
+              'word \r\n Zebra \\ 77 ' * 20, 6, 20, 2))],
+      len(_esc_series))
+check("while a Data Matrix, an Aztec and a Code 128 keep theirs, as printed",
+      all(BarcodeElement(0, 0, 8, 'ab\\cd', symbology=_sym).symbol()
+          != BarcodeElement(0, 0, 8, 'abcd', symbology=_sym).symbol()
+          for _sym in ('datamatrix', 'aztec', 'code128')))
 
 _bt_doc = zpl_parser.parse_zpl(f"^XA^FO100,100^BT^FD{_TLC}^FS^XZ")[0]
 _bt = _bt_doc.elements[0]
@@ -3247,10 +3722,10 @@ check("^BT is read as a TLC39, at a 203 dpi head's defaults",
            _bt.micro_height) == (2, 2.0, 40, 2, 4),
       (_bt.module_width, _bt.ratio, _bt.bar_height, _bt.micro_width,
        _bt.micro_height, _bt.symbol_error))
-_bt_width, _bt_height, _bt_runs = _bt.symbol()[1]
-# As printed: the MicroPDF417 a module in and half of one down, 198 x 48;
+_bt_runs = _bt.symbol()[1].runs
+# As printed: the MicroPDF417 a module in and a dot down, 198 x 48;
 # the Code 39 a module under it, 206 x 40, at the left; and the T a quiet
-# zone past it, 24 wide, four modules past each end - 250 x 99 in all
+# zone past it, 24 wide, 8 dots past each end - 250 x 99 in all
 _bt_at = lambda x0, x1, y0, y1: sorted({(x, y) for x, y, n in _bt_runs
                                         if x0 <= x < x1 and y0 <= y < y1})
 check("the MicroPDF417 goes above the Code 39, and a T beside it, as a "
@@ -3265,6 +3740,92 @@ check("the MicroPDF417 goes above the Code 39, and a T beside it, as a "
            min(y for x, y, _l in _bt_runs if x >= 207),
            max(y for x, y, _l in _bt_runs if x >= 207)) == (226, 43, 98),
       (_bt.width, _bt.height))
+# Printed: w1, r1, h1, w2 and h2 each on its own, as the Code 39's first and
+# last row, the T's left edge, its first and last row, and its right edge -
+# from the ^FO's own dot
+_BT_PRINTED = {
+    (2, 2.0, 40, 2, 4): (27, 67, 226, 19, 75, 250),
+    (1, 2.0, 40, 2, 4): (26, 66, 113, 18, 74, 125),
+    (3, 2.0, 40, 2, 4): (28, 68, 339, 20, 76, 375),
+    (4, 2.0, 40, 2, 4): (29, 69, 452, 21, 77, 500),
+    (2, 2.0, 80, 2, 4): (27, 107, 226, 10, 124, 250),
+    (2, 2.0, 20, 2, 4): (27, 47, 226, 23, 51, 250),
+    (2, 2.0, 40, 5, 4): (27, 67, 226, 19, 75, 250),
+    (2, 2.0, 40, 2, 2): (15, 55, 226, 7, 63, 250),
+    (2, 2.0, 40, 2, 8): (51, 91, 226, 43, 99, 250),
+    (2, 2.0, 60, 1, 1): (9, 69, 226, -3, 81, 250),
+    (2, 2.0, 150, 1, 1): (9, 159, 226, -23, 191, 250),
+    (1, 2.3, 12, 1, 1): (8, 20, 120, 6, 22, 132),
+    (2, 2.7, 12, 1, 1): (9, 21, 259, 7, 23, 286),
+    (3, 2.4, 12, 1, 1): (10, 22, 367, 8, 24, 406),
+    (3, 2.5, 12, 1, 1): (10, 22, 375, 8, 24, 414),
+    (4, 2.9, 12, 1, 1): (11, 23, 538, 9, 25, 595),
+}
+
+
+def _bt_parts(sizes):
+    whole = zpl_tlc39.symbol('123456,A', *sizes)
+    code = [y for x, y, _l in whole.runs if x == 0]
+    # Nothing but the T is in the last row, and it goes up unbroken from there
+    link = min(x for x, y, _l in whole.runs if y == whole.height - 1)
+    rows = {y for x, y, _l in whole.runs if x == link}
+    top = whole.height - 1
+    while top - 1 in rows:
+        top -= 1
+    return code[0], code[-1] + 1, link, top, whole.height, whole.width
+
+
+_bt_wrong = {sizes: _bt_parts(sizes) for sizes, printed in _BT_PRINTED.items()
+             if _bt_parts(sizes) != printed}
+check("printed: each part of a TLC39 goes with the size it goes with",
+      not _bt_wrong, _bt_wrong)
+check("printed: the MicroPDF417 is one Code 39 module in and one dot down, "
+      "whatever its own modules are",
+      all((min(x for x, y, _l in runs if y == 1), min(y for _x, y, _l in runs))
+          == (w1, 1) for w1, w2 in ((1, 1), (3, 1), (2, 4), (4, 2))
+          for runs in [zpl_tlc39.symbol('123456,A', w1, 2.0, 10, w2, 4).runs]))
+_LINK_PRINTED = {5: 1, 12: 2, 20: 4, 35: 7, 40: 8, 50: 10, 65: 13, 70: 14,
+                 80: 17, 90: 19, 100: 21, 120: 25, 150: 32, 400: 85, 500: 106,
+                 600: 128, 700: 149, 3000: 640, 4000: 854, 4500: 961,
+                 5000: 1067, 5170: 1104}
+_overhangs = {h: int(h * zpl_tlc39._LINK_OVERHANG) for h in _LINK_PRINTED}
+check("printed: the T stands past the Code 39 by a part of its height",
+      _overhangs == _LINK_PRINTED,
+      {h: (v, _LINK_PRINTED[h]) for h, v in _overhangs.items()
+       if v != _LINK_PRINTED[h]})
+
+# Printed: where a turned one stands, and that an ^FT names the last row of
+# the Code 39 - as the box of the ink
+def _ink_of(zpl, width=832, height=1243):
+    return ZPLRenderer(width, height).render(
+        f"^XA{zpl}^XZ").convert('L').point(
+        lambda v: 255 if v < 128 else 0).getbbox()
+
+
+_BT_TURNED = {
+    '^FO20,50^BTN': (20, 51, 270, 125), '^FO310,50^BTR': (310, 50, 384, 300),
+    '^FO420,50^BTI': (420, 50, 670, 124), '^FO720,50^BTB': (721, 50, 795, 300),
+    '^FT20,750^BTN': (20, 685, 270, 759),
+    '^FT310,750^BTR': (302, 750, 376, 1000),
+    '^FT420,750^BTI': (170, 742, 420, 816),
+    '^FT720,750^BTB': (655, 500, 729, 750)}
+_turned = {at: _ink_of(at + ',2,2.0,40,2,4^FD123456,A^FS') for at in _BT_TURNED}
+check("printed: a TLC39 stands at its ^FO and ^FT at every turn as a printer "
+      "put it", _turned == _BT_TURNED, _turned)
+# A T that reaches up past the ^FO, and a MicroPDF417 wider than the Code 39
+_BT_PAST = {
+    '^FO200,250^BTN,2,2.0,150,2,1^FD123456,A': (200, 227, 450, 441),
+    '^FO200,700^BTI,1,2.0,20,2,4^FD123456,ABCDEFGHIJKLMNOPQRSTUV':
+        (126, 700, 325, 757)}
+_past = {at: _ink_of(at + '^FS') for at in _BT_PAST}
+check("printed: and what reaches past its corner is drawn past it",
+      _past == _BT_PAST, _past)
+_bt_tall = zpl_parser.parse_zpl(
+    "^XA^FO200,250^BTN,2,2.0,150,2,1^FD123456,A^FS^XZ")[0].elements[0]
+check("its box holds the whole of the T, and its ^FO is written back",
+      (_bt_tall.y, _bt_tall.height) == (227, 214)
+      and "^FO200,250\n" in _bt_tall.to_zpl(),
+      (_bt_tall.y, _bt_tall.height, _bt_tall.to_zpl()))
 check("and ^BT writes every parameter back, and no ^BY",
       "^FO100,100\n^BT,2,2.0,40,2,4\n" in _bt.to_zpl()
       and "^BY" not in _bt.to_zpl(), _bt.to_zpl().replace('\n', ' '))
@@ -3371,6 +3932,67 @@ check("a percentage asks for more correction, not a bigger symbol outright",
 check("forcing four compact layers gives a symbol of exactly that size",
       len(BarcodeElement(0, 0, 60, 'x', symbology='aztec',
                          params={'aztec_size': '104'}).symbol()[1]) == 11 + 4 * 4)
+
+# What a printer put in the symbol for a message (tests/fixtures/
+# aztec_words.json): which modes it goes through, how big a symbol that takes
+# at each correction, and a byte for an accented letter.
+_az_words = _dm_json.loads((Path(__file__).parent / 'fixtures'
+                            / 'aztec_words.json').read_text())
+_az_off, _az_tried = {}, 0
+for _asked, _symbols in _az_words.items():
+    if _asked == 'what':
+        continue
+    _shape = BarcodeElement(symbology='aztec', params={
+        'aztec_size': _asked or '0'})._aztec_shape()
+    for _text, _printed in _symbols.items():
+        _az_tried += 1
+        _size, _hex = _printed.split()
+        try:
+            _bits = zpl_aztec._encode_text(_text)
+            _layers, _compact, _total, _width = zpl_aztec._choose(
+                _bits, *_shape)
+            _stuffed = zpl_aztec._stuffed(_bits, _width)
+            _drawn = (f"{_layers}{'c' if _compact else 'f'}", [
+                int(''.join(map(str, (_stuffed[i:i + _width]
+                                      + [1] * _width)[:_width])), 2)
+                for i in range(0, len(_stuffed), _width)])
+        except ValueError as _exc:
+            _drawn = str(_exc)
+        if _drawn != (_size, [int(_hex[i:i + 3], 16)
+                              for i in range(0, len(_hex), 3)]):
+            _az_off[_text] = (_asked, _size, _drawn[0])
+check(f"an Aztec is the symbol a printer drew for its data ({_az_tried})",
+      not _az_off, (len(_az_off), dict(list(_az_off.items())[:6])))
+
+
+def _az_refusal(text, **shape):
+    try:
+        return len(zpl_aztec.encode(text, **shape))
+    except ValueError as exc:
+        return str(exc)
+
+
+check("a character the printer leaves out of an Aztec is refused by name",
+      _az_refusal('A\u20acB') == "Aztec has no way to carry '\u20ac'",
+      _az_refusal('A\u20acB'))
+# 5% of a symbol is less than the stuffing adds to ten of these, and the
+# printer drew a symbol with its last codewords missing.
+check("correction too small for the data is refused rather than drawn whole",
+      'too little for this data' in str(_az_refusal('\u00ff' * 10, percent=5))
+      and _az_refusal('\u00ff' * 10, percent=23) == 19,
+      (_az_refusal('\u00ff' * 10, percent=5),
+       _az_refusal('\u00ff' * 10, percent=23)))
+check("a message that leaves its forced size no correction is still drawn",
+      _az_refusal('A' * 48, layers=2, compact=True) == 19,
+      _az_refusal('A' * 48, layers=2, compact=True))
+check("and one too long for it is refused, not truncated",
+      'too much data for an Aztec code of this size'
+      in str(_az_refusal('A' * 49, layers=2, compact=True)),
+      _az_refusal('A' * 49, layers=2, compact=True))
+check("nor is a run of bytes longer than an Aztec can count",
+      'in a row' in str(_az_refusal('\u00e9' * 2100, layers=32,
+                                    compact=False)),
+      _az_refusal('\u00e9' * 2100, layers=32, compact=False))
 
 _rune = BarcodeElement(0, 0, 60, '42', symbology='aztec',
                        params={'aztec_size': '300'})
@@ -3549,15 +4171,85 @@ check("^FW does not turn a MaxiCode, which has no orientation to take",
       and (_turned.width, _turned.height) == zpl_maxicode.size(203),
       (_turned.orientation, _turned.width, _turned.height))
 
-# One size on paper, whatever the head: 28.14 mm across.
-for _dpi, _dots in ((203, (225, 213)), (300, (333, 315)), (600, (665, 630))):
+# One size on paper, whatever the head: 28.14 mm across with the blank module
+# either side that a symbol has to have, in whole dots to a module.
+for _dpi, _dots in ((203, (210, 200)), (300, (300, 299)), (600, (630, 596))):
     _sized = zpl_parser.parse_zpl(
-        f"^XA^FXDESIGNER_DPI:{_dpi}\n^FO10,10^BD4^FDsize^FS^XZ")[0].elements[0]
+        f"^XA^FXDESIGNER_DPI:{_dpi}\n^FO10,10^BD4^FDa size^FS^XZ")[0].elements[0]
+    _placed_by = geometry.placed_run(_sized) / _dpi * 25.4
     check(f"at {_dpi} dpi a MaxiCode is {_dots[0]} x {_dots[1]} dots, "
-          f"28.14 mm across",
+          f"{_placed_by:.1f} mm across with the blank either side",
           (_sized.width, _sized.height) == _dots
-          and abs(_sized.width / _dpi * 25.4 - 28.14) < 0.15,
-          (_sized.width, _sized.height))
+          and abs(_placed_by - 28.14) < 1.1,
+          (_sized.width, _sized.height, _placed_by))
+
+# The dots a ZT410 at 300 dpi drew, and one at 203: a hexagon row by row, how
+# far right every other row stands, and the rings' edges from their middle
+import numpy as _maxi_np
+for _dpi, _across, _down, _shift, _rows, _middle, _edges in (
+        (203, 7, 6, 3, (2, 4, 6, 6, 6, 4, 2), (102, 101), None),
+        (300, 10, 9, 4, (3, 5, 7, 9, 9, 9, 9, 7, 5, 3), (146, 151),
+         (6, 14, 22, 30, 38, 46))):
+    _grid = [[False] * 30 for _row in range(33)]
+    _grid[0][3] = _grid[1][20] = True
+    _drawn = zpl_maxicode.raster(_grid, _dpi)[:3 * _down]
+    _half = 12 * _across
+    _hexes = [_drawn[:, :_half], _drawn[:, _half:]]
+    _at = [[int(_maxi_np.flatnonzero(_hex.any(axis=axis)).min())
+            for axis in (0, 1)] for _hex in _hexes]
+    check(f"at {_dpi} dpi a MaxiCode's hexagon has the dots a printer gave it",
+          [tuple(int(n) for n in _hex.sum(axis=1) if n) for _hex in _hexes]
+          == [_rows, _rows], [list(_hex.sum(axis=1)) for _hex in _hexes])
+    check("and every other row stands as far right as it printed",
+          _at == [[1 + 3 * _across, 1],
+                  [1 + 20 * _across + _shift - _half, 1 + _down]], _at)
+    if _edges:
+        _x, _y = _middle
+        _ringed = zpl_maxicode.raster([[False] * 30 for _row in range(33)], _dpi)
+        for _line, _at, _way in ((_ringed[_y], _x, "across"),
+                                 (_ringed[:, _x], _y, "down")):
+            _turns = [int(turn) + 1 - _at for turn in _maxi_np.flatnonzero(
+                _maxi_np.diff(_line.astype(int)))]
+            check(f"and its rings the edges it gave them, {_way}",
+                  _turns == [-edge for edge in reversed(_edges)] + list(_edges),
+                  _turns)
+
+# What a printer put in the symbol for a message, codeword for codeword: which
+# of the codings that carry it is its own affair, and every module follows.
+import json as _json
+_off = {}
+_maxi_words = _json.loads((Path(__file__).parent / 'fixtures'
+                           / 'maxicode_words.json').read_text())['symbols']
+for _parameters, _text, _want in _maxi_words:
+    _mode, _number, _count = (
+        [int(v) for v in _parameters.split(',')] + [1, 1])[:3]
+    try:
+        zpl_maxicode.symbol(_text, _mode, _number, _count, 203)
+        _all = zpl_maxicode.codewords(_text, _mode, _number, _count)
+        _got = _all[:10] + _all[20:104]
+        while _got[-1] == 33:
+            _got.pop()
+    except ValueError:
+        _got = None
+    if _got != _want:
+        _off[_parameters, _text] = (_got, _want)
+check(f"a message is coded as a printer codes it ({len(_maxi_words)} symbols)",
+      len(_maxi_words) > 100 and not _off, _off)
+_short = zpl_parser.parse_zpl("^XA^FO10,10^BD4^FDHELLO^FS^XZ")[0]
+check("one too short for a printer to print at all is not drawn, and says why",
+      '6 characters' in (_short.elements[0].blank_reason() or '')
+      and '^FDHELLO^FS' in _short.to_zpl(), _short.elements[0].blank_reason())
+
+# Where it lands: a dot in from the point ^FO names and a dot down, on the row
+# of dots ^FT names, and right justified by the width the standard gives it.
+for _at, _want in (('^FO100,100', (101, 101, 310, 300)),
+                   ('^FT400,500', (401, 302, 610, 501)),
+                   ('^FO400,300,1', (177, 301, 386, 500)),
+                   ('^FT400,500,1', (177, 302, 386, 501))):
+    _image = ZPLRenderer(800, 800).render(
+        f"^XA^PW800^LL800{_at}^BD4,1,1^FDHello World 12345^FS^XZ")
+    _box = _image.convert('L').point(lambda v: 255 if v < 128 else 0).getbbox()
+    check(f"{_at} puts a MaxiCode where a printer put it", _box == _want, _box)
 _bad = BarcodeElement(0, 0, 60, '12345', symbology='maxicode')
 check("a mode 2 message with no 15-digit sorting code draws nothing, and says "
       "why, over the ground the symbol will take",
@@ -3565,7 +4257,7 @@ check("a mode 2 message with no 15-digit sorting code draws nothing, and says "
       and (_bad.width, _bad.height) == zpl_maxicode.size(203),
       (_bad.symbol_error, _bad.width, _bad.height))
 check("the rectangles are one dot tall and inside the symbol",
-      all(h == 1 and 0 <= x and x + w <= 225 and 0 <= y < 213
+      all(h == 1 and 0 <= x and x + w <= 210 and 0 <= y < 200
           for x, y, w, h in geometry.barcode_rects(_maxi[0])))
 
 # Following the printer: kept dots, rescaled dots and undo all leave it the
@@ -3574,16 +4266,16 @@ _kept = zpl_parser.parse_zpl(_UPS_LABEL)[0]
 _before = _kept.snapshot()
 workflow.reconcile_dpi(_kept, 300, lambda *a: 'keep')
 check("keeping the dots on a 300 dpi printer re-draws it at 300 dpi",
-      (_kept.elements[0].dpi, box_of(_kept.elements[0])) == (300, (50, 50, 333, 315)),
+      (_kept.elements[0].dpi, box_of(_kept.elements[0])) == (300, (50, 50, 300, 299)),
       (_kept.elements[0].dpi, box_of(_kept.elements[0])))
 _kept.restore(_before)
 check("and an undo across the change brings it back at the new resolution",
-      (_kept.elements[0].dpi, box_of(_kept.elements[0])) == (300, (50, 50, 333, 315)),
+      (_kept.elements[0].dpi, box_of(_kept.elements[0])) == (300, (50, 50, 300, 299)),
       (_kept.elements[0].dpi, box_of(_kept.elements[0])))
 _scaled = zpl_parser.parse_zpl(_UPS_LABEL)[0]
 workflow.reconcile_dpi(_scaled, 600, lambda *a: 'rescale')
 check("rescaling to 600 dpi moves it and re-draws it, not scales it",
-      box_of(_scaled.elements[0]) == (148, 148, 665, 630)
+      box_of(_scaled.elements[0]) == (148, 148, 630, 596)
       and '^BD\n' in _scaled.to_zpl() and '^BY' not in _scaled.to_zpl(),
       box_of(_scaled.elements[0]))
 _new_doc = Document(812, 1218, dpi=300)
@@ -3600,7 +4292,7 @@ for _how, _text in (("copied from a 203 dpi label", _copied_from.copy_zpl()),
     _into.paste_zpl(_text)
     check(f"a MaxiCode pasted into a 300 dpi label {_how} is drawn for it",
           (_into.elements[0].dpi, _into.elements[0].width,
-           _into.elements[0].height) == (300, 333, 315),
+           _into.elements[0].height) == (300, 300, 299),
           (_into.elements[0].dpi, _into.elements[0].width,
            _into.elements[0].height))
 
@@ -3612,10 +4304,10 @@ check("a MaxiCode offers no resize handles",
       _fixed_doc.resize_target() is None and not _fixed.resizable)
 geometry.resize_by_handle(_fixed_doc, _fixed, 'br', 60, 40)
 check("and a drag at where one would be changes nothing",
-      box_of(_fixed) == (50, 50, 225, 213), box_of(_fixed))
+      box_of(_fixed) == (50, 50, 210, 200), box_of(_fixed))
 geometry.scale_element(_fixed_doc, _fixed, 0, 0, 2.0, 2.0)
 check("a group scaled round it moves it and leaves its size alone",
-      box_of(_fixed) == (100, 100, 225, 213), box_of(_fixed))
+      box_of(_fixed) == (100, 100, 210, 200), box_of(_fixed))
 
 # Made a MaxiCode in an editor, a barcode drops what ^BD cannot say.
 _switched = BarcodeElement(10, 10, 80, 'ABC', orientation='R')
@@ -3624,7 +4316,7 @@ _switched.maxi_mode = 4
 _switched.sync_box()
 check("a rotated Code 128 made a MaxiCode is no longer turned or lined",
       (_switched.orientation, _switched.show_text, box_of(_switched))
-      == ('', False, (10, 10, 225, 213)),
+      == ('', False, (10, 10, 210, 200)),
       (_switched.orientation, _switched.show_text, box_of(_switched)))
 check("and is written as ^BD4 with no ^BY",
       "^BD4\n^FDABC^FS" in _switched.to_zpl() and '^BY' not in _switched.to_zpl(),
@@ -3829,6 +4521,13 @@ _gs1 = BarcodeElement(0, 0, 60, '0112345678901231', symbology='databar',
                       params={'databar_type': '11'})
 _plain = BarcodeElement(0, 0, 60, '0112345678901231', symbology='code128',
                         options=('Y', 'N', 'N', 'A'))
+_br_seen = json.loads(
+    (FIXTURES / 'databar_symbols.json').read_text(encoding='utf-8'))
+_br_off = [(data, code128.databar_symbol(data), printed)
+           for data, printed in _br_seen['words']
+           if code128.databar_symbol(data) != printed]
+check(f"{len(_br_seen['words'])} of ^BR's GS1-128s carry what a printer put in "
+      "them", not _br_off, _br_off[:3])
 check("^BR's types 11 and 12 are GS1-128: Code 128 with an FNC1 in front",
       sum(_gs1.modules()) == sum(_plain.modules()) + 11,
       (sum(_gs1.modules()), sum(_plain.modules())))
@@ -3852,6 +4551,97 @@ check("^BR round-trips every parameter, and the composite half of its data",
       '^BRN,7,5,2,100' in _br.to_zpl()
       and _br.barcode_value == '12345678901|this is composite info',
       _br.to_zpl().replace(chr(10), ' '))
+# Where a printer drew each type: its ink, at every turn, by ^FO and ^FT, left
+# and right justified. The blank it keeps either end of the bars is in the box
+# and the height of four types is the printer's own; ^BY's does nothing.
+from zplcore.renderer import ZPLRenderer as _BrRenderer
+from PIL import ImageOps as _BrOps
+_br_off = []
+for _zpl, _ink in _br_seen['boxes']:
+    # as wide as that printer's head
+    _got = _BrOps.invert(_BrRenderer(832, 1000, 203).render(
+        f'^XA^PW832^LL1000{_zpl}^XZ').convert('L')).getbbox()
+    if list(_got or ()) != _ink:
+        _br_off.append((_zpl, _got, _ink))
+check(f"{len(_br_seen['boxes'])} ^BR fields print where a printer put them, at "
+      "the size it gave them", not _br_off, _br_off[:3])
+
+
+def _br_made(command, value='0112345678901231'):
+    return zpl_parser.parse_zpl(f"^XA^PW800^LL800^BY3,3,90^FO50,50{command}"
+                                f"^FD{value}^FS^XZ")[0].elements[0]
+
+
+check("^BR's height is in modules, 25 of them when it is left out",
+      [(_br_made(c).bar_height, _br_made(c).height)
+       for c in ('^BRN,11,2,1,40', '^BRN,11,3,1', '^BRN,11,3,1,0')]
+      == [(80, 80), (75, 75), (75, 75)]
+      and [_br_made(c).to_zpl().split('^FD')[0].split('\n')[1]
+           for c in ('^BRN,11,2,1,40', '^BRN,11,3,1')]
+      == ['^BRN,11,2,1,40', '^BRN,11,3,1,25'],
+      _br_made('^BRN,11,3,1').to_zpl())
+check("and a file's own height goes back out, though the type has no use for it",
+      '^BRN,9,3,1,41' in _br_made('^BRN,9,3,1,41', '123456789012').to_zpl()
+      and _br_made('^BRN,9,3,1,41', '123456789012').height == 74 * 3)
+_br_el = _br_made('^BRN,11,2,1,40')
+_br_el.bar_height = 55
+_br_el.sync_box()
+check("a height that is not a whole number of modules goes to one that is",
+      (_br_el.bar_height, _br_el.height) == (56, 56)
+      and '^BRN,11,2,1,28' in _br_el.to_zpl(), _br_el.to_zpl())
+check("^BR's magnification stops at 10, where the printer's does",
+      (_br_made('^BRN,11,14,1,3').module_width, zpl_symbology.largest_module(
+          'databar')) == (10, 10))
+check("it has no line of text, and nothing offers one",
+      not _br_el.show_text and not _br_el.text_pieces()
+      and not BARCODE_FEATURES['databar']['text'])
+check("the types not drawn stand in at the size they print",
+      [(_br_made(f'^BRN,{n},2,{d}').width, _br_made(f'^BRN,{n},2,{d}').height)
+       for n, d in ((1, 1), (2, 1), (3, 1), (3, 2), (4, 1), (4, 2), (5, 1))]
+      == [(192, 66), (192, 26), (100, 26), (100, 28), (100, 138), (100, 144),
+          (148, 20)])
+check("and a GS1-128 with CC-C too short for the printer says it prints nothing",
+      [_br_made('^BRN,12,2,1,40', data).symbol_error is None
+       for data in ('12', 'AB', '1234', '123', 'ABC', '12345')]
+      == [False] * 3 + [True] * 3
+      and _br_made('^BRN,11,2,1,40', '12').symbol_error is None)
+
+# Dragged: the width is the magnification, and the height a whole number of
+# modules, or nothing where the printer has a height of its own
+_br_doc = zpl_parser.parse_zpl(
+    "^XA^PW800^LL800^FO50,50^BRN,11,2,1,40^FD0112345678901231^FS"
+    "^FO50,400^BRN,7,2,1,40^FD12345678901^FS^XZ")[0]
+_br_drag, _br_upc = _br_doc.elements
+geometry._resize_barcode(_br_drag, _br_drag.width, 121)
+geometry._resize_barcode(_br_upc, _br_upc.width * 3 // 2, 300)
+_br_drag.sync_box()
+_br_upc.sync_box()
+check("dragging a ^BR asks for a magnification and a height in modules",
+      (_br_drag.module_width, _br_drag.bar_height) == (2, 120)
+      and (_br_upc.module_width, _br_upc.height) == (3, 222)
+      and '^BRN,7,3,1,27' in _br_upc.to_zpl(),
+      (_br_drag.bar_height, _br_upc.module_width, _br_upc.to_zpl()))
+geometry._resize_barcode(_br_upc, 5000, 300)
+check("and no more than 10", _br_upc.module_width == 10, _br_upc.module_width)
+
+# The Bar Height row: there for the types it does something to
+from zplcore.properties import SHARED as _br_shared
+_br_row = next(p for p in _br_shared if p.key == 'bar_height')
+check("only ^BR's GS1-128s offer a height",
+      [_br_row.applies(BarcodeElement(0, 0, 50, '123', symbology='databar',
+                                      params={'databar_type': str(n)}))
+       for n in range(1, 13)] == [False] * 10 + [True] * 2)
+from PySide2 import QtWidgets
+_br_form = qt_dialogs.editor_form(_br_drag, _br_doc)
+_br_type = _br_form.body.findChild(QtWidgets.QComboBox, 'databar_type')
+_br_high = _br_form.body.findChild(QtWidgets.QSpinBox, 'bar_height')
+_br_shows = [not _br_high.isHidden()]
+for _number in ('7', '12', '1'):
+    _br_type.setCurrentIndex(_br_type.findData(_number))
+    _br_shows.append(not _br_high.isHidden())
+check("and choosing another type shows the row or hides it",
+      _br_shows == [True, False, True, False], _br_shows)
+
 check("^BR carries its own magnification, so it writes no ^BY",
       '^BY' not in _br.to_zpl() and _br.module_width == 5)
 check("^BR is no longer a command a save would drop",
@@ -3903,7 +4693,7 @@ check("and its box is the grid at the magnification, square",
       (_qr.width, _qr.height) == (210, 210), (_qr.width, _qr.height))
 check("a QR code has no interpretation line to draw its own switches in",
       not _qr.show_text and _qr.text_height() == 0
-      and geometry.barcode_layout(_qr)['text'] is None)
+      and geometry.barcode_layout(_qr)['texts'] == [])
 check("more data needs a bigger grid, at the same magnification",
       len(BarcodeElement(0, 0, barcode_value='QA,' + 'x' * 200,
                          symbology='qr').symbol()[1]) > 21)
@@ -3943,11 +4733,94 @@ check("the field data round-trips byte for byte, switches and all",
 
 check("a defaulted ^BQ writes only what it must",
       BarcodeElement(1, 2, barcode_value='x', symbology='qr',
-                     module_width=2).to_zpl().split(chr(10))[1] == '^BQ,2,2',
+                     module_width=2).to_zpl().split(chr(10))[2] == '^BQ,2,2',
       BarcodeElement(1, 2, barcode_value='x', symbology='qr',
                      module_width=2).to_zpl().replace(chr(10), ' '))
-check("^BQ carries no ^BY, whose module width it would not be drawn at",
-      '^BY' not in BarcodeElement(0, 0, barcode_value='x', symbology='qr').to_zpl())
+check("a ^BQ's ^BY names no module width, which it would not be drawn at",
+      '^BY,,1\n' in BarcodeElement(0, 0, barcode_value='x', symbology='qr').to_zpl())
+
+# Where a QR code goes, off a 203 dpi printer that drew it into its memory. It
+# moves an ^FO's by one dot less than ^BY's height, down the field's own frame,
+# and leaves room at the right of it and, for an ^FT, below, that fills it out
+# to a multiple of 8 modules. It never turns the code itself. (left, top) of the 84 dot code from the point.
+_QR_AT = {('FO', ''): {'N': (0, 29), 'R': (0, 0), 'I': (0, 0), 'B': (29, 0)},
+          ('FT', ''): dict.fromkeys('NRIB', (0, -95)),
+          ('FO', ',1'): {'N': (-96, 29), 'R': (-125, 0), 'I': (-96, 0),
+                         'B': (-96, 0)},
+          ('FT', ',1'): dict.fromkeys('NRIB', (-96, -95))}
+
+def _qr_at(origin, module=4, by='^BY2,3,30', data='QA,HELLO', turn='N',
+           at=(250, 250)):
+    """(element, its corner from the point, the preview's ink from it)"""
+    page = (f"^XA^PW600^LL600{by}^{origin[0]}{at[0]},{at[1]}{origin[1]}"
+            f"^BQ{turn},2,{module}^FD{data}^FS^XZ")
+    element = zpl_parser.parse_zpl(page)[0].elements[0]
+    ink = ImageOps.invert(ZPLRenderer(600, 600).render(page).convert('L')).getbbox()
+    return (element, (element.x - at[0], element.y - at[1]),
+            (ink[0] - at[0], ink[1] - at[1]))
+
+_got, _kept = [], []
+for _origin, _turns_at in _QR_AT.items():
+    for _turn, _want in _turns_at.items():
+        _el, _core, _ink = _qr_at(_origin, turn=_turn)
+        if not (_core == _ink == _want and _el.width == 84):
+            _got.append((_origin, _turn, _core, _ink, _want))
+        _out = _el.to_zpl()
+        if (f"^{_origin[0]}250,250{_origin[1]}\n" not in _out
+                or f"^BQ{_turn},2,4\n" not in _out
+                or ('^BY,,30\n' in _out) != (_origin[0] == 'FO')):
+            _kept.append((_origin, _turn, _out))
+check("a QR code goes where a printer puts it, at every turn and justification",
+      not _got, _got)
+check("and a save keeps its point and its letter, with the ^BY height that "
+      "places it", not _kept, _kept)
+# The same at other sizes and heights: 1, 2, 5, 6 and 7 dots a module, and a
+# longer value's 41 modules, which leave 7 clear and not 3
+_long_qr = 'QA,' + 'LONGER DATA 0123456789 ' * 4
+_got = [(_what, _qr_at(_origin, **_how)[1:], _want)
+        for _what, _origin, _how, _want in (
+            ('^BY height 1', ('FO', ''), dict(by='^BY2,3,1'), (0, 0)),
+            ('^BY height 100', ('FO', ''), dict(by='^BY2,3,100', at=(9, 9)), (0, 99)),
+            ('no ^BY at all', ('FO', ''), dict(by=''), (0, 9)),
+            ('a ^BY with no height', ('FO', ''), dict(by='^BY3'), (0, 9)),
+            ('1 dot', ('FT', ''), dict(module=1), (0, -23)),
+            ('2 dots', ('FT', ''), dict(module=2), (0, -47)),
+            ('5 dots', ('FT', ''), dict(module=5), (0, -119)),
+            ('7 dots', ('FT', ''), dict(module=7), (0, -167)),
+            ('long, ^FT', ('FT', ''), dict(data=_long_qr), (0, -191)),
+            ('long, right', ('FO', ',1'), dict(data=_long_qr), (-192, 29)))]
+check("whatever its size and the height ^BY last set",
+      all(core == ink == want for _w, (core, ink), want in _got), _got)
+
+# Only the place turns. The letter is kept, and a ^BQ that leaves it out takes
+# ^FW's, which a printer placed it by.
+_inks = {_turn: ZPLRenderer(300, 300).render(
+    f"^XA^FT100,200^BQ{_turn},2,4^FDQA,HELLO^FS^XZ").tobytes() for _turn in 'NRIB'}
+check("a QR code is drawn upright whatever its letter, as printed",
+      len(set(_inks.values())) == 1
+      and all(geometry.barcode_layout(_qr_at(('FO', ''), turn=_turn)[0])['angle']
+              == 0 for _turn in 'NRIB'))
+check("so the editors offer no turn for one",
+      not zpl_model.BARCODE_FEATURES['qr']['orientation'])
+
+# A new one has no ^BY height to answer to, so it says 1, which puts the code
+# on its ^FO wherever it is dragged. One dragged closer to the top than its own
+# height allows does the same, rather than writing an ^FO above the label.
+_qr_new = Document(812, 1218, dpi=203).add_barcode_element()
+_qr_new.symbology = 'qr'; _qr_new.sync_box(); _qr_new.x, _qr_new.y = 30, 0
+check("a new QR code is written at the place it is drawn",
+      _qr_new.to_zpl().startswith('^FO30,0\n^BY,,1\n'), _qr_new.to_zpl())
+for _turn, _where in (('N', (40, 5)), ('B', (5, 40))):
+    _el = _qr_at(('FO', ''), turn=_turn)[0]
+    _el.x, _el.y = _where
+    _back = zpl_parser.parse_zpl(f"^XA{_el.to_zpl()}^XZ")[0].elements[0]
+    check(f"one opened at {_turn} and dragged to the edge stays where it is put",
+          '-' not in _el.to_zpl().split('^FD')[0]
+          and (_back.x, _back.y) == _where, _el.to_zpl())
+_el = _qr_at(('FO', ''))[0]
+_el.x += 7; _el.y += 11
+check("and one moved by hand keeps the file's ^BY height",
+      _el.to_zpl().startswith('^FO257,261\n^BY,,30\n'), _el.to_zpl())
 
 check("a QR code resized by a handle stays square",
       _qr_square() == (True, True), _qr_square())
@@ -3988,6 +4861,36 @@ def _qt_barcode_image(element, label_font=None):
     pl_canvas._draw_barcode_element(painter, element, False)
     painter.end()
     return image
+
+
+def _shows_through():
+    """What the preview and the Qt canvas draw that is not the bar code and
+    what lies under it, one ink on the other - which is what a ZT410 printed,
+    dot for dot, whichever of the two came first."""
+    off = []
+    under = '^FO20,600^GB300,160,8^FS^FO20,680^GB300,2,2^FS'
+    for code in ('^BY2^FO60,620^BCN,100,Y^FD123456^FS',
+                 '^BY2^FO60,620^BCB,100,Y^FD12^FS', '^FO60,620^BQN,2,4^FDQA,A^FS'):
+        ink = [ImageChops.invert(ZPLRenderer(812, 1218).render(
+                   f'^XA^PW812^LL1218{fields}^XZ').convert('L'))
+               for fields in (under, code, under + code, code + under)]
+        both = ImageChops.lighter(ink[0], ink[1])
+        off += [(code, first) for first, seen in enumerate(ink[2:])
+                if ImageChops.difference(both, seen).getbbox()]
+    image = QImage(200, 100, QImage.Format_ARGB32)
+    image.fill(Qt.red)
+    painter = QPainter(image)
+    qt_canvas.DesignCanvas(Document(400, 400, dpi=203))._draw_barcode_element(
+        painter, BarcodeElement(20, 20, 60, '1'), False)
+    painter.end()
+    colours = {image.pixelColor(x, y).getRgb()[:3]
+               for x in range(24, 60) for y in range(24, 70)}
+    return off + ([] if colours == {(255, 0, 0), (0, 0, 0)} else [colours])
+
+
+_shown_off = _shows_through()
+check("what a bar code is drawn over shows through it, as it prints",
+      _shown_off == [], _shown_off)
 
 
 def _is_placeholder_line(colour):
@@ -4135,10 +5038,15 @@ check("Qt: changing its Text Height keeps its font",
       _bf_written(_bf_doc))
 
 _bf_plain = BarcodeElement(20, 20, 60, '12345', font=('0', 30, 30))
+_bf_same = BarcodeElement(20, 20, 60, '12345', font=('@', 30, 30))
+_bf_same.font_path = FONT
 _bf_own = _qt_barcode_image(_bf)
 check("Qt: the canvas draws its line in its own font",
-      _bf_own == _qt_barcode_image(_bf_plain, label_font=FONT)
+      _bf_own == _qt_barcode_image(_bf_same)
       and _bf_own != _qt_barcode_image(_bf_plain))
+check("Qt: and one in font 0 in font 0, whatever font the label's text is in",
+      _qt_barcode_image(_bf_plain, label_font=FONT)
+      == _qt_barcode_image(_bf_plain))
 _bf_mono = zpl_fonts.file_for_family('DejaVu Sans Mono')
 if _bf_mono:
     check("Qt: before the label's",
@@ -4146,6 +5054,75 @@ if _bf_mono:
           != _qt_barcode_image(_bf_plain, label_font=_bf_mono))
 else:
     print("SKIPPED: DejaVu Sans Mono is not installed")
+
+# --- text in a downloaded font that is not installed --------------------------
+# Its letters' widths are not known here. A full font width each, the rule font
+# F's fixed cells were given first, made it about twice as wide as any
+# proportional font is, and a resize by its box wrote half the width needed. It
+# is measured in DejaVu Sans instead, which is also what draws it.
+def _mf_open(fields):
+    opened = zpl_parser.parse_zpl('^XA^PW812^LL400' + fields + '^XZ')[0]
+    return opened, opened.elements[0]
+
+_mf_doc, _mf = _mf_open('^FO20,20^A@N,60,60,E:NOSUCHXX.TTF^FDIllinois 111^FS')
+_mf_like = TextElement(20, 20, 'Illinois 111', 60, 60)
+_mf_like.font_path = FONT
+check("text in a font not installed is as wide as DejaVu Sans makes it",
+      _mf.width == _mf_like.printed_width() < 12 * 60 / 2 + 1, _mf.width)
+check("and is resized by that font's widths",
+      _mf.font_width_for(400) == _mf_like.font_width_for(400),
+      (_mf.font_width_for(400), _mf_like.font_width_for(400)))
+check("the stand-in is not taken for the font: it is still reported missing",
+      _mf.font_path is None and _mf_doc.font_sources() == {'E:NOSUCHXX.TTF': None}
+      and '^A@N,60,60,E:NOSUCHXX.TTF' in _mf_doc.to_zpl(),
+      (_mf.font_path, _mf_doc.font_sources()))
+_mf_right = _mf_open('^FO700,20,1^A@N,60,60,E:NOSUCHXX.TTF^FDIllinois 111^FS')[1]
+check("justified right, it ends where the ^FO says",
+      _mf_right.x + _mf_right.width == 700, (_mf_right.x, _mf_right.width))
+_mf_block, _mf_in = _mf_open('^FO20,20^A@N,60,60,E:NOSUCHXX.TTF^FB400,4,0,L,0'
+                             '^FDIllinois 111^FS')
+check("in a block, it wraps by those widths too",
+      _mf_block.block_lines(_mf_in) == ['Illinois 111'],
+      _mf_block.block_lines(_mf_in))
+_mf_real = zpl_fonts.missing_face
+zpl_fonts.missing_face = lambda: None
+try:
+    check("with no DejaVu Sans either, the estimate is a font width a character",
+          _mf.printed_width() == 12 * 60, _mf.printed_width())
+finally:
+    zpl_fonts.missing_face = _mf_real
+
+check("the Font row names the font, or says it is not installed",
+      [zpl_fonts.font_row_text(*a) for a in (
+          (None, None, None, None), (None, None, None, 'DejaVu Sans'),
+          (None, None, 'NOSUCHXX', 'DejaVu Sans'),
+          (FONT, 'DejaVu Sans', 'DEJAVUSA', None), (FONT, None, 'DEJAVUSA', None))]
+      == ['Default', 'Default (DejaVu Sans)', 'NOSUCHXX (not installed)',
+          'DejaVu Sans', Path(FONT).stem])
+
+# Clear went by the font's file, so it did nothing with no file to compare; and
+# with one it left an ^A@ naming no font, which prints in the last one named.
+def _mf_clear(document, element):
+    form = qt_dialogs.text_form(element, document)
+    shown = [label.text() for label in form.body.findChildren(_QLabel)]
+    next(b for b in form.body.findChildren(_QPushButton)
+         if b.text() == "Clear").click()
+    form.apply()
+    return shown, [w for w in document.to_zpl().split() if w.startswith('^A')]
+
+from PySide2.QtWidgets import QLabel as _QLabel
+_mf_shown, _mf_cleared = _mf_clear(_mf_doc, _mf)
+check("Qt: the Font row shows a missing font's name",
+      'NOSUCHXX (not installed)' in _mf_shown, _mf_shown)
+check("Qt: Clear puts a field in a missing font back in font F",
+      _mf_cleared == ['^AFN,60,60'], _mf_cleared)
+_mf_cleared = _mf_clear(*_mf_open('^FO20,20^A@N,60,60,E:DEJAVUSA.TTF^FDx^FS'))[1]
+check("Qt: and one in an installed font, rather than an ^A@ naming none",
+      _mf_cleared == ['^AFN,60,60'], _mf_cleared)
+_mf_same = _mf_open('^FO20,20^A@N,60,60,E:NOSUCHXX.TTF^FDx^FS')
+qt_dialogs.text_form(_mf_same[1], _mf_same[0]).apply()
+check("Qt: applying the rows without Clear keeps the missing font",
+      '^A@N,60,60,E:NOSUCHXX.TTF' in _mf_same[0].to_zpl(), _mf_same[0].to_zpl())
 
 # --- every symbology reaches the canvas as plain rectangles ------------------
 
@@ -4160,12 +5137,15 @@ for symbology, value in (('code128', '12345'), ('code39', 'AB'),
     mods = el.modules()
     # What the three sinks used to compute for themselves, from the widths.
     # A symbology whose line prints above the bars - the UPC/EAN extension -
-    # starts them that far down, which is the offset barcode_layout applies.
+    # starts them that far down, which is the offset barcode_layout applies. An
+    # EAN-13's guard bars, its first, middle and last two, are 13 dots longer.
     top = el.text_height() if el.text_above else 0
+    guards = (0, 1, 14, 15, 28, 29) if symbology == 'ean13' else ()
     expected, x = [], 0
     for index, width in enumerate(mods):
         if index % 2 == 0 and width:
-            expected.append((x, top, width * 3, 60))
+            expected.append((x, top, width * 3,
+                             73 if index // 2 in guards else 60))
         x += width * 3
     check(f"{symbology}'s rects are the bars it always drew",
           layout['rects'] == expected,
@@ -4229,6 +5209,137 @@ check(r"\& comes back into the box as a line break",
       textraster.to_editor(r"top\&bottom") == "top\nbottom")
 check("switching wrapping off joins the lines rather than leaving a break",
       textraster.join_lines(r"top\&bottom") == "top bottom")
+
+from zplcore.model import TextBlock
+
+# A printer reads more than \& in a ^FB: \\ is one backslash, and it drops one
+# before anything else, \# with the character after it and \(..) whole. As a
+# ZT410 printed each
+_fb_printed = {r'a\b': ['ab'], r'a\\b': [r'a\b'], r'a\&b': ['a', 'b'],
+               r'a\\\\b': [r'a\\b'], r'a\(b': ['ab'], 'ab\\': ['ab'],
+               r'one\\two\&C:\\x': [r'one\two', r'C:\x'],
+               r'one\&t\wo': ['one', 'two'], r'x\ bcd ef': ['x bcd ef'],
+               r'a\-b': ['a-b'], r'a\.b': ['a.b'], 'a\\\nb': ['ab'],
+               r'a\#bcdefg': ['acdefg'], r'a\#b\&cd': ['a', 'cd'],
+               r'a\#b\\cd': [r'a\cd'], r'a\##b': ['ab'], r'a\(b)c': ['ab)c'],
+               r'a\(12)c': ['ac']}
+check("a ^FB's backslashes are read as a printer reads them",
+      {d: FieldBlock.paragraphs(d) for d in _fb_printed} == _fb_printed,
+      {d: FieldBlock.paragraphs(d) for d in _fb_printed})
+
+def _fb_page(field):
+    return ZPLRenderer(400, 120, 203).render(
+        f"^XA^PW400^LL120^FO9,9^A0N,30,30{field}^FS^XZ").tobytes()
+check("and drawn so: \\\\ in one as \\ out of one, and a lone one not at all",
+      _fb_page(r'^FB300,2^FDC:\\dir') == _fb_page(r'^FDC:\dir')
+      and _fb_page(r'^FB300,2^FDC:\dir') == _fb_page('^FDC:dir')
+      != _fb_page(r'^FDC:\dir'))
+check("a ^TB prints each as it is",
+      TextBlock(300, 60).paragraphs(r'a\\b\&c') == [r'a\\b\&c'])
+
+# A backslash before anything else in a ^FB is a soft hyphen, a place its word may
+# break, with a hyphen if it does (tests/fixtures/soft_hyphens.json)
+import json as _shy_json
+from zplcore import textraster as _shy_raster
+_soft = _shy_json.loads((Path(__file__).parent / 'fixtures'
+                         / 'soft_hyphens.json').read_text())
+_off, _tried = {}, 0
+for _font, _data in _soft.items():
+    if _font == 'what':
+        continue
+    for _d, _indents in _data.items():
+        for _indent, _widths in _indents.items():
+            for _w, _want in _widths.items():
+                _tried += 1
+                _doc = zpl_parser.parse_zpl(
+                    f"^XA^PW832^LL1243^FO9,9^A{_font}^FB{_w},8,0,L,{_indent}"
+                    f"^FD{_d}^FS^XZ")[0]
+                _el = _doc.elements[0]
+                _cell = _el.cell(_doc.font_path, _doc.dpi)
+                _got = [line.replace('\u00ad', '-') for line, _hangs in
+                        _shy_raster.breaks(
+                            _doc.display_text(_el), _el.face(_doc.font_path),
+                            _cell.height, _cell.width, _el.block, _cell.row_gap)]
+                if _got != _want:
+                    _off[_font, _d, _indent, _w] = (_got, _want)
+check(f"a word with soft hyphens breaks where a printer broke it ({_tried} "
+      "blocks)", not _off, dict(list(_off.items())[:5]))
+_shy = zpl_parser.parse_zpl(
+    "^XA^FO9,9^A0N,30,30^FB90,3^FDabcd\\efgh^FS^XZ")[0]
+check("and one is neither typed text nor lost from the file",
+      _shy_raster.to_editor(_shy.elements[0].text, _shy.elements[0].block)
+      == 'abcdefgh' and "^FDabcd\\efgh^FS" in _shy.to_zpl(),
+      _shy.to_zpl())
+check("a block that breaks a word only at a soft hyphen holds it whole",
+      _shy_raster.fits_block('abcd\\efgh', _shy.elements[0].face(None), 30, 30,
+                             _shy.elements[0].block, 90)
+      and not _shy_raster.fits_block('abcdefgh', _shy.elements[0].face(None),
+                                     30, 30, _shy.elements[0].block, 90))
+
+# A ZT410 sent a ^FB whose data ended in a backslash with nothing after it, or in
+# \# without the character that is part of it, stopped until it was restarted, so
+# neither is ever written. They print nothing
+def _fb_sent(field, printing=True):
+    _doc = zpl_parser.parse_zpl(f"^XA^FO9,9^A0N,30,30{field}^FS^XZ")[0]
+    return re.search(r'\n(\^F[HDVN].*?)\^FS\n',
+                     _doc.to_zpl(explicit_flips=printing), re.DOTALL)[1]
+_fb_ends = {'^FD\\': '^FD', '^FDa \\': '^FDa ', '^FDa\\&\\': '^FDa\\&',
+            '^FDa\\\\\\': '^FDa\\\\', '^FDa\\#': '^FDa', '^FDa\\#\\\\': '^FDa\\#\\',
+            '^FH^FDa\\_23': '^FH_^FDa', '^FH^FDa_5C': '^FH_^FDa',
+            '^FN1^FDa\\': '^FN1^FDa', '^FDa\\^SNa\\,1,N': '^FDa^SNa,1,N',
+            # nor with only what a printer passes over after it
+            '^FDa\\\n': '^FDa\n', '^FDa \\\r\n': '^FDa \r\n',
+            '^FDa\\\n\\\n': '^FDa\\\n\\\n',
+            # and what is safe there stays
+            '^FDa\\\\': '^FDa\\\\', '^FDa\\&': '^FDa\\&', '^FDa\\b': '^FDa\\b',
+            '^FH^FDa_5C\\': '^FH_^FDa_5C\\', '^FH^FDa\\_0D_0A': '^FH_^FDa\\_0D_0A',
+            '^FDa\\ ': '^FDa\\ ', '^FDa\\#b': '^FDa\\#b', '^FDa\\\\#': '^FDa\\\\#',
+            '^FDa\\(': '^FDa\\('}
+check("a ^FB is never sent, nor saved, ending in a backslash code cut short",
+      {_d: _fb_sent('^FB300,2' + _d) for _d in _fb_ends} == _fb_ends
+      and _fb_sent('^FB300,2^FDa\\', False) == '^FDa',
+      {_d: _fb_sent('^FB300,2' + _d) for _d in _fb_ends})
+check("but text in no block, a ^TB or a bar code is, where it prints or is read",
+      [_fb_sent(_d) for _d in ('^FDa\\', '^TBN,300,60^FDa\\', '^BXN,5,200^FDa\\')]
+      == ['^FDa\\'] * 3)
+
+# The text box shows what prints, and what is typed into it is written so that
+# it does: by the block it is in, None for text in none
+def _boxed(data, block, kind, typed=None):
+    """The text box for a field's data, and the data after an edit."""
+    _e = TextElement(0, 0, data)
+    _e.block = block
+    _box = textraster.to_editor(data, block)
+    return _box, textraster.typed_data(_box if typed is None else typed, _e,
+                                       kind)
+
+check("a backslash typed into a ^FB is written as two, and shows as one",
+      _boxed('x', FieldBlock(300, 2), 'FB', 'C:\\dir\nb')[1] == r'C:\\dir\&b'
+      and _boxed(r'C:\\dir\&b', FieldBlock(300, 2), 'FB')
+      == ('C:\\dir\nb', r'C:\\dir\&b'))
+check("one a file has a printer drop does not show, and stays in the file "
+      "until the text is edited",
+      _boxed(r'C:\dir', FieldBlock(300, 2), 'FB') == ('C:dir', r'C:\dir')
+      and _boxed(r'C:\dir', FieldBlock(300, 2), 'FB', 'C:dirs')[1] == 'C:dirs')
+check("text in no block, and a ^TB's, is written as it is typed",
+      _boxed(r'C:\dir', None, None, r'C:\dirs')[1] == r'C:\dirs'
+      and _boxed(r'C:\dir', TextBlock(300, 60), 'TB', r'C:\dirs')
+      == (r'C:\dir', r'C:\dirs'))
+check("going into a ^FB and out of it, or to a ^TB, prints the same text",
+      [_boxed(r'C:\dir', None, 'FB')[1],
+       _boxed(r'C:\dir', TextBlock(300, 60), 'FB')[1],
+       _boxed(r'C:\\dir', FieldBlock(300, 2), 'TB')[1],
+       textraster.join_lines(_boxed(r'C:\\dir', FieldBlock(300, 2), None)[1],
+                             FieldBlock(300, 2))]
+      == [r'C:\\dir', r'C:\\dir', r'C:\dir', r'C:\dir'])
+_fb_typed = TextElement(0, 0, r'C:\\dir\&b', 30, 30, font_code='0')
+_fb_plain = TextElement(0, 0, r'C:\dir', 30, 30, font_code='0')
+check("a line break typed gets the text a block as wide as it prints",
+      _fb_typed.default_block(None, 203, FieldBlock(1)).width
+      == _fb_plain.default_block(None, 203).width
+      == _fb_plain.printed_width() + 1,
+      (_fb_typed.default_block(None, 203, FieldBlock(1)).width,
+       _fb_plain.default_block(None, 203).width, _fb_plain.printed_width()))
 
 # switching wrapping on must not move the element
 wdoc = Document(812, 1218, dpi=203)
@@ -4465,8 +5576,8 @@ rw.canvas.set_zoom(1.0)
 reversed_canvas = QImage(200, 150, QImage.Format_ARGB32); reversed_canvas.fill(Qt.white)
 rw.canvas.render(reversed_canvas)
 check("the canvas inverts a reversed field's ink against the real box beneath it",
-      QColor(reversed_canvas.pixel(30, 30)).red() > 200,
-      QColor(reversed_canvas.pixel(30, 30)).getRgb())
+      QColor(reversed_canvas.pixel(26, 30)).red() > 200,
+      QColor(reversed_canvas.pixel(26, 30)).getRgb())
 check("...and leaves the rest of the box untouched",
       QColor(reversed_canvas.pixel(15, 30)).red() < 50,
       QColor(reversed_canvas.pixel(15, 30)).getRgb())
@@ -4656,6 +5767,18 @@ _prow(_PCheck, 'wrap').setChecked(False)
 check("clearing Wrap joins the lines, and the text box shows them joined",
       p_text.block is None and '\n' not in _prow(_PText, 'text').toPlainText(),
       _prow(_PText, 'text').toPlainText())
+_p_steps = []
+for _p_do in (lambda: _prow(_PText, 'text').setPlainText('C:\\dir'),
+              lambda: _prow(_PCheck, 'wrap').setChecked(True),
+              lambda: _prow(_PText, 'text').setPlainText('C:\\dirs'),
+              lambda: _prow(_PCheck, 'wrap').setChecked(False)):
+    _p_do()
+    _p_steps.append((p_text.text, _prow(_PText, 'text').toPlainText()))
+check("a backslash prints wrapped and unwrapped, and the text box always "
+      "shows the one that was typed",
+      _p_steps == [('C:\\dir', 'C:\\dir'), ('C:\\\\dir', 'C:\\dir'),
+                   ('C:\\\\dirs', 'C:\\dirs'), ('C:\\dirs', 'C:\\dirs')],
+      _p_steps)
 pp.finish_edit()
 
 # A change made elsewhere is read back in
@@ -5441,15 +6564,6 @@ check("with no ^CF at all, ZPL's own default font applies",
       (bare.elements[0].font_code, bare.elements[0].font_height,
        bare.elements[0].font_width) == ('A', 9, 5),
       (bare.elements[0].font_code, bare.elements[0].font_height))
-# A barcode with no ^A prints its line in ^CF's font, and a save writes no
-# ^CF, so it takes that font as its own ^A: the file grows one, and prints
-# what it printed (FUNCTIONAL_SPEC 8.3).
-bc_cf = zpl_parser.parse_zpl(
-    "^XA^PW812^LL1218^CF0,40,40\n^FO50,50^BY2^BC,100^FD123^FS^XZ")[0]
-check("^CF puts its font on a barcode that had none, so a save keeps what prints",
-      '^A0N,40,40\n^BC' in bc_cf.elements[0].to_zpl(),
-      bc_cf.elements[0].to_zpl().replace('\n', ' '))
-
 # ^CI used to be reported as a command a save would drop, which it was; it
 # is carried now (see the ^CI section further down), so it must not be
 check("^CI is no longer reported, now that it is carried",
@@ -5575,6 +6689,97 @@ check("a wrapped block's footprint transposes too",
       (rb.width, rb.height) == (upright_box[1], upright_box[0]),
       (upright_box, (rb.width, rb.height)))
 
+# An image's white dots print nothing: a printer let what was under them show
+# through, whichever way the image was recalled, and a ^FR turned over exactly
+# what was under its black ones. All three drawings used to paint a white box.
+from zplcore import graphic_store
+graphic_store.store('R:HALVES.GRF', Image.new('1', (16, 8), 1))
+graphic_store.recall('R:HALVES.GRF').paste(0, (0, 0, 8, 8))
+_halves = '^GFA,16,16,2,' + 'FF00' * 8
+_seen_through, _through_canvas = {}, {}
+_over = qt_main.ZPLDesignerWindow()
+for _name, _image in (('^GF', _halves), ('^XG', '^XGR:HALVES.GRF,1,1'),
+                      ('^IM', '^IMR:HALVES.GRF')):
+    for _turned_over in ('', '^FR'):
+        _zpl = ("^XA^PW812^LL1218^FO100,96^GB60,4,4^FS"
+                f"^FO120,94{_turned_over}{_image}^FS^XZ")
+        # In the black half and in the white, on the rule and off it
+        _spots = [(123, 98), (123, 95), (133, 98), (133, 95)]
+        _drawn = ZPLRenderer(812, 1218).render(_zpl).convert('L')
+        _seen_through[_name, _turned_over] = [
+            _drawn.getpixel(p) < 100 for p in _spots]
+        _over.unsaved_changes = False
+        _over.canvas.set_document(zpl_parser.parse_zpl(_zpl)[0])
+        _over.canvas.set_zoom(1.0)
+        _surface = QImage(812, 1218, QImage.Format_ARGB32)
+        _surface.fill(Qt.white)
+        _over.canvas.render(_surface)
+        _through_canvas[_name, _turned_over] = [
+            (_surface.pixel(*p) & 0xFF) < 100 for p in _spots]
+_as_printed = {(name, over): [not over, True, True, False]
+               for name in ('^GF', '^XG', '^IM') for over in ('', '^FR')}
+check("the preview lets what is under an image's white dots show, and ^FR "
+      "turns over what is under its black ones",
+      _seen_through == _as_printed, _seen_through)
+check("and so does the Qt canvas", _through_canvas == _as_printed,
+      _through_canvas)
+_loaded = ZPLRenderer(812, 1218).render(
+    "^XA^PW812^LL1218^FO0,2^GB60,4,4^FS^ILR:HALVES.GRF^XZ").convert('L')
+check("an ^IL adds its dots to what is already there",
+      [_loaded.getpixel(p) < 100 for p in ((3, 3), (3, 0), (12, 3), (12, 0))]
+      == [True, True, True, False])
+graphic_store.delete('R:HALVES.GRF')
+
+# ^LR is one ^FR on every field after it, as a printer had it to the dot: the
+# preview and the canvas drew nothing for it, and a file with it on for only
+# some of its fields was saved with it on for all of them, or none.
+_lr_fields = ("^FO20,20^GB100,60,60{0}^FS", "^FO40,30^GB120,20,20{0}^FS",
+              "^FO150,20^BY2^BCN,50{0}^FD12^FS",
+              "^FO20,60{0}^GFA,8,8,1,FF818181818181FF^FS",
+              "^FO30,34^A0N,30,30{0}^FDHELLO^FS", "^FO60,24^GD60,50,4{0}^FS",
+              "^FO90,24^GE40,40,6{0}^FS", "^FO24,24^GSN,30,30{0}^FDA^FS",
+              "^FO200,30{0}" + _halves + "^FS")
+def _lr_label(*turned, before='', after=''):
+    return ("^XA^PW812^LL1218" + before + ''.join(
+        field.format('^FR' if number in turned else '')
+        for number, field in enumerate(_lr_fields)) + after + "^XZ")
+def _lr_drawn(zpl):
+    return ZPLRenderer(812, 1218).render(zpl).convert('L').tobytes()
+_lr_every = range(len(_lr_fields))
+_lr_want = _lr_drawn(_lr_label(*_lr_every))
+check("^LRY draws every field as ^FR does, and with ^FR too still turns over "
+      "once",
+      _lr_drawn(_lr_label(before='^LRY')) == _lr_want
+      and _lr_drawn(_lr_label(*_lr_every, before='^LRY')) == _lr_want
+      and _lr_drawn(_lr_label()) != _lr_want)
+def _lr_canvas(zpl):
+    _over.unsaved_changes = False
+    _over.canvas.set_document(zpl_parser.parse_zpl(zpl)[0])
+    _over.canvas.set_zoom(1.0)
+    surface = QImage(812, 1218, QImage.Format_ARGB32)
+    surface.fill(Qt.white)
+    _over.canvas.render(surface)
+    return bytes(surface.constBits())
+check("and so does the Qt canvas",
+      _lr_canvas(_lr_label(before='^LRY')) == _lr_canvas(_lr_label(*_lr_every))
+      != _lr_canvas(_lr_label()))
+for _zpl, _on, _own, _why in (
+        (_lr_label(before='^LRY'), True, [], "over a whole label stays one"),
+        (_lr_label(before='^LRY', after='^LRN'), True, [],
+         "turned off after the last field does too"),
+        (_lr_label().replace('^FO40,30', '^LRY^FO40,30'), False,
+         list(_lr_every)[1:], "from the second field on is their ^FR"),
+        (_lr_label(before='^LRY').replace('^FO40,30', '^LRN^FO40,30'), False,
+         [0], "for the first field is its ^FR"),
+        (_lr_label(after='^LRY'), False, [], "after every field turns none")):
+    _doc = zpl_parser.parse_zpl(_zpl)[0]
+    check(f"an ^LR {_why}, and prints the same once saved",
+          _doc.transform.reverse == _on
+          and [n for n, _el in enumerate(_doc.elements)
+               if _el.reverse_print] == _own
+          and _lr_drawn(_doc.to_zpl()) == _lr_drawn(_zpl),
+          (_doc.transform.reverse, [_el.reverse_print for _el in _doc.elements]))
+
 # drawn, not merely stored: the ink has to land inside the turned box
 def _ink_box(image, element):
     """The bounds of the black ink inside an element's box, or None."""
@@ -5596,6 +6801,8 @@ rt = rw.document.add_text_element('Turned')
 rt.x, rt.y = 40, 40
 rt.font_path = FONT
 rw.document.sync_text_width(rt)
+# Unselected: the outline round a selected one covers its outer dots
+rw.document.clear_selection()
 rw.canvas.set_zoom(1.0)
 
 shapes = {}
@@ -6640,15 +7847,16 @@ preview = ZPLRenderer(400, 400).render(pdoc.to_zpl()).convert('L')
 _pcell = pt.cell(pdoc.font_path, pdoc.dpi)
 expected = textraster.raster_block(
     pt.text, ZPLRenderer.DEFAULT_FONT_PATH, _pcell.height, _pcell.width,
-    pt.block, gap=_pcell.row_gap,
+    pt.block, gap=_pcell.row_gap, baseline=_pcell.baseline,
     measure=textraster.measurer(None, _pcell.height, _pcell.width,
                                 _pcell.row_gap)[0])
 def _rows(get, width, height):
     return [y for y in range(height) if any(get(x, y) for x in range(width))]
 preview_rows = _rows(lambda x, y: preview.getpixel((x, y)) < 128,
                      expected.width, expected.height)
-raster_rows = _rows(lambda x, y: expected.getpixel((x, y))[3] > 0,
-                    expected.width, expected.height)
+raster_rows = [y - textraster.headroom(_pcell.height) for y in _rows(
+    lambda x, y: expected.getpixel((x, y))[3] >= 128,
+    expected.width, expected.height)]
 check("the preview puts a block's lines where the canvas does",
       preview_rows == raster_rows,
       (preview_rows[:6], raster_rows[:6]))
@@ -6946,8 +8154,8 @@ check("a ^FR after the ^GC reverses the circle, and is written before it",
       _fr_circle.to_zpl().replace('\n', ' '))
 _typed_circle = zpl_parser.parse_zpl(
     "^XA^PW812^LL1218^FT50,250^GC100,4^FS^XZ")[0].elements[0]
-check("^FT gives a circle its bottom-left corner, as it does a frame",
-      (_typed_circle.y, _typed_circle.y + _typed_circle.height) == (150, 250)
+check("^FT gives a circle the dot at its bottom left, as it does a frame",
+      (_typed_circle.y, _typed_circle.y + _typed_circle.height) == (151, 251)
       and "^FT50,250\n" in _typed_circle.to_zpl(),
       (_typed_circle.y, _typed_circle.to_zpl().replace('\n', ' ')))
 _hidden_doc = Document(400, 400)
@@ -7127,8 +8335,8 @@ check("a ^FR after the ^GD reverses the line, and is written before it",
       _fr_diagonal.to_zpl().replace('\n', ' '))
 _typed_diagonal = zpl_parser.parse_zpl(
     "^XA^PW812^LL1218^FT50,250^GD100,50,4^FS^XZ")[0].elements[0]
-check("^FT gives a diagonal its bottom-left corner, as it does a frame",
-      (_typed_diagonal.y, _typed_diagonal.y + _typed_diagonal.height) == (200, 250)
+check("^FT gives a diagonal the dot at its bottom left, as it does a frame",
+      (_typed_diagonal.y, _typed_diagonal.y + _typed_diagonal.height) == (201, 251)
       and "^FT50,250\n" in _typed_diagonal.to_zpl(),
       (_typed_diagonal.y, _typed_diagonal.to_zpl().replace('\n', ' ')))
 _unplaced = zpl_parser.parse_zpl("^XA^FO10,20^FS^GD100,50,4^FS^XZ")[0].elements
@@ -7147,6 +8355,31 @@ check("a hidden, grouped diagonal survives a round trip, still hidden and groupe
       and _kept_back[1].group == (1,),
       [(type(e).__name__, e.print_enabled, e.group) for e in _kept_back])
 
+# Where each row of a ^GD starts, from its box's left edge, as a ZT410 drew it
+# into its memory. The left end of the row's run goes from corner to corner,
+# so the line reaches past the box by the length of the run, which is never
+# under 2 dots.
+_gd_starts = {
+    (50, 30, 'L'): [1, 3, 4, 6, 8, 9, 11, 13, 14, 16, 18, 19, 21, 23, 24, 26, 28,
+                    29, 31, 33, 34, 36, 38, 39, 41, 43, 44, 46, 48, 49],
+    (33, 17, 'R'): [32, 30, 28, 26, 24, 22, 20, 18, 16, 14, 12, 10, 8, 6, 4, 2, 1],
+    (100, 50, 'L'): list(range(2, 101, 2)),
+    (200, 20, 'R'): list(range(190, -1, -10)),
+    (3, 3, 'R'): [2, 1, 0],
+    (20, 150, 'R'): [20] * 7 + [19] * 8 + [18] * 7 + [17] * 8 + [16] * 7 + [15] * 8}
+_off = {}
+for (_w, _h, _lean), _starts in _gd_starts.items():
+    for _t, _run in ((1, 2), (2, 2), (3, 3), (10, 10)):
+        _rows = geometry.diagonal_rows(DiagonalLineElement(0, 0, _w, _h, _t, 'B', _lean))
+        _line = ZPLRenderer(400, 300).render(
+            f"^XA^PW400^LL300^FO50,50^GD{_w},{_h},{_t},B,{_lean}^FS^XZ").convert('1')
+        _shown = [ImageOps.invert(_line.crop((0, 50 + y, 400, 51 + y)).convert('L')).getbbox()
+                  for y in range(len(_starts))]
+        if (len(_rows) != _h or _rows[:len(_starts)] != [(x, _run) for x in _starts]
+                or _shown != [(50 + x, 0, 50 + x + _run, 1) for x in _starts]):
+            _off[_w, _h, _lean, _t] = (_rows[:5], _shown[:5])
+check("a diagonal line is drawn on the dots a printer put it on", not _off, _off)
+
 # the preview: a run of `thickness` dots on every row, corner to corner
 def _runs(image, x0, x1, rows):
     """For each row, the (first, last) dark column between x0 and x1."""
@@ -7159,25 +8392,26 @@ def _runs(image, x0, x1, rows):
 _leaning_zpl = "^XA^PW400^LL300^FO50,50^GD200,100,10^FS^XZ"
 _leaning = ZPLRenderer(400, 300).render(_leaning_zpl).convert('L')
 check("the preview leans ^GD right: its runs run from the bottom-left up to the top-right",
-      _runs(_leaning, 0, 400, (149, 50)) == [(50, 59), (240, 249)],
+      _runs(_leaning, 0, 400, (149, 50)) == [(50, 59), (248, 257)],
       _runs(_leaning, 0, 400, (149, 50)))
 check("with every row exactly as thick as the line",
       all(run is not None and run[1] - run[0] + 1 == 10
           for run in _runs(_leaning, 0, 400, range(50, 150))),
       [run for run in _runs(_leaning, 0, 400, range(50, 150))
        if run is None or run[1] - run[0] + 1 != 10])
-check("and its ink fills exactly the box the model claims",
-      _preview_ink(_leaning_zpl, 400, 300) == (50, 50, 200, 100),
+check("and its ink as tall as its box, and past the right of it by the line",
+      _preview_ink(_leaning_zpl, 400, 300) == (50, 50, 208, 100),
       _preview_ink(_leaning_zpl, 400, 300))
 _backslash = ZPLRenderer(400, 300).render(
     "^XA^PW400^LL300^FO50,50^GD200,100,10,,L^FS^XZ").convert('L')
 check("and leans an L the other way, top-left down to bottom-right",
-      _runs(_backslash, 0, 400, (50, 149)) == [(50, 59), (240, 249)],
+      _runs(_backslash, 0, 400, (50, 149)) == [(52, 61), (250, 259)],
       _runs(_backslash, 0, 400, (50, 149)))
 _solid = ZPLRenderer(400, 300).render(
-    "^XA^PW400^LL300^FO50,50^GD200,100,500^FS^XZ").convert('L')
-check("a line as thick as its box is wide fills the box",
-      _runs(_solid, 0, 400, (50, 100, 149)) == [(50, 249)] * 3,
+    "^XA^PW400^LL300^FO50,50^GD100,100,100^FS^XZ").convert('L')
+check("a line as thick as its box is wide still leans across it, as printed",
+      _runs(_solid, 0, 400, (50, 100, 149))
+      == [(149, 248), (99, 198), (50, 149)],
       _runs(_solid, 0, 400, (50, 100, 149)))
 _slashed = ZPLRenderer(400, 300).render(
     "^XA^PW400^LL300^FO50,50^GB200,100,100^FS"
@@ -7189,9 +8423,9 @@ _fr_line = ZPLRenderer(400, 300).render(
     "^XA^PW400^LL300^FO50,50^GB100,100,100^FS"
     "^FO50,50^FR^GD200,100,10,W^FS^XZ").convert('L')
 check("^FR inverts under the line's own run, ignoring its colour",
-      _fr_line.getpixel((54, 149)) > 200 and _fr_line.getpixel((245, 50)) < 100
+      _fr_line.getpixel((54, 149)) > 200 and _fr_line.getpixel((252, 50)) < 100
       and _fr_line.getpixel((100, 50)) < 100,
-      (_fr_line.getpixel((54, 149)), _fr_line.getpixel((245, 50)),
+      (_fr_line.getpixel((54, 149)), _fr_line.getpixel((252, 50)),
        _fr_line.getpixel((100, 50))))
 
 dw = qt_main.ZPLDesignerWindow()
@@ -7207,9 +8441,9 @@ def _slash_dark(x, y):
     return (slashed.pixel(x, y) & 0xFFFFFF) < 0x646464
 
 check("and the canvas draws the same line, the other two corners empty",
-      _slash_dark(64, 145) and _slash_dark(241, 52)
+      _slash_dark(64, 145) and _slash_dark(253, 51)
       and not _slash_dark(55, 55) and not _slash_dark(245, 145),
-      (_slash_dark(64, 145), _slash_dark(241, 52),
+      (_slash_dark(64, 145), _slash_dark(253, 51),
        _slash_dark(55, 55), _slash_dark(245, 145)))
 
 # the thickness is a run along each row, so it is held to the width and
@@ -7326,8 +8560,8 @@ check("a ^FR after the ^GE reverses the ellipse, and is written before it",
       _fr_ellipse.to_zpl().replace('\n', ' '))
 _typed_ellipse = zpl_parser.parse_zpl(
     "^XA^PW812^LL1218^FT50,250^GE100,50,4^FS^XZ")[0].elements[0]
-check("^FT gives an ellipse its bottom-left corner, as it does a frame",
-      (_typed_ellipse.y, _typed_ellipse.y + _typed_ellipse.height) == (200, 250)
+check("^FT gives an ellipse the dot at its bottom left, as it does a frame",
+      (_typed_ellipse.y, _typed_ellipse.y + _typed_ellipse.height) == (201, 251)
       and "^FT50,250\n" in _typed_ellipse.to_zpl(),
       (_typed_ellipse.y, _typed_ellipse.to_zpl().replace('\n', ' ')))
 _unplaced = zpl_parser.parse_zpl("^XA^FO10,20^FS^GE100,50,4^FS^XZ")[0].elements
@@ -7352,9 +8586,48 @@ check("a hidden, grouped ellipse survives a round trip, still hidden and grouped
       and _kept_back[1].group == (1,),
       [(type(e).__name__, e.print_enabled, e.group) for e in _kept_back])
 
-# the ring: the outer box inset by the thickness, until it meets in the middle
-check("an ellipse's hole is its box inset by the thickness on every side",
-      geometry.ellipse_hole(EllipseElement(0, 0, 200, 100, 10)) == (10, 10, 180, 80),
+# How thick a border a ZT410 put on each side of a shape, drawn into its memory
+# and read back: a dot over the thickness for a circle or an ellipse and never
+# under 3, never under 2 for a rounded box, and as asked for a square one. The
+# preview, and the Qt canvas, against each across the middle and down it.
+_borders = {'^GC20,1': 3, '^GC31,2': 3, '^GC30,3': 4, '^GC60,5': 6,
+            '^GC100,8': 9, '^GC150,12': 13, '^GC190,50': 51,
+            '^GE100,40,1': 3, '^GE100,40,2': 3, '^GE100,40,5': 6,
+            '^GE190,150,20': 21, '^GE190,150,50': 51,
+            '^GB100,60,1,B,2': 2, '^GB100,60,1,B,8': 2, '^GB100,60,2,B,8': 2,
+            '^GB100,60,5,B,8': 5, '^GB100,60,12,B,2': 12, '^GB100,60,1': 1,
+            '^GB40,20,2': 2}
+_off = {}
+_bordered = qt_main.ZPLDesignerWindow()
+_bordered.unsaved_changes = False
+for _shape, _want in _borders.items():
+    _zpl = f"^XA^PW812^LL1218^FO60,60{_shape}^FS^XZ"
+    _doc = zpl_parser.parse_zpl(_zpl)[0]
+    _el = _doc.elements[0]
+    _bordered.canvas.set_document(_doc)
+    _bordered.canvas.set_zoom(1.0)
+    _surface = QImage(812, 1218, QImage.Format_ARGB32)
+    _surface.fill(Qt.white)
+    _bordered.canvas.render(_surface)
+    _drawn = ZPLRenderer(812, 1218).render(_zpl).convert('L')
+    _mid = (60 + _el.width // 2, 60 + _el.height // 2)
+    for _where, _dark in (
+            ('preview', lambda x, y: _drawn.getpixel((x, y)) < 128),
+            ('canvas', lambda x, y: (_surface.pixel(x, y) & 0xFF) < 128)):
+        _got = [next(i for i in range(200) if not _dark(*at(i))) for at in (
+            lambda i: (60 + i, _mid[1]), lambda i: (59 + _el.width - i, _mid[1]),
+            lambda i: (_mid[0], 60 + i), lambda i: (_mid[0], 59 + _el.height - i))]
+        if _got != [_want] * 4:
+            _off[_shape, _where] = (_want, _got)
+check("a border is as thick as a printer made it, in the preview and on the "
+      "Qt canvas", not _off, _off)
+check("and is still the thickness asked for in the file",
+      "^GC150,12\n" in zpl_parser.parse_zpl(
+          "^XA^FO60,60^GC150,12^FS^XZ")[0].to_zpl())
+
+# the ring: the outer box inset by the border, until it meets in the middle
+check("an ellipse's hole is its box inset by its border on every side",
+      geometry.ellipse_hole(EllipseElement(0, 0, 200, 100, 10)) == (11, 11, 178, 78),
       geometry.ellipse_hole(EllipseElement(0, 0, 200, 100, 10)))
 check("and there is none once the border reaches half the shorter side",
       geometry.ellipse_hole(EllipseElement(0, 0, 200, 100, 50)) is None,
@@ -7363,14 +8636,14 @@ check("and there is none once the border reaches half the shorter side",
 # the preview cuts the same ring
 _oval_zpl = "^XA^PW400^LL300^FO50,50^GE200,100,10^FS^XZ"
 _oval = ZPLRenderer(400, 300).render(_oval_zpl).convert('L')
-check("the preview draws ^GE as a ring, the thickness deep at the ends of both axes",
+check("the preview draws ^GE as a ring, its border deep at the ends of both axes",
       _runs(_oval, 0, 400, (100,)) == [(50, 249)]
-      and [_oval.getpixel((150, y)) < 128 for y in (50, 59, 60)] == [True, True, False]
-      and [_oval.getpixel((x, 100)) < 128 for x in (59, 60, 239, 240)]
+      and [_oval.getpixel((150, y)) < 128 for y in (50, 60, 61)] == [True, True, False]
+      and [_oval.getpixel((x, 100)) < 128 for x in (60, 61, 238, 239)]
       == [True, False, False, True],
       (_runs(_oval, 0, 400, (100,)),
-       [_oval.getpixel((150, y)) for y in (50, 59, 60)],
-       [_oval.getpixel((x, 100)) for x in (59, 60, 239, 240)]))
+       [_oval.getpixel((150, y)) for y in (50, 60, 61)],
+       [_oval.getpixel((x, 100)) for x in (60, 61, 238, 239)]))
 check("with nothing in the corners of its box or the middle",
       _oval.getpixel((52, 52)) > 200 and _oval.getpixel((150, 100)) > 200,
       (_oval.getpixel((52, 52)), _oval.getpixel((150, 100))))
@@ -7564,7 +8837,7 @@ _typed_gs = zpl_parser.parse_zpl(
     "^XA^PW812^LL1218^FT50,250^GSN,40,40^FDA^FS^XZ")[0].elements[0]
 check("^FT names the bottom of the symbol's cell, not Table 33's three "
       "quarters: 48 below ^GSN,40,40's top",
-      (_typed_gs.y, _typed_gs.typeset) == (202, 48)
+      (_typed_gs.y, _typed_gs.typeset) == (203, 48)
       and _typed_gs.to_zpl().startswith("^FT50,250\n"),
       (_typed_gs.y, _typed_gs.typeset, _typed_gs.to_zpl().replace('\n', ' ')))
 # The same label: ^FT50,250^GSN,48,48^FDA, then ^FT^A0N,40,40^FDX with both
@@ -7576,7 +8849,7 @@ _pen_gs = zpl_parser.parse_zpl(
 check("a printed ^FT^GS: its cell's top 48 above the baseline, and the next "
       "field's ^FT point past the cell and its gap",
       (_pen_gs.elements[0].y, geometry.typeset_point(_pen_gs.elements[1]))
-      == (202, (102, 250)),
+      == (203, (102, 250)),
       (_pen_gs.elements[0].y, geometry.typeset_point(_pen_gs.elements[1])))
 _fr_gs = _symbol("^GSN,40,40^FR^FDA")
 check("^FR reverses the symbol, and is written just before its data",
@@ -7823,15 +9096,14 @@ check("written back as the ^FT it came from, at the same y",
 
 typed_frame = zpl_parser.parse_zpl(
     "^XA^PW812^LL1218^FT50,250^GB300,200,4^FS^XZ")[0].elements[0]
-check("^FT gives everything but text its bottom-left corner",
-      (typed_frame.y, typed_frame.y + typed_frame.height) == (50, 250),
+check("^FT gives everything but text the dot at its bottom left",
+      (typed_frame.y, typed_frame.y + typed_frame.height) == (51, 251),
       (typed_frame.y, typed_frame.height))
 
 # the baseline is where the file said, not merely somewhere above the y
 baseline_page = "^XA^PW400^LL300^FT50,150^A0N,40,40^FDHxy^FS^XZ"
 baseline_ink = _preview_ink(baseline_page, 400, 300)
-sat_on = baseline_ink[1] + textraster.baseline_offset(
-    TextElement(font_code='0').face() or ZPLRenderer.DEFAULT_FONT_PATH, 40)
+sat_on = baseline_ink[1] + textraster.baseline_offset(40)
 check("the preview puts the baseline on the y ^FT named",
       abs(sat_on - 150) <= 1, (sat_on, baseline_ink))
 
@@ -7881,7 +9153,7 @@ check("the preview draws the border where the model has it",
       _preview_ink("^XA^GB100,80,4^FS^XZ", 200, 200))
 
 # Page 127's spelling: an omitted coordinate is 0, not a reason to drop the field
-_qr = zpl_parser.parse_zpl("^XA^FO,20,20^BQ,2,10^FDMM,Atest^FS^XZ")[0]
+_qr = zpl_parser.parse_zpl("^XA^BY,,1^FO,20,20^BQ,2,10^FDMM,Atest^FS^XZ")[0]
 check("^FO,20,20 opens a field at 0,20",
       len(_qr.elements) == 1 and isinstance(_qr.elements[0], BarcodeElement)
       and (_qr.elements[0].x, _qr.elements[0].y) == (0, 20),
@@ -8017,9 +9289,9 @@ check("a line turned to R is followed down the label, not across it",
       (_gh.x, _gh.y) == (_ef.x, _ef.y + _ef.height),
       [(e.x, e.y, e.width, e.height) for e in (_ef, _gh)])
 _ab, _box, _cd = _chained(_mixed).elements[:3]
-check("a box leaves the pen where its ^FT put it, not after it",
+check("a box placed by ^FT leaves the pen at its other end, as a printer did",
       geometry.typeset_point(_box) == (_ab.x + _ab.width, 100)
-      and geometry.typeset_point(_cd) == geometry.typeset_point(_box),
+      and geometry.typeset_point(_cd) == (_box.x + 40, 100),
       [geometry.typeset_point(e) for e in (_ab, _box, _cd)])
 
 # What a 203 dpi printer made of each thing the manual leaves open, printed
@@ -8130,6 +9402,365 @@ check("a field turned to R stretched across the label keeps its baseline "
       (_wide.font_height, _wide.typeset) == (80, 60),
       (_wide.font_height, _wide.typeset))
 
+# Where a printer put text in its bitmap fonts, font 0 and P to V, ^GS symbols
+# and blocks, at every turn, by ^FO and by ^FT (tests/fixtures/placed_text.json).
+# The upright ^FO gives where the ink is in the field's box, so everything else
+# is where the box went, to the dot whatever letters this machine draws.
+import json as _json
+_placed_text = _json.loads(
+    (Path(__file__).parent / 'fixtures' / 'placed_text.json').read_text())
+
+def _placed(command, body):
+    """A field at 400,400, by `command` and its justification, on its own."""
+    named, _comma, justify = command.partition(',')
+    return (f"^{named}400,400{',' + justify if justify else ''}{body}^FS")
+
+_off, _resaved = {}, []
+for _field, _commands in _placed_text['ink'].items():
+    _upright = zpl_parser.parse_zpl("^XA^PW800^LL800" + _placed(
+        'FO', _field.format(o='N')) + "^XZ")[0].elements[0]
+    _l, _t, _r, _b = _commands.get('FO', {}).get('N') or _placed_text['ink'][
+        _field.replace('^FB100,3,4', '^FB100,1')]['FO']['N']
+    _ink = (_l + 400 - _upright.x, _t + 400 - _upright.y, _r - _l, _b - _t)
+    for _command, _turns_at in _commands.items():
+        # A right justified ^TB has its lines at the other side of it
+        _moved_ink = ',1' in _command and '^TB' in _field
+        for _turn, _want in _turns_at.items():
+            _zpl = "^XA^PW800^LL800" + _placed(
+                _command, _field.format(o=_turn)) + "^XZ"
+            _doc = zpl_parser.parse_zpl(_zpl)[0]
+            _el = _doc.elements[0]
+            _saved = _placed(_command, '').replace('^FS', '')
+            if _saved + '\n' not in _doc.to_zpl():
+                _resaved.append((_command, _turn, _field, _doc.to_zpl()))
+            if _moved_ink:
+                continue
+            _run, _stack = geometry.frame_size(_el)
+            # A ^TB in fonts P to V stands on another baseline by ^FT, or
+            # turned, than by an upright ^FO
+            _lower = (_el.baseline() - _upright.baseline()
+                      if '^TB' in _field else 0)
+            _x, _y, _w, _h = geometry._turned_rects(
+                [(_ink[0], _ink[1] + _lower, *_ink[2:])], _run, _stack,
+                _turn)[0]
+            _x += _el.x - 400
+            _y += _el.y - 400
+            _got = [_x, _y, _x + _w, _y + _h]
+            if _got != _want:
+                _off[_field, _command, _turn] = (_got, _want)
+check(f"text, symbols and blocks go where a printer put them "
+      f"({len(_placed_text['ink'])} fields, every turn, by ^FO and ^FT)",
+      not _off, _off)
+check("and each is written back at the point it came from",
+      not _resaved, _resaved)
+
+_off = {}
+for _field, _commands in _placed_text['pen'].items():
+    for _command, _turns_at in _commands.items():
+        for _turn, _want in _turns_at.items():
+            _doc = zpl_parser.parse_zpl(
+                "^XA^PW800^LL800" + _placed(_command, _field.format(o=_turn))
+                + "^FT^GB4,4,4^FS^XZ")[0]
+            _doc.follow_chains()
+            _got = [v - 400 for v in geometry.typeset_point(_doc.elements[1])]
+            if _got != _want:
+                _off[_field, _command, _turn] = (_got, _want)
+check("and the field after one starts where a printer started it",
+      not _off, _off)
+
+# ...and after everything else: bar codes, boxes, images and right justified
+# blocks (tests/fixtures/pen.json)
+_pens = _json.loads((Path(__file__).parent / 'fixtures' / 'pen.json').read_text())
+from zplcore import graphic_store
+graphic_store.store('R:LZT1.GRF', Image.new('1', (32, 8), 0))
+_off, _tried = {}, 0
+for _field, _commands in _pens['fields'].items():
+    for _command, _turns_at in _commands.items():
+        for _turn, _want in _turns_at.items():
+            _tried += 1
+            _zpl = ("^XA^PW900^LL900" + _placed(_command, _field.format(o=_turn))
+                    + "^FS^FT^FR^GB9,9,9^FS^XZ")
+            _doc = zpl_parser.parse_zpl(_zpl)[0]
+            _doc.follow_chains()
+            _x, _y = geometry.typeset_point(_doc.elements[-1])
+            _by_fo_qr = '^BQ' in _field and _command.startswith('FO')
+            _got = [_x - 400, _y - (0 if _by_fo_qr else 400)]
+            # The preview against the same with the point spelled out
+            _same = (ZPLRenderer(900, 900).render(_zpl).tobytes()
+                     == ZPLRenderer(900, 900).render(
+                         _zpl.replace("^FT^FR", f"^FT{_x},{_y}^FR")).tobytes())
+            if _got != _want or not _same:
+                _off[_field, _command, _turn] = (_got, _want, _same)
+graphic_store.delete('R:LZT1.GRF')
+check(f"a field after any other starts where a printer started it "
+      f"({_tried} of them), in the preview too", not _off, _off)
+_dots = '^FO300,120^GFA,32,32,4,' + 'F0' * 32 + '^FS'
+_after_dots = [_chained("^XA^FO50,40^A0N,30,30^FDAB^FS" + _between
+                        + "^FT^A0N,30,30^FDCD^FS^XZ").elements[-1]
+               for _between in ('', _dots)]
+check("a ^GF placed by ^FO leaves the pen where it was, as a printer did",
+      _after_dots[0].x > 50 and (_after_dots[0].x, _after_dots[0].y)
+      == (_after_dots[1].x, _after_dots[1].y),
+      [(e.x, e.y) for e in _after_dots])
+
+# Fonts P to V are font 0 at sizes of their own, at each magnification of each
+# (tests/fixtures/font0_sizes.json)
+_sizes = _json.loads(
+    (Path(__file__).parent / 'fixtures' / 'font0_sizes.json').read_text())
+_off = [(_code, _times, _char, _want)
+        for _code, _by_char in _sizes['advance'].items()
+        for _char, _wants in _by_char.items()
+        for _times, _want in enumerate(_wants, 1)
+        if _want is not None and TextElement(
+            0, 0, _char, 1, zpl_fonts.matrix(_code)[1] * _times,
+            font_code=_code).printed_width() != _want]
+check("a character in fonts P to V is as wide as a printer has it, at every "
+      "magnification: all but three of 547, and those by a dot",
+      len(_off) == 3 and all(_times >= 4 for _c, _times, _h, _w in _off), _off)
+_off = []
+for _code in 'PQRSTUV':
+    for _times in range(1, 11):
+        _h, _w = zpl_fonts.matrix(_code)
+        _one, _two = (TextElement(0, 0, _text, _h * _times, _w,
+                                  font_code=_code, direction=_way)
+                      for _text, _way in (('H', 'H'), ('HH', 'V')))
+        _depth = _one.character_layout()[1][1]
+        _got = (_one.baseline(), _depth - 1,
+                _two.character_layout()[1][1] - _depth)
+        _want = tuple(_sizes[_what][_code][_times - 1]
+                      for _what in ('foot', 'depth', 'row'))
+        if _got != _want:
+            _off.append((_code, _times, _got, _want))
+check("and stands on its own baseline, in a frame of its own depth, its "
+      "columns' rows font 0's height apart", not _off, _off)
+
+def _fixed(code, height, width, block=None, text='HH', **more):
+    el = TextElement(50, 50, text, height, width, font_code=code, **more)
+    el.block = block
+    return el
+
+check("its size is the nearest whole magnification of its matrix each way",
+      [_fixed('T', *_hw).cell()[:2] for _hw in
+       ((48, 42), (71, 62), (72, 63), (1, 1), (9999, 9999), (48, 84))]
+      == [(46, 39), (46, 39), (95, 79), (46, 39), (471, 400), (46, 79)],
+      [_fixed('T', *_hw).cell()[:2] for _hw in ((71, 62), (72, 63), (1, 1))])
+# ^AP,60 by itself has letters 49 dots high; in a ^FB a printer drew them 34,
+# and ten times P each line smaller than the one before
+_plain, _wrapped = (_fixed('P', 60, 54, _b).cell()
+                    for _b in (None, FieldBlock(400, 2, 0, 'L', 0)))
+check("a ^FB in one is font 0's, its lines that size apart, with the letters "
+      "rounded to the font's own sizes once more",
+      _plain.letters == ((49, 49),) and _wrapped[:2] == (49, 49)
+      and _wrapped.baseline is None
+      and set(_wrapped.letters) == {(34, 49)}, (_plain, _wrapped))
+_shrinks = _fixed('P', 200, 180, FieldBlock(800, 6, 0, 'L', 0)).cell().letters
+check("and once more again for every line, until that changes nothing",
+      [_h for _h, _w in _shrinks][:6] == [129, 97, 81, 64, 49, 34]
+      and [_w for _h, _w in _shrinks][:5] == [146, 130, 114, 98, 81],
+      _shrinks)
+
+def _ink_of(zpl, width=832, height=600):
+    """The preview's ink, where a printer has solid dots."""
+    drawn = ImageOps.invert(ZPLRenderer(width, height, 203).render(
+        f"^XA^PW{width}^LL{height}{zpl}^XZ").convert('L'))
+    return drawn.point(lambda v: 255 if v > 140 else 0).getbbox()
+
+def _near(got, want):
+    return got and all(abs(a - b) <= 2 for a, b in zip(got, want))
+
+# As captured: the extent of each field's ink
+_off = [(_zpl, _ink_of(_zpl), _want) for _zpl, _want in (
+    ('^FO20,20^APN,60,54^FB780,3,3,L^FDHg HM\\&two^FS', (21, 31, 153, 109)),
+    ('^FO20,20^AQN,84,72^FB780,3,3,L^FDHg HM\\&two^FS', (21, 37, 199, 143)),
+    ('^FO20,20^AUN,236,106^FB780,3,3,L^FDHg HM\\&two^FS', (22, 57, 291, 371)),
+    ('^FO10,10^APN,120,18^FB800,6,0,L^FDHH\\&HH\\&HH\\&HH\\&HH\\&HH^FS',
+     (11, 21, 28, 567)),
+    ('^FO100,100^AVN,80,71^TBN,71,130^FDH H H^FS', (104, 112, 135, 230)),
+    ('^FT100,230^AVN,80,71^TBN,71,130^FDH H H^FS', (104, 100, 135, 230)),
+    ) if not _near(_ink_of(_zpl), _want)]
+check("the preview draws a block in one as a printer does", not _off, _off)
+_off = [(_font, _ink_of(f"^FO150,300{_font}^BY2^BCN,60,Y,N^FDHEH12^FS"), _want)
+        for _font, _want in (('^APN,40,36', (150, 300, 330, 391)),
+                             ('^APN,60,54', (150, 300, 330, 402)),
+                             ('^ATN,48,42', (150, 300, 330, 396)),
+                             ('^AVN,80,71', (150, 300, 330, 416)))
+        if not _near(_ink_of(
+            f"^FO150,300{_font}^BY2^BCN,60,Y,N^FDHEH12^FS"), _want)]
+check("and a Code 128's line in one, which is font 0's as a block's are",
+      not _off, _off)
+
+# Sizing one: only a whole magnification prints, so that is what is written
+check("a width dragged to is the magnification nearest it",
+      [_fixed('T', 48, 42).font_width_for(_w) for _w in (10, 48, 70, 75, 142)]
+      == [42, 42, 42, 84, 126],
+      [_fixed('T', 48, 42).font_width_for(_w) for _w in (10, 48, 70, 75, 142)])
+check("and a column's height, by its rows",
+      [_fixed('T', 48, 42, direction='V').font_height_for(_h)
+       for _h in (40, 86, 135, 176, 263)] == [48, 48, 96, 96, 144],
+      [_fixed('T', 48, 42, direction='V').font_height_for(_h)
+       for _h in (40, 86, 135, 176, 263)])
+check("a height alone gives the width of the same magnification",
+      [zpl_fonts.other_size('T', height=_h) for _h in (48, 100, 20)]
+      == [(48, 42), (100, 84), (20, 42)]
+      and zpl_fonts.other_size('T', width=84) == (96, 84))
+_doc = Document()
+_doc.set_label_size(812, 400)
+_shrunk = _fixed('T', 144, 126, FieldBlock(300, 2, 0, 'L', 0), 'HHHH HHHH HHH')
+_doc.elements.append(_shrunk)
+_doc.sync_text_width(_shrunk)
+check("text shrunk to its block is written at a size that prints",
+      _doc.shrink_to_block(_shrunk)
+      and (_shrunk.font_height, _shrunk.font_width) == (48, 42),
+      (_shrunk.font_height, _shrunk.font_width))
+
+# How a printer broke the text of a block into lines and where each one went
+# (tests/fixtures/block_lines.json): long words, runs of spaces, \& and every
+# justification, with and without an indent, many of them written at random.
+_block_lines = _json.loads(
+    (Path(__file__).parent / 'fixtures' / 'block_lines.json').read_text())
+
+def _captured(field):
+    """A captured field at 400,400 as the app reads it: its element, and the
+    blank font 0 leaves either side of an H."""
+    el = zpl_parser.parse_zpl(
+        f"^XA^PW800^LL800^FO400,400{field}^FS^XZ")[0].elements[0]
+    return el, *_block_lines['margins'].get(
+        re.match(r'\^A[^^]*', field)[0], (0, 0))
+
+def _lines_laid(field):
+    """[[top, left, right]] of a block's lines, their ink as it was captured;
+    None for the right of one that ends in a hyphen, whose glyph is its own
+    affair."""
+    el, before, after = _captured(field)
+    cell = el.cell(None, 203)
+    across, _face = textraster.measurer(el.face(None), cell.height,
+                                        cell.width, cell.row_gap)
+    laid = {}
+    for row, (line, ending) in enumerate(textraster.wrap_marked(
+            el.text, el.face(None), cell.height, cell.width, el.block,
+            cell.row_gap)):
+        for piece, x in textraster.placements(line, across, el.block, ending,
+                                              cell.row_gap):
+            piece = piece.rstrip(' ')
+            if piece:
+                laid.setdefault(el.block.row_top(cell.height, row), []).append(
+                    (x + before, round(x + across(piece)) - after
+                     if piece[-1] == 'H' else None))
+    return [[top, min(x for x, _end in ends),
+             None if any(end is None for _x, end in ends)
+             else max(end for _x, end in ends)] for top, ends in laid.items()]
+
+def _spaced(field):
+    """The ink of a field with no block, as it was captured."""
+    el, before, after = _captured(field)
+    places, _size, _ends, across, cell = el.character_layout(None, 203)
+    inked = [(x, y, across(piece)) for piece, x, y in places if piece != ' ']
+    return [el.x - 400 + min(x for x, _y, _w in inked) + before,
+            el.y - 400 + min(y for _x, y, _w in inked),
+            el.x - 400 + max(x + w for x, _y, w in inked) - after,
+            el.y - 400 + max(y for _x, y, _w in inked)
+            + textraster.cell_baseline(cell)]
+
+def _lines_off(got, want):
+    return (len(got) != len(want)
+            or any(a[:2] != b[:2] or a[2] not in (None, b[2])
+                   for a, b in zip(got, want)))
+
+_off = {_field: (_lines_laid(_field), _want)
+        for _field, _want in _block_lines['lines'].items()
+        if _lines_off(_lines_laid(_field), _want)}
+check(f"a block's text breaks into lines where a printer broke it, each where "
+      f"it put it ({len(_block_lines['lines'])} blocks)",
+      len(_block_lines['lines']) > 500 and not _off,
+      (len(_off), dict(list(_off.items())[:5])))
+_moved = []
+for _body in ('^A0N,30,30^FB400,9,4,L^FDone two \\&three', '^A0N,30,30^FB400,9'
+              ',4,C,20^FDone two  three \\&four', '^AFN,26,13^FB319,9,4,L^FDthe'
+              '\\&supercalifragilistic', '^ADN,18,10^FB165,9,4,J,30^FDone two '
+              'three four  five\\&six', '^A0N,30,30^FPH,4^FB295,9,4,R^FD12345678'
+              '90 the  Hello x i  Hello i '):
+    _doc = zpl_parser.parse_zpl(f"^XA^PW800^LL800^FO20,20{_body}^FS^XZ")[0]
+    _el = _doc.elements[0]
+    _cell = _el.cell(None, 203)
+    _breaks = [textraster.breaks(_el.text, _el.face(None), _cell.height,
+                                 _cell.width, _el.block, _cell.row_gap)]
+    _width = _el.block.width
+    _doc.hug_block(_el)
+    _breaks.append(textraster.breaks(_el.text, _el.face(None), _cell.height,
+                                     _cell.width, _el.block, _cell.row_gap))
+    if _breaks[0] != _breaks[1] or _el.block.width >= _width:
+        _moved.append((_body, _width, _el.block.width, _breaks))
+check("a block narrowed to its text still breaks where it did, hyphens and "
+      "spaces before a \\& included", not _moved, _moved)
+_off = {_field: (_spaced(_field), _want)
+        for _field, _want in _block_lines['spaces'].items()
+        if any(abs(_a - _b) > 1 for _a, _b in zip(_spaced(_field), _want))}
+check("and ^FP's gap follows every character but a space, which goes down a "
+      f"column by its width ({len(_block_lines['spaces'])} fields)",
+      not _off, _off)
+
+# The frame a field is placed by can start before its characters do, so one
+# dragged to the edge may have no ^FO that puts it there. It is written so that
+# it prints there all the same.
+_off = []
+for _body in ('^AFI,26,13^FDHH', '^AFB,26,13^FDHH', '^GSI,48,48^FDA',
+              '^GSB,48,48^FDA', '^A0R,30,30^FB100,5^FDHH',
+              '^AFI,26,13^FB100,5^FDHH', '^A0I,30,30^FPH,9^FDHH'):
+    _doc = zpl_parser.parse_zpl(
+        f"^XA^PW800^LL800^FO400,400{_body}^FS^XZ")[0]
+    _el = _doc.elements[0]
+    _el.x = _el.y = 0
+    _zpl = _doc.to_zpl()
+    _back = zpl_parser.parse_zpl(_zpl)[0].elements[0]
+    if box_of(_back) != box_of(_el) or re.search(r'\^F[OT][^^]*-', _zpl):
+        _off.append((_body, box_of(_el), box_of(_back), _zpl))
+check("a turned field at the very edge of the label is written where it is",
+      not _off, _off)
+_grow = zpl_parser.parse_zpl(
+    "^XA^PW800^LL800^FO300,300^A0R,30,30^FB60,5^FDHH^FS^XZ")[0]
+_el = _grow.elements[0]
+_was = _el.x + _el.width
+_el.text = 'HH HH HH'
+_grow.sync_text_width(_el)
+check("a line more in a block turned to R leaves the first one where it was",
+      (_el.x + _el.width, _el.width) == (_was, 90)
+      and "^FO300,300\n" in _grow.to_zpl(),
+      (_was, box_of(_el), _grow.to_zpl()))
+
+# An edit that changes how tall a field is moves the line its ^FT names, so
+# the point written has to be found from the field as it is now. Written from
+# where the line used to be, the field opened somewhere else than it was left.
+_moved = []
+for _body in ('^GB50,40,3', '^GC40,3', '^GE50,40,3', '^GD50,40,3',
+              '^GFA,8,8,2,F00FF00FF00FFFFF', '^BCN,40,N^FD123',
+              *(f'^GS{_t},40,40^FDA' for _t in 'NRIB'),
+              *(f'^A0{_t},30,30^FDHello' for _t in 'NRIB'),
+              '^AFN,26,13^FDHello', '^A0R,30,30^FB150,2^FDHello there'):
+    for _place in ('', ',1'):
+        _sized = zpl_parser.parse_zpl(
+            f'^XA^PW800^LL800^FT300,300{_place}{_body}^FS^XZ')[0]
+        _el = _sized.elements[0]
+        _was = box_of(_el)
+        geometry.resize_by_handle(_sized, _el, 'br', 60, 60)
+        _back = box_of(zpl_parser.parse_zpl(_sized.to_zpl())[0].elements[0])
+        if box_of(_el) == _was or _back != box_of(_el):
+            _moved.append((_body, _place, _was, box_of(_el), _back))
+check("a field placed by ^FT opens where it was left after being resized",
+      not _moved, _moved)
+
+_grown = zpl_parser.parse_zpl(
+    '^XA^PW800^LL800^FT100,300^A0N,30,30^FDAB^FS^FT^A0N,30,30^FDCD^FS'
+    '^FT^A0N,30,30^FDEF^FS^XZ')[0]
+_cd = _grown.elements[1]
+_cd.font_height = 60
+_grown.sync_text_width(_cd)
+_grown.follow_chains()
+_back = zpl_parser.parse_zpl(_grown.to_zpl())[0]
+check("so does one that follows another, and the field after it",
+      [box_of(e) for e in _back.elements] == [box_of(e) for e in _grown.elements],
+      ([box_of(e) for e in _back.elements],
+       [box_of(e) for e in _grown.elements], _grown.to_zpl()))
+
 # The third label, tests/fixtures/ft_turned.zpl, printed from the console on
 # the same printer, with tick marks at each ^FT's own coordinates. Measured
 # in dots off a 300 ppi scan, registered on its two rules: each field's
@@ -8174,18 +9805,19 @@ check("the third label: at N, R, I and B, left and right justified, the "
       _off)
 # TELL carried on leftward from LIFE and HELL up the label from FILE, each on
 # its leader's baseline: the gap between the two words printed 2.7 and 3.4
-# dots, and the chain puts each follower's ^FT at its leader's end
+# dots, and the chain puts each follower's ^FT at its leader's end. The gap is
+# the two letters' own side margins, which are the stand-in's
 _life, _tell = _words['LIFE'], _words['TELL']
 _file, _hell = _words['FILE'], _words['HELL']
-_gaps = (_label3_edges(326, 245, 405, 290)[0]
-         - _label3_edges(240, 245, 326, 290)[2],
-         _label3_edges(610, 266, 655, 345)[1]
-         - _label3_edges(610, 170, 655, 266)[3])
+_gaps = (_label3_edges(_life.x, 245, 405, 290)[0]
+         - _label3_edges(240, 245, _life.x, 290)[2],
+         _label3_edges(610, _file.y, 655, 345)[1]
+         - _label3_edges(610, 170, 655, _file.y)[3])
 check("a line at I is followed leftward along its baseline, and one at B up "
       "the label, as printed",
       geometry.typeset_point(_tell) == (_life.x, 250)
       and geometry.typeset_point(_hell) == (650, _file.y)
-      and abs(_gaps[0] - 2.7) <= 1.5 and abs(_gaps[1] - 3.4) <= 1.5,
+      and abs(_gaps[0] - 2.7) <= 2 and abs(_gaps[1] - 3.4) <= 2,
       (geometry.typeset_point(_tell), geometry.typeset_point(_hell), _gaps))
 _label3_zpl = _label3.to_zpl()
 check("and the third label saves its two bare ^FTs bare",
@@ -8248,8 +9880,8 @@ _gs4_marks = [e for e in _gs4.elements if e.element_type == 'graphic_symbol']
 _gs4_after = [e for e in _gs4.elements if e.element_type == 'text']
 check("and the canvas turns an ^FT symbol's frame about its point, as text's",
       [box_of(e) for e in _gs4_marks[:4]]
-      == [(80, 102, 48, 48), (250, 150, 48, 48), (472, 200, 48, 48),
-          (652, 202, 48, 48)],
+      == [(80, 103, 48, 48), (250, 150, 48, 48), (473, 200, 48, 48),
+          (653, 203, 48, 48)],
       [box_of(e) for e in _gs4_marks[:4]])
 check("and strings each bare ^FT after one 52 dots on along its run",
       [geometry.typeset_point(e) for e in _gs4_after]
@@ -8299,8 +9931,9 @@ check("a field with no origin after one that follows follows too",
 
 _home = _chained("^XA^LH30,40^FT^A0N,30,30^FDAB^FS^XZ")
 _home_zpl = _home.to_zpl()
-check("a first field that follows nothing is on the label home",
-      geometry.typeset_point(_home.elements[0]) == (30, 40)
+check("a first field that follows nothing is at the label's own corner, "
+      "whatever ^LH says, as a printer had it",
+      geometry.typeset_point(_home.elements[0]) == (0, 0)
       and "^LH30,40\n" in _home_zpl and "^FT\n" in _home_zpl,
       (geometry.typeset_point(_home.elements[0]), _home_zpl.replace('\n', ' ')))
 check("and a save does not pull the home up over its box",
@@ -8359,7 +9992,7 @@ check("moved down as well, it is written with both coordinates",
 # A follower follows one field, not whichever comes before it. Once that one
 # stops coming right before it, following the new one would move it - and
 # after a first field brought to front, deleted or hidden, the rest went to
-# the label home, above the top edge.
+# the label's corner, above the top edge.
 def _stays_put(doc, before):
     """Whether every field is still where it was, and the one that lost its
     leader is written there."""
@@ -8383,7 +10016,7 @@ for _edit_name, _edit in (
           [(getattr(e, 'text', '?'), geometry.typeset_point(e))
            for e in _lost.elements])
     check(f"and the one it led is written where it is, the rest still following",
-          _tm.follows is None and "^FT64,200\n" in _lost_zpl
+          _tm.follows is None and "^FT63,200\n" in _lost_zpl
           and _lost_zpl.count("^FT\n") == 3, _lost_zpl.replace('\n', ' '))
     _lost.restore(_before_edit)
     _lost.follow_chains()
@@ -8395,7 +10028,7 @@ _wedge = _between.add_frame_element()
 _between.elements.insert(1, _between.elements.pop())
 _between_zpl = _between.to_zpl()
 check("a field put between a follower and its leader leaves it where it is",
-      _between.elements[2].follows is None and "^FT64,200\n" in _between_zpl
+      _between.elements[2].follows is None and "^FT63,200\n" in _between_zpl
       and _between_zpl.count("^FT\n") == 3, _between_zpl.replace('\n', ' '))
 
 _dragged = _chained()
@@ -8498,7 +10131,7 @@ check("the preview draws a MicroPDF417 for real, where the canvas does",
 
 check("the preview draws a QR code for real, at the magnification the command gives",
       _preview_ink("^XA^PW400^LL400^FO50,50^BQ,2,4^FDMM,AAC-42^FS^XZ", 400, 400)
-      == (50, 50, 21 * 4, 21 * 4),
+      == (50, 50 + 9, 21 * 4, 21 * 4),
       _preview_ink("^XA^PW400^LL400^FO50,50^BQ,2,4^FDMM,AAC-42^FS^XZ", 400, 400))
 
 check("but the preview draws ^B3 for real, the same as the canvas would",
@@ -8682,6 +10315,102 @@ ink = _preview_ink(shared.replace('^PW406', '^PW500').replace('^LL406', '^LL500'
                    500, 500)
 check("the preview draws the inherited width too",
       ink is not None and ink[2] >= 400, ink)
+
+
+def _qr_modules():
+    """A ^BQ's magnification is ^BY's module width from there on, and stops at
+    10. Each row is what a ZT410 drew for the last field: the module width,
+    and how far it runs from its ^FO."""
+    code = '^FO20,600^BCN,60,N^FDA^FS'
+    off = []
+    for zpl, module, run in (
+            ('^FO20,20^BQN,2,6^FDQA,A^FS' + code, 6, 276),
+            ('^FO20,20^BQN,2,3^FDQA,A^FS' + code, 3, 138),
+            ('^FO20,20^BQN,2,6^FS' + code, 6, 276),
+            ('^BY3^FO20,20^BQN,2,6^FDQA,A^FS' + code, 6, 276),
+            ('^BY3^FO20,20^BQN,2^FDQA,A^FS' + code, 2, 92),
+            ('^BY4^FO20,20^BQN,2,0^FS' + code, 2, 92),
+            ('^BY4^FO20,20^BQN,2,x^FS' + code, 2, 92),
+            ('^FO20,20^BQN,2,20^FS' + code, 10, 460),
+            ('^FO20,20^BQN,2,6^FDQA,A^FS^BY3' + code, 3, 138),
+            ('^FO20,20^BQN,2,6^FDQA,A^FS^BY,3' + code, 6, 276),
+            ('^BY3^FO20,600^BQN,2,6^BCN,60,N^FDA^FS', 6, 276),
+            # nothing but the width, and nothing but a ^BQ
+            ('^BY2,2^FO20,20^BQN,2,3^FDQA,A^FS'
+             '^FO20,600^B3N,N,60,N^FDA^FS', 3, 114),
+            ('^BY3^FO20,20^BXN,6,200^FDA^FS' + code, 3, 138),
+            ('^BY3^FO20,20^B0N,6^FDA^FS' + code, 3, 138),
+            # the code itself, and the two others with a size of their own
+            ('^BY4^FO20,600^BQN,2^FDQA,A^FS', 2, 42),
+            ('^FO20,600^BQN,2,11^FDQA,A^FS', 10, 210),
+            ('^FO20,600^BQN,2,200^FDQA,A^FS', 10, 210),
+            ('^FO20,600^B0N,30^FDA^FS', 10, 150),
+            ('^FO20,600^BXN,30,200^FDA^FS', 30, 300)):
+        zpl = f'^XA^PW812^LL1218{zpl}^XZ'
+        document = zpl_parser.parse_zpl(zpl)[0]
+        last = document.elements[-1]
+        ink = ZPLRenderer(812, 1218).render(
+            zpl.replace('^FO20,20^', '^FO20,2000^')).convert('L').point(
+                lambda v: 255 * (v < 128)).getbbox()
+        saved = zpl_parser.parse_zpl(document.to_zpl())[0].elements[-1]
+        got = (last.module_width, last.width, ink and ink[2] - ink[0],
+               saved.module_width)
+        if got != (module, run, run, module):
+            off.append((zpl, got, (module, run)))
+    return off
+
+
+_qr_off = _qr_modules()
+check("a QR code's magnification is the module width of the bar codes after "
+      "it, and no more than 10, as a ZT410 draws them",
+      _qr_off == [], _qr_off[:3])
+
+
+def _qr_largest():
+    """A drag, a resize with others and a change of resolution stop a QR code
+    where a printer does, and leave the rest alone."""
+    got = []
+    for command in ('^BQN,2,8^FDQA,A', '^B0N,8^FDA', '^BXN,8,200^FDA'):
+        zpl = f'^XA^PW812^LL1218^FO20,20{command}^FS^XZ'
+        dragged = zpl_parser.parse_zpl(zpl)[0]
+        dragged.select(dragged.elements[0])
+        geometry.resize_by_handle(dragged, dragged.resize_target(), 'br',
+                                  400, 400)
+        rescaled = zpl_parser.parse_zpl(zpl)[0]
+        rescaled.rescale(600 / 203)
+        got.append((dragged.elements[0].module_width,
+                    rescaled.elements[0].module_width))
+    return got
+
+
+check("dragging or rescaling a QR code or an Aztec code stops at 10 dots a "
+      "module, and a Data Matrix goes on",
+      _qr_largest()[:2] == [(10, 10)] * 2 and min(_qr_largest()[2]) > 20,
+      _qr_largest())
+
+
+def _module_rows():
+    """Where the Module Width row stops: one element's, then with another."""
+    bars, code, matrix = (
+        BarcodeElement(0, 0, 60, '1', symbology=name)
+        for name in ('code128', 'qr', 'datamatrix'))
+    row = _lim_rows['module_width']
+    return [row.limits(None, chosen)[1]
+            for chosen in ([bars], [matrix], [code], [bars, code])]
+
+
+check("the row for it stops there too, with one chosen or several",
+      _module_rows() == [100, 100, 10, 10], _module_rows())
+_qr_form = qt_dialogs.barcode_form(
+    zpl_parser.parse_zpl('^XA^FO20,20^BXN,30,200^FDA^FS^XZ')[0].elements[0])
+_qr_spin = _qr_form.body.findChild(_QSpinBox, 'module_width')
+_qr_seen = [(_qr_spin.value(), _qr_spin.maximum())]
+_qr_kind = next(c for c in _qr_form.body.findChildren(_QComboBox)
+                if c.findData('qr') >= 0)
+_qr_kind.setCurrentIndex(_qr_kind.findData('qr'))
+_qr_seen.append((_qr_spin.value(), _qr_spin.maximum()))
+check("Qt: a 30 dot Data Matrix opens at 30, and made a QR code goes to 10",
+      _qr_seen == [(30, 100), (10, 10)], _qr_seen)
 
 
 
@@ -9030,13 +10759,18 @@ check("and registers nothing by it", _da_bare.font_registry == {},
       _da_bare.font_registry)
 
 _da_missing = ZPLRenderer(900, 120).render(_da_zpl('NOSUCHXX'))
-check("a font that is not installed is still drawn, in the substitute",
-      _da_ink(_da_missing) is not None
-      and _da_missing.tobytes() != _da_want.tobytes(), _da_ink(_da_missing))
+check("a font that is not installed is drawn in DejaVu Sans, at its width",
+      _da_missing.tobytes() == _da_want.tobytes(),
+      (_da_ink(_da_missing), _da_ink(_da_want)))
 _da_other = ZPLRenderer(900, 120)
+if _bf_mono:
+    _da_registered.register_font('MONO', _bf_mono)
+    _da_other.register_font('NOSUCHXX', _bf_mono)
+    check("and in the file registered for its name, when there is one",
+          _da_other.render(_da_zpl('NOSUCHXX')).tobytes()
+          == _da_registered.render(_da_zpl('MONO')).tobytes()
+          != _da_want.tobytes())
 _da_other.register_font('NOSUCHXX', FONT)
-check("and in the file registered for its name, when there is one",
-      _da_other.render(_da_zpl('NOSUCHXX')).tobytes() == _da_want.tobytes())
 
 # The names are looked up once a label, and again for the next one, so a name
 # font_names.ini comes to give is not held to what it was before
@@ -9735,6 +11469,52 @@ check("a bare ^SN's own escapes are decoded where it is shown",
       _sn_hex.display_text(_sn_hex.elements[0]) == 'A1«+1»',
       _sn_hex.display_text(_sn_hex.elements[0]))
 
+# What a serial number prints on the first label, as a ZT410 printed each: its
+# ^SN's start whatever ^FD is ahead of it, 1 with none given, and without
+# leading zeros asked for, spaces for them in the last run of up to 12 digits
+def _sn_doc(field, font='^A0N,30,30'):
+    return zpl_parser.parse_zpl(
+        f"^XA^PW812^LL400^FO20,20{font}{field}^FS^XZ")[0]
+_sn_prints = {
+    '^SN001,1,Y': '001', '^SN001,1,N': '  1', '^SN001': '  1', '^SN': '1',
+    '^SN,2,Y': '1', '^FDab^SN5,1,N': '5', '^FV7^SN5,1,N': '5',
+    '^FD001^SN001,1,N': '  1', '^FD^SN001,1,Y': '001', '^SN000,1,N': '  0',
+    '^SN007AB,1,N': '  7AB', '^SNab 0012 x,1,N': 'ab   12 x',
+    '^SN0.50,1,N': '0.50', '^SN12-007,1,N': '12-  7', '^SN0a00,1,N': '0a 0',
+    '^SNabc,1,N': 'abc', '^SN 001,1,Y': ' 001', '^FH^SN_4101,1,Y': 'A01',
+    '^SN000000000012,1,N': '          12',
+    '^SN0000000000012,1,N': '0000000000012'}
+check("a serial number is read as the printer prints it",
+      {f: _sn_doc(f).elements[0].printed_data() for f in _sn_prints}
+      == _sn_prints,
+      {f: _sn_doc(f).elements[0].printed_data() for f in _sn_prints})
+def _sn_preview(zpl):
+    return ZPLRenderer(812, 400, 203).render(zpl).tobytes()
+_sn_wrong = [f for f, p in _sn_prints.items()
+             if _sn_preview(f"^XA^PW812^LL400^FO20,20^A0N,30,30{f}^FS^XZ")
+             != _sn_preview(f"^XA^PW812^LL400^FO20,20^A0N,30,30^FD{p}^FS^XZ")
+             or _sn_preview(_sn_doc(f).to_zpl())
+             != _sn_preview(f"^XA^PW812^LL400^FO20,20^A0N,30,30^FD{p}^FS^XZ")]
+check("and the preview draws it so, of the file and of a save of it",
+      _sn_wrong == [], _sn_wrong)
+check("the canvas shows the same, with its step after it",
+      [_sn_doc(f).display_text(_sn_doc(f).elements[0]) for f in
+       ('^SN001,1,N', '^SN,2,Y', '^FDab^SN5,1,N')]
+      == ['  1«+1»', '1«+2»', '5«+1»'])
+check("a save keeps the number where the file has it, and one with no start",
+      [_sn_doc(f).to_zpl().split('\n')[-2] for f in
+       ('^SN001,1,Y', '^FDab^SN5,1,N', '^SN,2,Y')]
+      == ['^FD^SN001,1,Y^FS', '^FDab^SN5,1,N^FS', '^FD^SN1,2,Y^FS'],
+      [_sn_doc(f).to_zpl().split('\n')[-2] for f in
+       ('^SN001,1,Y', '^FDab^SN5,1,N', '^SN,2,Y')])
+_sn_bars = '^BY2^BCN,60,Y,N,N'
+check("a bar code's serial number is in its bars, in the design and the preview",
+      _sn_doc('^SN001,1,Y', _sn_bars).elements[0].encoded_value() == '001'
+      and _sn_doc('^FD12^SN034,1,N', _sn_bars).elements[0].encoded_value()
+      == ' 34'
+      and _sn_preview(_sn_doc('^SN001,1,Y', _sn_bars).to_zpl())
+      == _sn_preview(_sn_doc('^FD001', _sn_bars).to_zpl()))
+
 # The same "don't invent data" rule ^FN already enforces for a barcode.
 _sn_bc = zpl_parser.parse_zpl(
     "^XA^PW812^LL1218^FO50,50^BY3^BCN,100^SN1,1,Y^FS^XZ")[0].elements[0]
@@ -9921,6 +11701,7 @@ check("reopened, the literal is what was typed, so the editor shows ^ and ~",
       and _caret_back.elements[0].hex_indicator == '_',
       (_caret_back.elements[0].text, _caret_back.elements[0].hex_indicator))
 _caret_bc = BarcodeElement(50, 50, barcode_value='A^B')
+_caret_bc.mode = 'A'
 check("a barcode's value is escaped the same way and still encodes the caret",
       '^FH_^FDA_5EB^FS' in _caret_bc.to_zpl()
       and _caret_bc.encoded_value() == 'A^B', _caret_bc.to_zpl())
@@ -10044,6 +11825,48 @@ check("OK writes the gap as ^FP and keeps the ^SN",
       _serial_el.char_gap == 7 and '^FPH,7' in _sr_zpl
       and '^SN1,1,N' in _sr_zpl, _sr_zpl)
 
+# A file may have the number in its ^SN alone, or other data in the ^FD. The
+# row shows what prints, and an edit elsewhere leaves both as they are.
+def _sr_edit(field, start=None, off=False):
+    doc = zpl_parser.parse_zpl(f"^XA^FO9,9^A0N,30,30{field}^FS^XZ")[0]
+    dialog = qt_dialogs.edit_serial_dialog(None, doc.elements[0], doc)
+    row = dialog.findChild(QLineEdit, 'serial_start')
+    shown = row.text()
+    if start is None:
+        dialog.findChild(QSpinBox, 'char_gap').setValue(7)
+    else:
+        row.setText(start)
+    if off:
+        dialog.findChild(QCheckBox, 'serial_format').setChecked(False)
+    dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.Ok).click()
+    return shown, doc.to_zpl().split('\n')[-2]
+check("Start Value shows the number an ^SN has alone, and an edit keeps it",
+      _sr_edit('^SN001,1,Y') == ('001', '^FD^SN001,1,Y^FS')
+      and _sr_edit('^FDab^SN5,1,N') == ('5', '^FDab^SN5,1,N^FS'),
+      (_sr_edit('^SN001,1,Y'), _sr_edit('^FDab^SN5,1,N')))
+check("typing another changes what prints, wherever the file has it",
+      [_sr_edit(f, '020')[1] for f in ('^SN001,1,Y', '^FD001^SN001,1,Y')]
+      == ['^FD^SN020,1,Y^FS', '^FD020^SN020,1,Y^FS'],
+      [_sr_edit(f, '020')[1] for f in ('^SN001,1,Y', '^FD001^SN001,1,Y')])
+check("and clearing Serial leaves the number as plain text",
+      _sr_edit('^SN001,1,Y', off=True)[1] == '^FD001^FS',
+      _sr_edit('^SN001,1,Y', off=True))
+def _sr_bars(field, value=None):
+    doc = zpl_parser.parse_zpl(f"^XA^FO9,9^BCN,60{field}^FS^XZ")[0]
+    dialog = qt_dialogs.edit_barcode_dialog(None, doc.elements[0])
+    row = dialog.findChild(QLineEdit, 'value')
+    shown = row.text()
+    if value is not None:
+        row.setText(value)
+    dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.Ok).click()
+    return shown, doc.to_zpl().split('\n')[-2]
+check("a bar code's value row shows its serial number, and changes what prints",
+      (_sr_bars('^SN001,1,Y'), _sr_bars('^SN001,1,Y', '020')[1],
+       _sr_bars('^FD12^SN12,1,N', '34')[1])
+      == (('001', '^FD^SN001,1,Y^FS'), '^FD^SN020,1,Y^FS', '^FD34^SN34,1,N^FS'),
+      (_sr_bars('^SN001,1,Y'), _sr_bars('^SN001,1,Y', '020')[1],
+       _sr_bars('^FD12^SN12,1,N', '34')[1]))
+
 # And add_numbered_element is its own creation path too now - the
 # "+ Numbered" button - rather than a mode of add_text_element. No literal
 # by default: inventing one would be the same trap a newly-created ^FN
@@ -10162,6 +11985,43 @@ check("and the two compose, ^LS against ^LH",
       (_both.elements[0].x, _both.elements[0].y) == (120, 150),
       (_both.elements[0].x, _both.elements[0].y))
 
+# A shift goes the other way for the fields after a ^POI, and only for those: the
+# label is turned end for end once they are placed. Each x is where a ZT410 put
+# the box, before the turn. A save writes one ^LS and one ^PO, so it has to put
+# the difference into each ^FO.
+_BOX, _BOX2 = '^FO50,50^GB40,30,30^FS', '^FO300,300^GB40,30,30^FS'
+_turned_wrong = []
+for _body, _at in ((f'^POI^LS25{_BOX}', [75]), (f'^LS25^POI{_BOX}', [75]),
+                   (f'^POI^LS-25{_BOX}', [25]), (f'^PMY^LS25{_BOX}', [25]),
+                   (f'^LS25{_BOX}^POI', [25]),
+                   (f'^POI^LS25{_BOX}^PON{_BOX2}', [75, 275]),
+                   (f'{_BOX}^LS25^POI{_BOX2}', [50, 325]),
+                   (f'^LS25{_BOX}^POI{_BOX2}', [25, 325]),
+                   (f'^LH100,100^POI^LS25{_BOX}', [175])):
+    _zpl = f"^XA^PW832^LL600{_body}^XZ"
+    _turned = zpl_parser.parse_zpl(_zpl)[0]
+    _out = _turned.to_zpl()
+    _again = zpl_parser.parse_zpl(_out)[0]
+    if ([e.x for e in _turned.elements] != _at
+            or [e.x for e in _again.elements] != _at
+            or ZPLRenderer(832, 600).render(_zpl).tobytes()
+            != ZPLRenderer(832, 600).render(_out).tobytes()):
+        _turned_wrong.append((_body, _at, [e.x for e in _turned.elements], _out))
+check("printed: ^LS shifts the fields after a ^POI to the right, and a save and "
+      "the preview agree", not _turned_wrong, _turned_wrong)
+_kept_shift = [
+    (z, _saved_body(f"^XA^PW812^LL1218{z}^GB40,30,30^FS^XZ").split(' ')[:-2])
+    for z in ('^LS30^FO50,50', '^LS60^FO50,50', '^LS-25^FO50,50',
+              '^LH100,100^LS30^FO50,50')]
+check("a ^LS and the ^FO after it are saved as the file has them, with no ^LH "
+      "made up and no ^FO below 0",
+      all(''.join(out) == z for z, out in _kept_shift), _kept_shift)
+_flip_doc = zpl_parser.parse_zpl(f"^XA^PW832^LL600^LS25{_BOX}^XZ")[0]
+_flip_doc.transform.invert = True
+check("inverting a label with a shift leaves its fields where they are on it",
+      zpl_parser.parse_zpl(_flip_doc.to_zpl())[0].elements[0].x == 25,
+      _flip_doc.to_zpl())
+
 # ^LT registers the label against the media; it does not lay fields out on it
 _lt = zpl_parser.parse_zpl(
     "^XA^PW812^LL1218^LT10^FO50,50^A0N,30,30^FDx^FS^XZ")[0]
@@ -10195,12 +12055,15 @@ check("and none of the six is reported as unsupported any more",
           "^XA^LH1,1^LS1^LT1^POI^PMY^LRY^FO1,1^A0N,30,30^FDx^FS^XZ") == [])
 
 # Printing must not depend on the printer already being clean of a previous
-# job's ^PO/^PM/^LR - unlike ^XA...^XZ, these three are sticky at the printer
-# and outlive the job that set them, so the print path asks to_zpl to say so
-# even when a flag is at ZPL's own default.
+# job's ^LH/^LS/^PO/^PM/^LR - these are sticky at the printer and outlive the
+# job that set them, so the print path asks to_zpl to say so even when one is
+# at ZPL's own default. ^LH and ^LS were left out until a ZT410 drew a label
+# 30 dots right and 20 down after another job's ^LH30,20, and 25 left after
+# its ^LS25.
 _lt_default = zpl_transforms.LabelTransform()
-check("to_zpl(explicit_flips=True) states all three flags even at default",
-      _lt_default.to_zpl(explicit_flips=True) == "^PON\n^PMN\n^LRN\n",
+check("to_zpl(explicit_flips=True) states all five even at default, and no ^LT",
+      _lt_default.to_zpl(explicit_flips=True)
+      == "^LH0,0\n^LS0\n^PON\n^PMN\n^LRN\n",
       _lt_default.to_zpl(explicit_flips=True))
 check("and the save path is unchanged: still nothing at default",
       _lt_default.to_zpl() == "", _lt_default.to_zpl())
@@ -10208,18 +12071,30 @@ check("and the save path is unchanged: still nothing at default",
 _lt_flipped = zpl_transforms.LabelTransform()
 _lt_flipped.invert = _lt_flipped.mirror = _lt_flipped.reverse = True
 check("an already-flipped label states the flip, not both forms",
-      _lt_flipped.to_zpl(explicit_flips=True) == "^POI\n^PMY\n^LRY\n",
+      _lt_flipped.to_zpl(explicit_flips=True)
+      == "^LH0,0\n^LS0\n^POI\n^PMY\n^LRY\n",
       _lt_flipped.to_zpl(explicit_flips=True))
 
 _print_doc = zpl_parser.parse_zpl(
     "^XA^PW812^LL1218^FO50,50^A0N,30,30^FDx^FS^XZ")[0]
 check("Document.to_zpl(explicit_flips=True) threads through to the transform",
       all(tok in _print_doc.to_zpl(explicit_flips=True)
-          for tok in ('^PON', '^PMN', '^LRN')),
+          for tok in ('^LH0,0', '^LS0', '^PON', '^PMN', '^LRN')),
       _print_doc.to_zpl(explicit_flips=True))
+_print_home = zpl_parser.parse_zpl(
+    "^XA^PW812^LL1218^LH30,20^LS5^FO50,50^A0N,30,30^FDx^FS^XZ")[0]
+check("a label with a home and a shift of its own prints with those, once",
+      [l for l in _print_home.to_zpl(explicit_flips=True).split('\n')
+       if l[:3] in ('^LH', '^LS')] == ['^LH30,20', '^LS5'],
+      _print_home.to_zpl(explicit_flips=True))
+check("and a template stored on the printer states them after its ^DF",
+      re.search(r'\^DFE:T\.ZPL\^FS\n(?s:.*)\^LH0,0\n\^LS0\n',
+                workflow.build_template_upload(_print_doc, 'E', 'T')) is not None,
+      workflow.build_template_upload(_print_doc, 'E', 'T')[:120])
 check("but Document.to_zpl() (the save path) is untouched",
       not any(tok in _print_doc.to_zpl()
-              for tok in ('^PON', '^PMN', '^LRN', '^POI', '^PMY', '^LRY')),
+              for tok in ('^LH', '^LS', '^PON', '^PMN', '^LRN', '^POI',
+                          '^PMY', '^LRY')),
       _print_doc.to_zpl())
 
 _plain = _preview_ink("^XA^PW300^LL200^FO20,20^A0N,30,30^FDHg^FS", 300, 200)
@@ -10239,6 +12114,38 @@ check("and ^PMY mirrors it left to right",
 check("^LT moves the preview no more than it moves the model",
       _preview_ink("^XA^PW300^LL200^LT10^FO20,20^A0N,30,30^FDHg^FS", 300, 200)
       == _plain)
+
+# A value left out, or that is no number, leaves what was in force, where these
+# two read it as 0. Each place is where a ZT410 drew ^FO50,50.
+_kept_wrong = []
+for _head, _at in (('^LH30,20^LH', (80, 70)), ('^LH30,20^LH,50', (80, 100)),
+                   ('^LH30,20^LH50', (100, 70)), ('^LH30,20^LHx,y', (80, 70)),
+                   ('^LH30,20^LHx,50', (80, 100)),
+                   ('^LH30,20^LH-10,5', (80, 55)),
+                   ('^LH30,20^LH 40 , 50', (90, 100)),
+                   ('^LH30,20^LH40x,50', (90, 100)),
+                   ('^LH30,20^LH+40,50', (90, 100)),
+                   ('^LS25^LS', (25, 50)), ('^LS25^LSx', (25, 50)),
+                   ('^LS25^LS0', (50, 50)), ('^LS25^LS30x', (20, 50)),
+                   ('^LS25^LS+30', (20, 50)), ('^LS-25', (75, 50))):
+    _zpl = f"^XA^PW400^LL300{_head}^FO50,50^GB40,30,30^FS^XZ"
+    _kept = zpl_parser.parse_zpl(_zpl)[0]
+    _again = zpl_parser.parse_zpl(_kept.to_zpl())[0].elements[0]
+    _drawn = ImageOps.invert(ZPLRenderer(400, 300).render(_zpl).convert('L'))
+    _places = [(_kept.elements[0].x, _kept.elements[0].y),
+               _drawn.getbbox()[:2], (_again.x, _again.y)]
+    if _places != [_at] * 3:
+        _kept_wrong.append((_head, _at, _places))
+check("printed: a ^LH or ^LS value left out keeps the last one, on the canvas, "
+      "in the preview and after a save", not _kept_wrong, _kept_wrong)
+_kept_flags = [
+    (z, getattr(zpl_parser.parse_zpl(f"^XA{z}^XZ")[0].transform, name))
+    for z, name in (('^LRY^LR', 'reverse'), ('^LRY^LRX', 'reverse'),
+                    ('^POI^PO', 'invert'), ('^POI^POX', 'invert'),
+                    ('^PMY^PM', 'mirror'), ('^LRY^LRn', 'reverse'),
+                    ('^POI^PON', 'invert'), ('^PMY^PMN', 'mirror'))]
+check("printed: and so does a ^LR, ^PO or ^PM with no letter it knows",
+      [on for _z, on in _kept_flags] == [True] * 5 + [False] * 3, _kept_flags)
 
 # ^FX runs only to the next caret, so prose naming a command becomes that
 # command. Junk parameters must not pass themselves off as an origin of 0,0.
@@ -10470,6 +12377,111 @@ _hidden_unicode.elements[0].print_enabled = False
 check("a hidden non-ASCII element does not force ^CI28: it does not print",
       '^CI' not in _hidden_unicode.to_zpl(), _hidden_unicode.to_zpl())
 
+# A ZT410 leaves every \ and ~ out of a QR code whose data is all ASCII under
+# ^CI28, which printing states, and keeps them under ^CI0. It has a cent sign for
+# a \ in text under both, and in the line of text under a bar code under every
+# ^CI, until ^CI0's own \, at 31, is put where that is. So such a field is written
+# under ^CI0 with that done, and it is undone, and ^CI28 stated again, after it
+_ON, _OFF = ['^CI0,31,92'], ['^CI0,92,92', '^CI28']
+def _sent(zpl, printing=True):
+    """What a label becomes, saved or sent: its lines but for the set-up."""
+    _doc = zpl_parser.parse_zpl(f"^XA{zpl}^XZ")[0]
+    _out = _doc.to_zpl(explicit_flips=printing)
+    if zpl_parser.parse_zpl(_out)[0].to_zpl(explicit_flips=printing) != _out:
+        return ['read back as something else', _out]
+    return [_l for _l in _out.split('\n') if _l.startswith(
+        ('^CI', '^BQ', '^FD', '^FH', '^FN', '^BX', '^FXDESIGNER_NOPRINT'))]
+
+_wifi = '^FO9,9^BQN,2,5^FDQA,WIFI:S:a\\;b;;^FS'
+check("a QR code with a backslash is printed under ^CI0, the rest under ^CI28",
+      _sent(_wifi + '^FO9,300^A0N,20,20^FDcaf\u00e9^FS')
+      == ['^CI28'] + _ON + ['^BQN,2,5', '^FDQA,WIFI:S:a\\;b;;^FS'] + _OFF
+      + ['^FDcaf\u00e9^FS'],
+      _sent(_wifi + '^FO9,300^A0N,20,20^FDcaf\u00e9^FS'))
+check("one with a ~ too, however it is typed",
+      _sent('^FO9,9^BQN,2,5^FH^FDQA,x.y/_7En^FS')
+      == ['^CI28'] + _ON + ['^BQN,2,5', '^FH_^FDQA,x.y/_7En^FS'] + _OFF,
+      _sent('^FO9,9^BQN,2,5^FH^FDQA,x.y/_7En^FS'))
+check("but not one that loses nothing, nor another kind of bar code",
+      [_sent(_f).count('^CI0,31,92') for _f in (
+          '^FO9,9^BQN,2,5^FDQA,https://x.y/?a=b_c^FS',
+          '^FO9,9^BQN,2,5^FDQA,caf\u00e9\\^FS',
+          '^FO9,9^BXN,5,200^FDa\\b^FS')] == [0, 0, 0])
+check("nor under a ^CI the label gives that keeps them",
+      _sent('^CI0' + _wifi)[0] == '^CI0' and '^CI0,31,92' not in _sent('^CI0' + _wifi),
+      _sent('^CI0' + _wifi))
+check("a save does so only where it writes ^CI28 itself",
+      '^CI0,31,92' not in _sent(_wifi, False) and '^CI28' not in _sent(_wifi, False)
+      and _sent('^CI28' + _wifi, False)[:2] == ['^CI28', '^CI0,31,92'],
+      (_sent(_wifi, False), _sent('^CI28' + _wifi, False)))
+check("one whose bytes are counted by hand loses other punctuation as well",
+      [zpl_qr.loses_characters(_d) for _d in (
+          'QM,B0005a,b;c', 'QM,B0005a,bcd', 'QA,a,b;c', 'a\\b', 'QA,ab',
+          'D0102C1,QA,a~b', '')]
+      == [True, False, False, True, False, True, False],
+      [zpl_qr.loses_characters(_d) for _d in (
+          'QM,B0005a,b;c', 'QM,B0005a,bcd', 'QA,a,b;c', 'a\\b', 'QA,ab',
+          'D0102C1,QA,a~b', '')])
+_two = zpl_parser.parse_zpl(f"^XA{_wifi}^XZ")[0]
+_two.elements[0].print_enabled = False
+check("one that is not printed is kept as it was, and nothing goes round it",
+      '^CI0,31,92' not in _two.to_zpl(explicit_flips=True))
+
+_path = '^FO9,9^A0N,40,40^FDC:\\dir^FS'
+check("text with a backslash is printed under ^CI0, the rest under ^CI28",
+      _sent(_path + '^FO9,99^A0N,40,40^FDab^FS')
+      == ['^CI28'] + _ON + ['^FDC:\\dir^FS'] + _OFF + ['^FDab^FS'],
+      _sent(_path + '^FO9,99^A0N,40,40^FDab^FS'))
+_plain_text = [
+    '^A0N,40,40^FDcaf\u00e9\\b^FS',             # ^CI0 has not the bytes of
+    '^A0N,40,40^FH^FDcaf_C3_A9\\b^FS',
+    '^AEN,28,15^FDa\\b^FS', '^AHN,21,13^FDA\\B^FS',     # print one anyway
+    '^A0N,30,30^FB200,2^FDa\\&b\\c^FS',         # a new line, and one dropped
+    '^A0N,40,40^FDA\\1^SNA\\1,1,N^FS',          # none does whatever is done
+    '^FC%,{,#^A0N,40,40^FDa\\%Y^FS']
+check("but not one beside a letter ^CI0 would spell otherwise, in a font that "
+      "prints one anyway, that no backslash prints in, or that nothing would help",
+      [_f for _f in _plain_text if '^CI0,31,92' in _sent('^FO9,9' + _f)] == [],
+      [_sent('^FO9,9' + _f) for _f in _plain_text])
+check("a block's is where the printer finds one, and a ^CW'd E is not font E",
+      ['^CI0,31,92' in _sent(_f) for _f in (
+          '^FO9,9^A0N,30,30^FB200,2^FDa\\\\b^FS',
+          '^FO9,9^A0N,30,30^TBN,200,60^FDa\\&b^FS',
+          '^CWE,E:MINE.TTF^FO9,9^AEN,28,15^FDa\\b^FS',
+          '^FO9,9^A@N,30,30,E:MINE.TTF^FDa\\b^FS')] == [True] * 4)
+check("the line under a Code 128 has ^CI0's cent sign turned to a backslash, "
+      "and turned back",
+      _sent('^FO9,9^BY2^BCN,60,Y,N,N,A^FDC:\\\\dir^FS' + '^FO9,99^A0N,40,40^FDab^FS')
+      == ['^CI28'] + _ON + ['^FDC:\\\\dir^FS'] + _OFF + ['^FDab^FS'],
+      _sent('^FO9,9^BY2^BCN,60,Y,N,N,A^FDC:\\\\dir^FS^FO9,99^A0N,40,40^FDab^FS'))
+check("but not with no line, no backslash in it, or in font E",
+      [_f for _f in ('^BCN,60,N^FDa\\b^FS', '^BCN,60,Y,N,N,A^FDa\\b^FS',
+                     '^AEN,28,15^BCN,60^FDa\\b^FS')
+       if '^CI0,31,92' in _sent('^FO9,9^BY2' + _f)] == [])
+check("nor is any of it done under a ^CI of the label's own, or in a save "
+      "that writes none",
+      [_sent(_c + _path)[:2] for _c in ('^CI0', '^CI13', '^CI27')]
+      == [[_c, '^FDC:\\dir^FS'] for _c in ('^CI0', '^CI13', '^CI27')]
+      and _sent(_path, False) == ['^FDC:\\dir^FS']
+      and _sent('^CI28' + _path, False)[:2] == ['^CI28', '^CI0,31,92'],
+      [_sent(_c + _path) for _c in ('^CI0', '^CI13', '^CI27')])
+_grouped = zpl_parser.parse_zpl(
+    f'^XA^FXmine^FXDESIGNER_GROUP:1\n{_path}^FXDESIGNER_GROUP:1\n{_wifi}^XZ')[0]
+_grouped_out = _grouped.to_zpl(explicit_flips=True)
+check("a comment and a group marker stay directly in front of their field",
+      '^CI0,31,92\n^FX' in _grouped_out
+      and [_e.group for _e in zpl_parser.parse_zpl(_grouped_out)[0].elements]
+      == [_e.group for _e in _grouped.elements], _grouped_out)
+check("a recall's data does not say what it is for, so with a backslash it "
+      "has what any field needs, and a QR code's switches with a ~ what that does",
+      _sent('^XFE:A.ZPL^FS^FN1^FDa\\b^FS^FN2^FH^FDQA,a_7Eb^FS^FN3^FDab^FS'
+            '^FN4^FDcaf\u00e9\\^FS')
+      == ['^CI28'] + _ON + ['^FN1^FDa\\b^FS'] + _OFF
+      + _ON + ['^FN2^FH_^FDQA,a_7Eb^FS'] + _OFF
+      + ['^FN3^FDab^FS', '^FN4^FDcaf\u00e9\\^FS'],
+      _sent('^XFE:A.ZPL^FS^FN1^FDa\\b^FS^FN2^FH^FDQA,a_7Eb^FS^FN3^FDab^FS'
+            '^FN4^FDcaf\u00e9\\^FS'))
+
 _cw = zpl_parser.parse_zpl(
     "^XA^CWQ,E:MYFONT.TTF^FO20,20^AQN,30,30^FDx^FS^XZ")[0]
 check("^CW is carried by letter, verbatim",
@@ -10634,6 +12646,61 @@ check("and is warned about only for what a save still drops",
       workflow.unsupported_commands(_designer_header)
       == ['~TA', '~JS', '^JM', '~SD', '^JU'],
       workflow.unsupported_commands(_designer_header))
+
+
+# --- several labels in one file ---
+# They are all read onto one Document, so a file of them has to be told from
+# a label with a set-up format beside it, which belongs there.
+_A, _B = "^XA^FO9,9^A0N,30,30^FDa^FS^XZ", "^XA^FO9,60^GB40,40,2^FS^XZ"
+for _text, _count, _why in (
+        (_A, 1, "one label is one"),
+        (_A + "\n" + _B, 2, "two labels are two"),
+        (_A * 3, 3, "the same label three times is three"),
+        (_designer_header, 1, "a set-up format ahead of the label is not one"),
+        ("^XA^IDR:*.*^FS^XZ" + _A + "^XA^IDR:LOGO.GRF^FS^XZ", 1,
+         "nor are deletes either side of it"),
+        ("^XA^DFR:T.ZPL^FS^FO9,9^FN1^FS^XZ^XA^XFR:T.ZPL^FS^FN1^FDx^FS^XZ", 2,
+         "a template and the format that recalls it are two"),
+        ("^XA^FO9,9^GB40,40,2^FS^ISR:L.GRF,N^XZ^XA^ILR:L.GRF^FS^XZ", 2,
+         "a saved image and the format that loads it are two"),
+        ("^XA^CC//FO9,9/FDa/FS/XZ/XA/FO9,9/FDb/FS/CC^^XZ", 2,
+         "two are found under a redefined ^"),
+        ("^FO9,9^FDa^FS", 0, "fields in no format at all are none"),
+        ("^XA^XZ", 0, "an empty format is none"),
+        ("^XA^FO9,9^FD^FS^XZ" + _A[:-3], 2,
+         "a field with no data still counts, as does a format with no ^XZ")):
+    check(f"counting labels: {_why}", zpl_parser.count_labels(_text) == _count,
+          zpl_parser.count_labels(_text))
+_hidden = zpl_parser.parse_zpl(_A)[0]
+_hidden.elements[0].print_enabled = False
+_hidden = _hidden.to_zpl()
+check("counting labels: one whose only element is hidden counts",
+      zpl_parser.NOPRINT_KEY in _hidden and '^FD' not in _hidden
+      and zpl_parser.count_labels(_hidden + "\n" + _A) == 2, _hidden)
+# What is counted has to be what the parser builds from, or a merge goes unsaid
+_drawn = {"^FD": "a", "^FV": "a", "^FN": "1", "^SN": "1,1,Y", "^GB": "40,40,2",
+          "^GC": "40,2", "^GD": "40,40,2", "^GE": "40,40,2",
+          "^GF": "A,8,8,1,FFFFFFFFFFFFFFFF", "^IM": "R:L.GRF",
+          "^XG": "R:L.GRF,1,1", "^IL": "R:L.GRF", "^XF": "R:T.ZPL"}
+check("counting labels: every command counted has a sample here",
+      set(_drawn) == zpl_parser.CONTENT_COMMANDS,
+      set(_drawn) ^ zpl_parser.CONTENT_COMMANDS)
+for _cmd, _params in _drawn.items():
+    check(f"counting labels: {_cmd} is something on the label",
+          not zpl_parser.parse_zpl(f"^XA^FO9,9{_cmd}{_params}^FS^XZ")[0].is_empty())
+_told = []
+check("two labels opened together are told of, by number",
+      workflow.warn_several_labels(_A + _B, lambda *a: _told.append(a)) == 2
+      and len(_told) == 1 and _told[0][0].startswith("2 labels "), _told)
+_told = []
+check("one label is not",
+      workflow.warn_several_labels(_designer_header,
+                                   lambda *a: _told.append(a)) == 1
+      and not _told, _told)
+_several = [f.name for f in FIXTURES.glob('*.zpl')
+            if zpl_parser.count_labels(zpl_parser.read_file(str(f))[0]) > 1]
+check("no fixture holds several, so none opens with the warning",
+      not _several, _several)
 
 _media_raw = (FIXTURES / 'media_settings.zpl').read_text()
 _media_doc = zpl_parser.parse_zpl(_media_raw)[0]
@@ -10824,8 +12891,8 @@ check("and nothing in it is reported as unsupported",
 # of where each lands. ^A0 with no font file is laid out here with the
 # fixed-width estimate - every character font_width dots wide - which keeps
 # the arithmetic plain: so for this section font 0 is measured as it is where
-# its stand-in is not installed. A bitmap font's own cells are the next
-# section's, and the stand-in's advances are checked with the rest of font 0.
+# there is no face to draw it in. A bitmap font's own cells are the next
+# section's, and font 0's own widths are checked with the rest of font 0.
 zpl_fonts._resident_cache['0'] = None
 
 def _fp(fields):
@@ -10907,16 +12974,16 @@ _placements = (
      lambda e: (e.x + e.width - 20, e.y + e.typeset) == (300, 80)),
     ("^FO100,300^FPV^A0R,30,20^FDABCD^FS",
      "turned 90 degrees, a column still hangs from its ^FO (Table 46)",
-     lambda e: (e.x, e.y) == (100, 300)),
+     lambda e: (e.x + 1, e.y) == (100, 300)),
     ("^FO100,300^FPR^A0R,30,20^FDABCD^FS",
      "and a reversed row, read downward, has its first character at the bottom",
-     lambda e: (e.x, e.y + e.height - 20) == (100, 300)),
+     lambda e: (e.x + 1, e.y + e.height - 20) == (100, 300)),
     ("^FO100,300^FPR^A0I,30,20^FDABCD^FS",
      "upside down, a reversed row starts at the left, where ^FO is (Table 48)",
-     lambda e: (e.x, e.y) == (100, 300)),
+     lambda e: (e.x + 1, e.y + 1) == (100, 300)),
     ("^FO100,300^FPR^A0B,30,20^FDABCD^FS",
      "and read upward, at the top, where ^FO is (Table 47)",
-     lambda e: (e.x, e.y) == (100, 300)),
+     lambda e: (e.x, e.y + 1) == (100, 300)),
 )
 for _fields, _name, _placed in _placements:
     _d = _fp(_fields)
@@ -11079,7 +13146,7 @@ zpl_fonts._resident_cache['0'] = STANDIN
 
 # --- ^TB: a text block of fixed width and height ----------------------------
 # Measured by the fixed-width estimate, as the ^FP section is: font 0 with no
-# stand-in is 20 dots a character at ^A0N,30,20, and a ^TB's lines are 38
+# face is 20 dots a character at ^A0N,30,20, and a ^TB's lines are 38
 # dots apart at that height, so where each line breaks is plain arithmetic.
 zpl_fonts._resident_cache['0'] = None
 from zplcore.model import TextBlock
@@ -11870,18 +13937,17 @@ check("printed: data that fits one symbol carries a control block of one - "
       box_of(_nc_one) == (440, 420, 240, 32)
       and _nc_one.symbol()[1] == zpl_pdf417.encode(
           'One symbol', 3, 0, 1, macro=zpl_pdf417.control_block(0, 1))
-      and zpl_pdf417._compact('One symbol') == _NC_ONE_PRINTED[1:7],
+      and zpl_pdf417.compact('One symbol') == _NC_ONE_PRINTED[1:7],
       box_of(_nc_one))
 # Printed: the manual's TLC39 - a 4 x 12 MicroPDF417 above the Code 39 and a
 # T beside it, 250 x 99; the MicroPDF417 is the printer's module for module
 check("printed: the manual's TLC39 is a 4 x 12 MicroPDF417 over its Code 39, "
       "and a T",
       box_of(_nc_bars[8]) == (70, 560, 250, 99)
-      and zpl_tlc39.micro_mode(
-          zpl_tlc39.split(_nc_bars[8].barcode_value)[1]) == 26,
+      and _micro_of(zpl_tlc39.split(_nc_bars[8].barcode_value)[1])
+      == (12, 12),
       box_of(_nc_bars[8]))
-# Printed: ^TB's lines, in font 0's stand-in, which printed font 0 within
-# 2%. Each block broke where these do, 38 dots a line, the last cut off at
+# Printed: ^TB's lines, at font 0's own widths. Each block broke where these do, 38 dots a line, the last cut off at
 # the block's height.
 if STANDIN:
     _nc_lines = [textraster.wrap(_nc.display_text(e), e.face(_nc.font_path),
@@ -11911,7 +13977,7 @@ if STANDIN:
           _nc_lines[6] == ['Supercalifra', 'gilistic word'], _nc_lines[6])
 check("printed: ^TBR turns a field whose ^A says N",
       _nc_blocks[7].orientation == 'R'
-      and box_of(_nc_blocks[7]) == (560, 950, 95, 200),
+      and box_of(_nc_blocks[7]) == (559, 950, 95, 200),
       (_nc_blocks[7].orientation, box_of(_nc_blocks[7])))
 
 # --- the resident bitmap fonts print in whole-number magnifications -------
@@ -11936,6 +14002,18 @@ check("the scalable font 0 and a downloaded font are not bitmap fonts",
 check("E has a bigger cell at 300 dpi",
       zpl_fonts.bitmap_cell('E', 28, 15, 203)[:2] == (28, 15)
       and zpl_fonts.bitmap_cell('E', 42, 20, 300)[:2] == (42, 20))
+# Read off a ZT410 at 300 dpi: HEH in font E is 26 dots a letter and stands 31
+# down, in font H 28 and 30, and both exactly twice that at twice the size
+check("and E and H the gap and baseline a 300 dpi printer gave them",
+      [tuple(zpl_fonts.bitmap_cell(*size, 300)) for size in
+       (('E', 42, 20), ('H', 34, 22), ('E', 84, 40), ('H', 68, 44))]
+      == [(42, 20, 6, 31), (34, 22, 6, 30), (84, 40, 12, 62),
+          (68, 44, 12, 60)],
+      [tuple(zpl_fonts.bitmap_cell(*size, 300)) for size in
+       (('E', 42, 20), ('H', 34, 22), ('E', 84, 40), ('H', 68, 44))])
+check("where every other bitmap font prints as it does at 203",
+      all(zpl_fonts.bitmap_cell(code, 60, 40, 300)
+          == zpl_fonts.bitmap_cell(code, 60, 40, 203) for code in 'ABCDFG'))
 
 # The calibration label, as printed and scanned
 _scanned = zpl_parser.parse_zpl(
@@ -11956,13 +14034,13 @@ check("top to bottom the rows are the cell's height apart, with no gap",
       (_col.x, _col.y, _col.width, _col.height))
 check("and the scalable font 0 is a column as wide as its H, not a cell",
       (_col0.width, _col0.height)
-      == (round(textraster.measurer(STANDIN, 36, 20)[0]('H')), 5 * 36),
+      == (12, 5 * 36),
       (_col0.width, _col0.height))
 check("the sizes the file gave are written back, not the ones that print",
       _scanned.to_zpl().count('^AFN,36,20') == 3, _font_written(_scanned))
 _ft_bitmap = zpl_parser.parse_zpl("^XA^FT40,80^AFN,36,20^FDH^FS^XZ")[0].elements[0]
 check("^FT names font F's own baseline, 21 dots down its cell",
-      (_ft_bitmap.typeset, _ft_bitmap.y) == (21, 59),
+      (_ft_bitmap.typeset, _ft_bitmap.y) == (21, 60),
       (_ft_bitmap.typeset, _ft_bitmap.y))
 _with_file = TextElement(0, 0, 'HHHH', 36, 20)
 _with_file.font_path = FONT
@@ -12025,93 +14103,241 @@ check("the Qt canvas draws a row of font F across the whole of its box",
       _bbox is not None and _bbox[2] - _bbox[0] >= _brow.width - 12,
       (_bbox, _brow.width))
 
-# --- font 0 is measured and drawn in its stand-in ---------------------------
-# Font 0 is CG Triumvirate Bold Condensed, and len x font_width drew it two to
-# four times too wide. Printed on a 203 dpi printer at ^A0N,40,40 and scanned,
-# these rows' ink measured as below, in dots; Nimbus Sans Narrow Bold, opened
-# at font 0's cap height, stands in for it.
+# --- font 0 is laid out at the widths it prints at ---------------------------
+# Characters whose width comes to half a dot, as a ZT410 spaced them: some are
+# rounded down and some up.
+from zplcore import font0 as _font0_table
+check("a backslash is the printer's own, not the cent sign ^CI28 has for it",
+      [_font0_table.char_width('\\', _w) for _w in (54, 40)]
+      + [_font0_table.char_width('\u00a2', _w) for _w in (54, 40)] == [16, 12, 26, 19],
+      [_font0_table.char_width(_c, 54) for _c in '\\\u00a2'])
 
-_printed_rows = {'IIIIIIIIII': 104.2, 'WWWWWWWWWW': 328.9,
-                 '0123456789': 185.4, 'abcdefghij': 163.1, 'HHHH': 90.0}
+_half_dots = [
+    (char, size, _font0_table.char_width(char, size), printed)
+    for size, widths in (
+        (27, {'I': 7, 'z': 10, 's': 11, 'a': 12, 'C': 14, 'H': 16, 'M': 20,
+              '%': 24, 'E': 14, 'n': 14, 'O': 16, '\xe6': 20}),
+        (31, {'E': 16, 'n': 16}),
+        (45, {'I': 12, 't': 12, 'z': 17, '&': 27, 'H': 27, 'N': 27, 'U': 27,
+              'E': 23, 'n': 23}),
+        (63, {'I': 17, 'z': 24, 'H': 38, 'E': 32}),
+        (81, {'I': 22, 'z': 31, 's': 34, 'a': 37, 'C': 43, 'H': 49, 'M': 61,
+              '%': 73, 'E': 41, 'O': 47, '\xe6': 59}))
+    for char, printed in widths.items()]
+check("a font 0 character half a dot wide rounds the way it prints",
+      all(app == printed for _c, _s, app, printed in _half_dots),
+      [row for row in _half_dots if row[2] != row[3]])
+
+# Font 0 is CG Triumvirate Bold Condensed, in the printer. Its widths were read
+# off a 203 dpi ZT410 by having it draw text into its own memory and fetching
+# that back, dot for dot: a character is a whole number of 54ths of the font
+# width, rounded to a dot, and a row is the sum of them. Every number below is
+# one the printer gave, not one worked out here.
 
 def _font0(fields, width=900, height=300):
     page = f"^XA^PW{width}^LL{height}{fields}^XZ"
     return (zpl_parser.parse_zpl(page)[0].elements[0],
             _preview_ink(page, width, height))
 
-if not STANDIN:
-    print("SKIPPED: font 0's stand-in is not installed "
-          "(apt install fonts-urw-base35) - nothing to check it against")
-else:
-    check("the stand-in is Nimbus Sans Narrow Bold's OpenType file",
-          STANDIN.endswith('.otf')
-          and zpl_fonts._name_and_style(STANDIN) == ('Nimbus Sans Narrow',
-                                                     'Bold'), STANDIN)
-    check("and it stands in for font 0 alone: not a bitmap font, not P-V, "
-          "not a font ^A@ names",
-          [zpl_fonts.resident_face(c) for c in 'FAP@'] == [None] * 4)
+def _font0_width(text, height, width):
+    return TextElement(0, 0, text, height, width,
+                       font_code='0').printed_width()
 
-    for _row, _printed in _printed_rows.items():
+def _without_nimbus():
+    """Font 0's face as a machine without fonts-urw-base35 finds it."""
+    finders = zpl_fonts._fc_list_standin, zpl_fonts._scan_standin
+    zpl_fonts._fc_list_standin = lambda *a: None
+    zpl_fonts._scan_standin = lambda *a: None
+    zpl_fonts._resident_cache.clear()
+    try:
+        return zpl_fonts.resident_face('0')
+    finally:
+        zpl_fonts._fc_list_standin, zpl_fonts._scan_standin = finders
+
+# Rows at ^A0N,40,40: pairs a face with kerning would close up among them
+_printed_words = {'AVAVAVAV': 172, 'ToToToTo': 156, 'Illinois 111': 176,
+                  'LTLTLTLT': 156, 'P.P.P.P.': 136, 'SHIP TO: 12345': 252,
+                  'WAWAWA': 165}
+# The sum of each character's own width, at (height, width)
+_printed_sizes = {
+    'Illinois': {(20, 20): 55, (20, 50): 136, (40, 20): 55, (60, 37): 103,
+                 (60, 60): 166, (133, 133): 361},
+    'SHIP TO: 12345': {(20, 20): 129, (20, 50): 319, (40, 20): 129,
+                       (60, 37): 237, (60, 60): 382, (133, 133): 843},
+    'Ww%@-~': {(20, 20): 103, (20, 50): 259, (40, 20): 103, (60, 37): 194,
+               (60, 60): 311, (133, 133): 693},
+    'Gr\u00f6\u00dfe': {(25, 25): 60, (40, 40): 96, (89, 89): 215,
+                        (131, 131): 316},
+    'Dvo\u0159\u00e1k': {(25, 25): 69, (40, 40): 111, (89, 89): 247,
+                         (131, 131): 362},
+    '\u00c6r\u00f8sk\u00f8bing': {(25, 25): 121, (40, 40): 191,
+                                  (89, 89): 429, (131, 131): 630},
+    '\u20ac 5\u20137': {(25, 25): 66, (40, 40): 105, (89, 89): 236,
+                        (131, 131): 347}}
+# ^A0N,30,30 in a ^FB of each width: how many lines it broke into, and how far
+# across the ink of each reached
+_fox = ('The quick brown fox jumps over the lazy dog while 1234 WIDE MILLS '
+        'will fill Illinois')
+_printed_blocks = {
+    150: (118, 118, 134, 144, 130, 148, 83, 81),
+    173: (118, 118, 134, 144, 130, 148, 83, 81),
+    200: (198, 178, 144, 130, 148, 175), 237: (198, 223, 173, 213, 175),
+    260: (244, 236, 255, 259), 301: (244, 287, 287, 175),
+    340: (326, 279, 306, 81), 400: (387, 357, 259)}
+
+check("font 0 is drawn in Nimbus Sans Narrow Bold's OpenType file, or in "
+      "DejaVu Sans where it is not installed",
+      not NIMBUS or zpl_fonts._name_and_style(STANDIN)
+      == ('Nimbus Sans Narrow', 'Bold'), STANDIN)
+check("and a machine without it draws font 0 in DejaVu Sans",
+      _without_nimbus() == zpl_fonts.file_for_family('DejaVu Sans'),
+      _without_nimbus())
+check("a face stands in for font 0 and fonts P to V, which are its letters: "
+      "not for a bitmap font, nor a font ^A@ names",
+      [zpl_fonts.resident_face(c) for c in 'FA@'] == [None] * 3
+      and {zpl_fonts.resident_face(c) for c in 'PQRSTUV'}
+      == {zpl_fonts.resident_face('0')} != {None})
+if not NIMBUS:
+    print("SKIPPED: Nimbus Sans Narrow Bold is not installed "
+          "(apt install fonts-urw-base35) - font 0 is checked in DejaVu Sans "
+          "alone")
+
+for _face, _how in (([(STANDIN, "in Nimbus Sans Narrow Bold")] if NIMBUS
+                     else []) + [(_without_nimbus(), "in DejaVu Sans")]):
+    zpl_fonts._resident_cache['0'] = _face
+    _got = {t: _font0_width(t, 40, 40) for t in _printed_words}
+    check(f"font 0 {_how}: words are as wide as the printer drew them, to "
+          "the dot", _got == _printed_words, _got)
+    _off = [(t, size, _font0_width(t, *size), printed)
+            for t, sizes in _printed_sizes.items()
+            for size, printed in sizes.items()
+            if _font0_width(t, *size) != printed]
+    check(f"font 0 {_how}: and at every size, however narrow, accents "
+          "included", not _off, _off)
+    _off = []
+    for _width, _edges in _printed_blocks.items():
+        _el, _ink = _font0(f"^FO0,10^A0N,30,30^FB{_width},20,0,L,0"
+                           f"^FD{_fox}^FS", 500, 300)
+        _lines = textraster.wrap(_fox, _el.face(), 30, 30, _el.block)
+        _measure = textraster.measurer(_el.face(), 30, 30)[0]
+        # the ink ends short of the width, by the last letter's own margin,
+        # or a dot past it for a k
+        if (len(_lines) != len(_edges) or _el.height != 30 * len(_edges)
+                or any(not -1 <= _measure(line) - edge <= 4
+                       for line, edge in zip(_lines, _edges))
+                or not -3 <= _ink[0] + _ink[2] - max(_edges) <= 3):
+            _off.append((_width, _lines, _ink))
+    check(f"font 0 {_how}: a ^FB breaks its lines where the printer broke "
+          "them", not _off, _off)
+
+    # The glyphs go where the widths put them: a bar after a word stands
+    # where it stood on the printer, not where the face's own widths end
+    _off = []
+    _bar = _font0("^FO50,50^A0N,40,40^FD|^FS")[1]
+    for _word, _width in _printed_words.items():
+        _el, _ink = _font0(f"^FO50,50^A0N,40,40^FD{_word}|^FS")
+        if abs((_ink[0] + _ink[2]) - (_bar[0] + _bar[2]) - _width) > 1:
+            _off.append((_word, _width, _bar, _ink))
+        if not _inside(_ink, _el, slack=1):
+            _off.append((_word, _ink, (_el.x, _el.y, _el.width)))
+    check(f"font 0 {_how}: the preview draws a bar after each word where the "
+          "printer did", not _off, _off)
+    _el, _ink = _font0("^FO50,20^A0N,200,200^FDH^FS")
+    check(f"font 0 {_how}: an H is 0.745 of the height, as it printed",
+          abs(_ink[3] - 0.745 * 200) <= 1, _ink)
+    _el, _ink = _font0("^FT50,200^A0N,60,60^FDHH^FS", 600, 400)
+    check(f"font 0 {_how}: ^FT puts the baseline 3/4 of its height down",
+          (_el.typeset, _el.y) == (45, 155), (_el.typeset, _el.y))
+    check(f"font 0 {_how}: and the preview stands its H on the y ^FT named",
+          200 - _ink[1] - _ink[3] in ((0,) if _face.endswith('.otf')
+                                      else (0, 1)), _ink)
+
+    # Where the ink of one character starts and ends across its width, as the
+    # printer drew it at 89 dots: a stand-in's | or + is not stretched into a
+    # block to fill the room font 0 leaves around it
+    _off = []
+    for _char, _printed in {'|': (20, 26), '+': (15, 67), '=': (15, 66),
+                            '<': (18, 71), '-': (15, 66), '%': (3, 77),
+                            '.': (8, 20)}.items():
+        _el, _ink = _font0(f"^FO50,50^A0N,89,89^FD{_char}^FS")
+        _span = _ink[0] - 50, _ink[0] + _ink[2] - 50
+        if any(abs(ours - theirs) > 10
+               for ours, theirs in zip(_span, _printed)):
+            _off.append((_char, _span, _printed))
+    check(f"font 0 {_how}: symbols fill as much of their width as they "
+          "printed, within 10 dots of 89", not _off, _off)
+
+    # A character the printer drew nothing for, or was never asked for
+    _own = _font0_width('\u03a9', 40, 40)
+    check(f"font 0 {_how}: a character that was not measured is as wide as "
+          "the face's own", _own == round(textraster.advance(
+              ImageDraw.Draw(Image.new('L', (1, 1))), '\u03a9',
+              textraster.open_face(_face, 40))), _own)
+zpl_fonts._resident_cache['0'] = STANDIN
+
+if STANDIN:
+    # Printed on a 203 dpi printer at ^A0N,40,40 and scanned: the rows' ink
+    for _row, _printed in {'IIIIIIIIII': 104.2, 'WWWWWWWWWW': 328.9,
+                           '0123456789': 185.4, 'abcdefghij': 163.1,
+                           'HHHH': 90.0}.items():
         _el, _ink = _font0(f"^FO50,50^A0N,40,40^FD{_row}^FS")
         _off = abs(_ink[2] - _printed) / _printed
-        check(f"the preview draws {_row} within "
-              f"{15 if _row[0] == 'I' else 5}% of the printed width",
-              _off <= (0.15 if _row[0] == 'I' else 0.05),
-              (_ink[2], _printed, f"{_off:.1%}"))
+        check(f"the preview draws {_row} within 5% of the scanned print",
+              _off <= 0.05, (_ink[2], _printed, f"{_off:.1%}"))
+        # a b or an f rises a dot out of it, as a printer's l did
         check(f"  inside the box the canvas draws for it",
-              _inside(_ink, _el, slack=0), (_ink, (_el.x, _el.y, _el.width)))
+              _inside(_ink, _el, slack=1), (_ink, (_el.x, _el.y, _el.width)))
     _el, _ink = _font0("^FO50,50^A0N,89,89^FDHHHH^FS")
     check("^A0N,89,89 HHHH is drawn the 203.7 x 65.0 it printed, within 3%",
           abs(_ink[2] - 203.7) <= 0.03 * 203.7 and abs(_ink[3] - 65) <= 2,
           _ink)
-    _el, _ink = _font0("^FO50,50^A0N,40,40^FDHHHH^FS")
-    check("and at 40 its H is the 29.8 dots tall it printed",
-          abs(_ink[3] - 29.8) <= 1, _ink)
-    _el, _ink = _font0("^FO50,20^A0N,200,200^FDH^FS")
-    check("which is 0.745 of the height at any size, not the stand-in's 0.718",
-          abs(_ink[3] - 0.745 * 200) <= 1, _ink)
 
-    # ^FT names the baseline, which for font 0 Table 33 puts 3/4 of the way
-    # down the cell - not at the stand-in's own ascent, 0.718 of it
-    _el, _ink = _font0("^FT50,200^A0N,60,60^FDHH^FS", 600, 400)
-    check("^FT puts a font 0 field's baseline 3/4 of its height down",
-          (_el.typeset, _el.y) == (45, 155), (_el.typeset, _el.y))
-    check("and the preview stands its H on the y ^FT named",
-          _ink[1] + _ink[3] == 200, _ink)
-
-    # One face for every path: each of these reads it from TextElement.face
+    # One set of widths for every path
     _gapped, _ = _font0("^FO50,50^FPH,5^A0N,30,20^FDABCD^FS")
-    _each = textraster.measurer(STANDIN, 30, 20)[0]
-    check("a gapped font 0 row is its characters' advances and the gaps",
-          _gapped.width == round(sum(_each(c) for c in 'ABCD') + 3 * 5),
-          _gapped.width)
+    check("a gapped font 0 row is its characters' widths and the gaps",
+          _gapped.width == 11 + 11 + 11 + 12 + 3 * 5, _gapped.width)
+    _back, _ = _font0("^FO500,50^FPR^A0N,40,40^FDWAWAWA^FS")
+    check("a right to left row is as wide as the same row left to right",
+          _back.width == 165, _back.width)
     _column, _ = _font0("^FO50,50^FPV^A0N,30,20^FDAWI^FS")
     check("a font 0 column is as wide as its widest character",
-          _column.width == round(_each('W')), _column.width)
-    _wrapped, _ink = _font0(
-        "^FO50,160^FB300,3,0,L^A0N,40,40^FDwrap this text across three "
-        "lines^FS", 600, 400)
-    check("a font 0 block wraps where the stand-in's widths put the breaks",
-          _wrapped.height == 2 * 40, _wrapped.height)
-    check("and the preview wraps it into the same two lines",
-          _inside(_ink, _wrapped, slack=0) and _ink[3] > 40,
-          (_ink, (_wrapped.y, _wrapped.height)))
-    _fitted = TextElement(0, 0, 'Fit me', 40, 40, font_code='0')
-    _fitted.font_width = _fitted.font_width_for(300)
-    check("font_width_for inverts a font 0 field's width",
-          abs(_fitted.printed_width() - 300) <= 2, _fitted.printed_width())
+          _column.width == 16, _column.width)
+    _turned, _ = _font0("^FO50,50^A0R,40,40^FDWAWAWA^FS", 400, 400)
+    check("and a turned row runs its width down the label",
+          (_turned.width, _turned.height) == (40, 165),
+          (_turned.width, _turned.height))
+    _off = []
+    for _text in ('Fit me', 'i', 'Illinois 111', 'W'):
+        for _target in (1, 7, 40, 163, 300, 731):
+            _fitted = TextElement(0, 0, _text, 40, 40, font_code='0')
+            _fitted.font_width = _fitted.font_width_for(_target)
+            _best = min(abs(_font0_width(_text, 40, w) - _target)
+                        for w in range(1, 2 * _target * 4 + 60))
+            if abs(_fitted.printed_width() - _target) != _best:
+                _off.append((_text, _target, _fitted.font_width,
+                             _fitted.printed_width(), _best))
+    check("font_width_for gives font 0 the font width nearest the one asked",
+          not _off, _off)
+    for _way, _gap in (('H', 4), ('V', 0), ('R', 0)):
+        _fitted = TextElement(0, 0, 'Fit me', 40, 40, font_code='0',
+                              direction=_way, char_gap=_gap)
+        _fitted.font_width = _fitted.font_width_for(120)
+        _run = _fitted.character_layout()[1][0]
+        check(f"and so for ^FP{_way},{_gap}", abs(_run - 120) <= 3,
+              (_fitted.font_width, _run))
     _unwrapped = TextElement(0, 0, 'Fit me', 40, 40, font_code='0')
-    check("and switching wrapping on keeps it on one line",
+    check("switching wrapping on keeps a font 0 field on one line",
           abs(_unwrapped.default_block().width
               - _unwrapped.printed_width()) <= 1,
           (_unwrapped.default_block().width, _unwrapped.printed_width()))
-    check("the preview draws font 0 in the stand-in, not DejaVu Sans",
+    check("an empty font 0 field keeps a box to click on, a space wide",
+          _font0("^FO50,50^A0N,40,40^FD^FS")[0].width == 12,
+          _font0("^FO50,50^A0N,40,40^FD^FS")[0].width)
+    check("the preview draws font 0 in the face the canvas does",
           ZPLRenderer(10, 10)._text_face(TextElement(font_code='0'))
           == STANDIN)
 
-    # The canvas's H stands where the preview's does, within the canvas's
-    # own two-dot margin: the toy-font fallback it used to take instead puts
-    # its baseline just above the foot of the cell, 8 dots lower.
+    # The canvas's H stands where the preview's does
     _fw = qt_main.ZPLDesignerWindow()
     _fw.unsaved_changes = False
     _fw.on_new()
@@ -12131,6 +14357,17 @@ else:
           "preview's does",
           _qbox is not None
           and abs(_qbox[3] + 1 - (_pink[1] + _pink[3])) <= 2, (_qbox, _pink))
+    _f0.text = 'Illinois 111|'
+    _fw.document.sync_text_width(_f0)
+    _surface.fill(Qt.white)
+    _fw.canvas.render(_surface)
+    _qbox = _ink_box(_surface, _f0)
+    _pink = _preview_ink("^XA^PW600^LL300^FO50,50^A0N,40,40"
+                         "^FDIllinois 111|^FS^XZ", 600, 300)
+    check("and each letter across it where the preview's is",
+          _f0.width == 176 + 20 and _qbox is not None
+          and abs(_qbox[2] + 1 - (_pink[0] + _pink[2])) <= 2,
+          (_f0.width, _qbox, _pink))
 
     # Font 0 is in the printer: its stand-in is never uploaded, never
     # reported missing, and never written as a font of the field's own
@@ -12154,18 +14391,978 @@ _broken = zpl_parser.parse_zpl(
 check("a field whose ^FD ends at a line break loads, measured without it",
       _broken.text.endswith('\n') and _broken.width
       == TextElement(0, 0, _broken.text.rstrip('\n'), 36, 36,
-                     font_code='0').printed_width()
-      if STANDIN else _broken.width == len(_broken.text) * 36,
+                     font_code='0').printed_width(),
       (repr(_broken.text), _broken.width))
 
-# Where the stand-in is not installed, nothing about font 0 changes
+# With no face at all, there is nothing to draw font 0's widths with
 zpl_fonts._resident_cache['0'] = None
 _without = zpl_parser.parse_zpl(
     "^XA^FT50,200^A0N,40,40^FDHHHH^FS^XZ")[0].elements[0]
-check("without the stand-in, font 0 is len x w with a baseline 4/5 down",
-      (_without.width, _without.typeset) == (4 * 40, 32),
+check("with no face at all, font 0 is len x w with its baseline still 3/4 down",
+      (_without.width, _without.typeset) == (4 * 40, 30),
       (_without.width, _without.typeset))
 zpl_fonts._resident_cache['0'] = STANDIN
+
+# --- text stands on its baseline ---------------------------------------------
+# Whatever letters it has. Every path used to put the top of the text's own ink
+# at the top of its box, so "ace" stood as high as "ACE" would. Every number
+# here is where a ZT410 put the ink, read off the picture it draws in its own
+# memory: rows from the y its ^FO named, at 89 dots or the size given. Its
+# TrueType fonts stood on the same line as font 0, 3/4 of the way down.
+
+def _inked(fields, width, height, font=None):
+    """The preview of some fields, its ink white - in the font file given, as
+    with a label font set, or the fields' own."""
+    renderer = ZPLRenderer(width, height)
+    if font:
+        renderer.set_font(font)
+    return renderer.render(
+        f"^XA^PW{width}^LL{height}{fields}^XZ").convert('L').point(
+        lambda v: 255 if v < 128 else 0)
+
+def _ink_from(fields, x, y, font=None, width=600, height=400):
+    """The preview's ink as (left, top, right, bottom) from the point x, y."""
+    box = _inked(fields, width, height, font).getbbox()
+    return box and (box[0] - x, box[1] - y, box[2] - x, box[3] - y)
+
+def _ink_lines(fields, y, font=None, width=600, height=400):
+    """The bands of rows the preview's ink takes, down from y."""
+    image = _inked(fields, width, height, font)
+    bands = []
+    for row in range(height):
+        if image.crop((0, row, width, row + 1)).getbbox():
+            if bands and bands[-1][1] == row - y:
+                bands[-1][1] += 1
+            else:
+                bands.append([row - y, row - y + 1])
+    return bands
+
+_liberation = zpl_fonts.file_for_family('Liberation Sans')
+_faces = [("font 0", None,
+           {'H': (-1, 66), 'ace': (15, 67), 'gy': (15, 82)}, 4)]
+for _family, _rows_printed in (
+        ('Liberation Sans', {'H': (5, 66), 'ace': (18, 67), 'gy': (18, 84)}),
+        ('Carlito', {'H': (8, 66), 'ace': (23, 66), 'gy': (23, 81)}),
+        ('FreeSerif', {'H': (7, 66), 'ace': (25, 67), 'gy': (25, 85)})):
+    _file = zpl_fonts.file_for_family(_family)
+    if _file:
+        _faces.append((_family, _file, _rows_printed, 2))
+    else:
+        print(f"SKIPPED: {_family} is not installed - where it prints is not "
+              "checked in it")
+for _name, _file, _rows_printed, _slack in _faces:
+    _got = {t: _ink_from(f"^FO20,60^A0N,89,89^FD{t}^FS", 20, 60, _file)[1::2]
+            for t in _rows_printed}
+    check(f"{_name}: capitals, lower case and descenders are drawn on the "
+          "rows they printed on",
+          all(abs(a - b) <= _slack for t in _got
+              for a, b in zip(_got[t], _rows_printed[t])),
+          (_got, _rows_printed))
+    _feet = [_ink_from(f"^FT20,200^A0N,{h},{h}^FD{t}^FS", 20, 200, _file)[3]
+             for h in (21, 40, 41, 42, 43, 89) for t in ('H', 'vxz')]
+    check(f"  and ^FT stands both on its y at any height",
+          all(abs(foot) <= 1 for foot in _feet), _feet)
+
+# Turned, at 60 dots: ink left, top, right and bottom from the ^FO or ^FT
+_turned_printed = {
+    'FO': {'0': ((2, 10, 81, 46), (13, 2, 49, 81), (2, 13, 81, 49),
+                 (10, 2, 46, 81)),
+           '@': ((3, 12, 94, 46), (13, 3, 47, 94), (3, 13, 94, 47),
+                 (12, 3, 46, 94))},
+    'FT': {'0': ((2, -35, 81, 1), (-1, 2, 35, 81), (-81, -1, -2, 35),
+                 (-35, -81, 1, -2)),
+           '@': ((3, -33, 94, 1), (-1, 3, 33, 94), (-94, -1, -3, 33),
+                 (-33, -94, 1, -3))}}
+for _kind, _fonts in _turned_printed.items():
+    for _code, _printed in _fonts.items():
+        if _code == '@' and not _liberation:
+            continue
+        _got = [_ink_from(f"^{_kind}200,200^A0{t},60,60^FDace^FS", 200, 200,
+                          _liberation if _code == '@' else None)
+                for t in 'NRIB']
+        check(f"^{_kind} lower case in font {_code} turned to N, R, I and B "
+              "is where it printed",
+              all(abs(a - b) <= 3 for got, printed in zip(_got, _printed)
+                  for a, b in zip(got, printed)), (_got, _printed))
+
+# Wrapped lines each stand on their own, 60 dots apart
+for _code, _printed in (('0', ((10, 46), (70, 106), (120, 166))),
+                        ('@', ((12, 46), (72, 106), (124, 166)))):
+    if _code == '@' and not _liberation:
+        continue
+    _got = _ink_lines("^FO20,20^A0N,60,60^FB120,3,0,L^FDace ace\\&Hxe^FS",
+                      20, _liberation if _code == '@' else None)
+    check(f"each line of a ^FB in font {_code} is on the rows it printed on",
+          len(_got) == 3 and all(abs(a - b) <= 3 for got, printed in
+                                 zip(_got, _printed)
+                                 for a, b in zip(got, printed)),
+          (_got, _printed))
+_got = _ink_lines("^FO20,20^A0N,60,60^FPV,4^FDHaH^FS", 20)
+check("and each letter down a ^FPV column",
+      len(_got) == 3 and all(abs(a - b) <= 3 for got, printed in
+                             zip(_got, ((0, 45), (74, 110), (128, 173)))
+                             for a, b in zip(got, printed)), _got)
+
+# A resident bitmap font: F at three times its size stood 63 dots down, its
+# own baseline. Its letters are drawn in a screen face, so only the feet agree
+_got = [_ink_from(f"^FO20,60^AFN,78,39^FD{t}^FS", 20, 60)[3]
+        for t in ('H', 'vxz')]
+check("font F's capitals and lower case stand on its own baseline",
+      all(abs(foot - 63) <= 1 for foot in _got), _got)
+
+# What is tall rises out of its box, as it printed, rather than being cut off
+# or pushing the rest down: \u00c9 in font 0 from 20 dots above its ^FO
+_got = _ink_from("^FO20,60^A0N,89,89^FH^FD_C3_89^FS", 20, 60)
+check("the accent on a capital rises above the y its ^FO names",
+      abs(_got[1] + 20) <= 6 and abs(_got[3] - 66) <= 1, _got)
+_got = _ink_lines("^FO20,60^A0N,60,60^FB200,2,0,L^FH^FD_C3_89^FS", 60)
+check("in a wrapped block's first line too", _got and _got[0][0] <= -8, _got)
+
+# Text is ink and nothing else: the room around it covers nothing
+_under = ZPLRenderer(400, 200).render(
+    "^XA^PW400^LL200^FO0,0^GB400,200,200^FS^FO50,60^A0N,60,60^FDace^FS"
+    "^FO200,60^AFN,52,26^FB180,2,0,L^FDace^FS^XZ").convert('L')
+check("text over a black box leaves it black", _under.getextrema() == (0, 0),
+      _under.getextrema())
+
+# The design's box and the preview's agree about a block with a direction,
+# which is laid out left to right whatever its ^FP says
+_page = "^XA^PW600^LL400^FT300,200^A0N,40,40^FPR^FB200,1,0,L^FDace^FS^XZ"
+_el = zpl_parser.parse_zpl(_page)[0].elements[0]
+check("a ^FPR field's ^FB is drawn where its box is",
+      abs(_preview_ink(_page, 600, 400)[0] - _el.x) <= 4,
+      (_preview_ink(_page, 600, 400), _el.x))
+
+# The Qt canvas, for each way it has of drawing text: the shared raster for
+# font 0 and a font file, whole and wrapped, and a screen face for font F and
+# for a font it has nothing for
+_bl = qt_main.ZPLDesignerWindow()
+_bl.unsaved_changes = False
+_bl.on_new()
+_bl.document.set_label_size(600, 400)
+_bl.canvas.set_zoom(1.0)
+
+def _canvas_foot(element):
+    """The last row of ink the canvas draws for an element, alone on it."""
+    _bl.document.elements[:] = [element]
+    if element.element_type == 'text':
+        _bl.document.sync_text_width(element)
+    _bl.document.clear_selection()
+    surface = QImage(600, 400, QImage.Format_ARGB32); surface.fill(Qt.white)
+    _bl.canvas.render(surface)
+    box = _ink_box(surface, element)
+    return box and box[3] + 1
+
+for _code, _path, _block, _foot in (
+        ('0', None, None, 66), ('F', FONT, None, 66),
+        ('0', None, FieldBlock(400, 1, 0, 'L', 0), 66),
+        ('F', FONT, FieldBlock(400, 1, 0, 'L', 0), 66),
+        ('F', None, None, 63), ('F', None, FieldBlock(500, 1, 0, 'L', 0), 63),
+        # Four times font P: 60 down in its own cell, 48 as a ^FB's font 0
+        ('P', None, None, 60), ('P', None, FieldBlock(500, 1, 0, 'L', 0), 48)):
+    _got = []
+    for _text in ('H', 'vxz'):
+        _el = TextElement(50, 50, _text, 89 if _code != 'F' or _path else 78,
+                          89 if _code != 'F' or _path else 39,
+                          font_code=_code)
+        _el.font_path, _el.block = _path, _block
+        _got.append((_canvas_foot(_el) or 0) - 50)
+    check(f"the Qt canvas stands capitals and lower case on one line: font "
+          f"{_code}{' with a file' if _path else ''}"
+          f"{', wrapped' if _block else ''}",
+          all(abs(foot - _foot) <= 1 for foot in _got), (_got, _foot))
+
+# A bar code's own line of text is drawn the same way, under the bars
+for _path in (FONT, None):
+    _got = []
+    for _text in ('HHH', 'vxz'):
+        _el = BarcodeElement(50, 50, 60, _text, module_width=2,
+                             font=('0', 40, 40))
+        _el.font_path = _path
+        _el.sync_box()
+        _got.append((_canvas_foot(_el),
+                     50 + geometry.barcode_layout(_el)['texts'][0].y + 30))
+    check("the Qt canvas stands a bar code's line on its baseline "
+          f"({'with' if _path else 'without'} a font file)",
+          all(abs(foot - line) <= 1 for foot, line in _got), _got)
+_got = [_ink_lines(f"^FO20,20^BY2^A0N,40,40^BCN,60,Y,N,N^FD{t}^FS", 20)
+        for t in ('HHH', 'vxz')]
+check("and so does the preview",
+      all(abs(bands[-1][1] - 60 - 6 - 30) <= 1 for bands in _got), _got)
+
+# --- a bar code's line of text, and the point its ^FO and ^FT name -----------
+# Every number here is off a ZT410 at 203 dpi, whose drawing was read back
+# dot for dot: ^BY1^A0N,30,30^BC<turn>,40,Y,<above>^FDHE, as the bars' box and
+# the line's ink, in dots from the point the ^FO or ^FT named.
+_BARS = {
+    ('FO', ''): {'N': (0, 0, 57, 40), 'R': (0, 0, 40, 57),
+                 'I': (0, 0, 57, 40), 'B': (0, 0, 40, 57)},
+    ('FT', ''): {'N': (0, -39, 57, 1), 'R': (0, 0, 40, 57),
+                 'I': (-57, 0, 0, 40), 'B': (-39, -57, 1, 0)},
+    ('FO', ',1'): {'N': (-57, 0, 0, 40), 'R': (-39, 0, 1, 57),
+                   'I': (-57, 0, 0, 40), 'B': (-40, 0, 0, 57)},
+    ('FT', ',1'): {'N': (-57, -39, 0, 1), 'R': (0, -57, 40, 0),
+                   'I': (0, 0, 57, 40), 'B': (-39, 0, 1, 57)}}
+# The line's ink from the bars' own top-left, by (turn, above)
+_LINE = {('N', 'N'): (2, 46, 31, 68), ('R', 'N'): (-29, 2, -7, 31),
+         ('I', 'N'): (26, -29, 55, -7), ('B', 'N'): (46, 26, 68, 55),
+         ('N', 'Y'): (2, -38, 31, -16), ('R', 'Y'): (55, 2, 77, 31),
+         ('I', 'Y'): (26, 55, 55, 77), ('B', 'Y'): (-38, 26, -16, 55)}
+
+def _bar_field(command, turn, above, place='', at=(200, 200), data='HE',
+               font='^A0N,30,30', kind='BC', tail='', module=1):
+    return (f"^{command}{at[0]},{at[1]}{place}^BY{module}{font}"
+            f"^{kind}{turn},40,{'N' if above is None else 'Y'},"
+            f"{above or 'N'}{tail}^FD{data}^FS")
+
+def _bars_on_label(element):
+    """The box round an element's bars, on the label."""
+    layout = geometry.barcode_layout(element)
+    run, stack = geometry.frame_size(element)
+    boxes = geometry._turned_rects(layout['rects'], run, stack,
+                                   element.orientation or 'N')
+    return (element.x + min(b[0] for b in boxes),
+            element.y + min(b[1] for b in boxes),
+            element.x + max(b[0] + b[2] for b in boxes),
+            element.y + max(b[1] + b[3] for b in boxes))
+
+def _barcode_of(field):
+    return zpl_parser.parse_zpl(f"^XA^PW600^LL400{field}^XZ")[0].elements[0]
+
+def _added(plain, more):
+    """The box of what `more` draws that `plain` does not."""
+    return ImageChops.difference(plain, more).getbbox()
+
+_off, _resaved, _drawn = [], [], []
+for (_command, _place), _turns_at in _BARS.items():
+    for _turn, _want in _turns_at.items():
+        for _above in 'NY':
+            _field = _bar_field(_command, _turn, _above, _place)
+            _el = _barcode_of(_field)
+            _got = tuple(v - 200 for v in _bars_on_label(_el))
+            if _got != _want:
+                _off.append((_command + _place, _turn, _above, _got, _want))
+            _out = _el.to_zpl()
+            if f"^{_command}200,200{_place}\n" not in _out:
+                _resaved.append((_command + _place, _turn, _above, _out))
+            # The preview, with the line and without it: the bars stay where
+            # they are, so what is added is the line
+            _bare = _inked(_bar_field(_command, _turn, None, _place), 600, 400)
+            _full = _inked(_field, 600, 400)
+            _bars = tuple(v - 200 for v in _bare.getbbox())
+            _line = _added(_bare, _full)
+            _drawn.append((_command + _place, _turn, _above, _bars, _want,
+                           _line and tuple(v - 200 - _want[i % 2]
+                                           for i, v in enumerate(_line)),
+                           _LINE[_turn, _above]))
+check("a bar code's ^FO and ^FT name its bars, at every turn and with its "
+      "line above or below them, as printed", not _off, _off)
+check("and a save writes the same point back", not _resaved, _resaved)
+check("the preview puts the bars there too",
+      all(bars == want for _c, _t, _a, bars, want, _l, _w in _drawn),
+      [d for d in _drawn if d[3] != d[4]])
+
+def _line_off(turn, got, want, slack=2):
+    """Whether a line drawn at `got` starts, and stands, elsewhere than the
+    printer's. Its far end is not asked: another face is another length."""
+    ends = {'N': (0, 1, 3), 'R': (1, 0, 2), 'I': (2, 1, 3), 'B': (3, 0, 2)}
+    return got is None or any(abs(got[i] - want[i]) > slack
+                              for i in ends[turn])
+check("and starts a Code 128's line at the bars' edge, 6 dots below them or 8 "
+      "above, as printed",
+      not [d for d in _drawn if _line_off(d[1], d[5], d[6])],
+      [d for d in _drawn if _line_off(d[1], d[5], d[6])])
+
+# The gap is the same whatever the font's height, the module width and the
+# symbology: the rows an H took in font 0, from the bars' bottom and top
+for _height, _below, _over in ((30, (6, 28), (-38, -16)),
+                               (60, (6, 50), (-68, -23))):
+    for _module in (1, 3):
+        _got = []
+        for _above in 'NY':
+            _args = dict(font=f"^A0N,{_height},{_height}", data='H',
+                         module=_module)
+            _box = _added(_inked(_bar_field('FO', 'N', None, **_args), 600, 400),
+                          _inked(_bar_field('FO', 'N', _above, **_args), 600, 400))
+            _got.append((_box[1] - 200, _box[3] - 200))
+        check(f"the gap is the same at {_height} dots and module width {_module}",
+              all(abs(a - b) <= 2 for a, b in
+                  zip(_got[0] + _got[1],
+                      (_below[0] + 40, _below[1] + 40) + _over)), _got)
+_boxes = {(kind, above): (lambda el: (el.height, geometry.barcode_layout(el)))(
+              _barcode_of(_bar_field('FO', 'N', above, kind=kind, data='12')))
+          for kind in ('BC', 'BA') for above in 'NY'}
+_got = {key: (height, layout['bars'][1], layout['texts'][0].y)
+        for key, (height, layout) in _boxes.items()}
+check("the box takes the line's height and its gap, whichever side it is on",
+      _got == {('BC', 'N'): (76, 0, 46), ('BC', 'Y'): (78, 38, 0),
+               ('BA', 'N'): (55, 0, 46), ('BA', 'Y'): (57, 17, 0)}, _got)
+
+# Which side it starts from. A Code 128's line is at the left whatever its
+# subset mode, except in UCC/EAN mode, which fills the bars; one whose ^A was
+# left out, and every other symbology's, is centred.
+for _what, _args, _left in (
+        ('a Code 128 whose ^A names its font', {}, True),
+        ('one in mode U', dict(tail=',N,U', data='1234567890123456789', module=2),
+         True),
+        ('one in mode A', dict(tail=',N,A'), True),
+        ('one in UCC/EAN mode', dict(tail=',N,D', data='0123456789012345678',
+                                     module=2), False),
+        ('one with no ^A', dict(font=''), False),
+        ('a Code 93', dict(kind='BA'), False)):
+    _args = dict(dict(module=3, data='HE'), **_args)
+    _bare = _inked(_bar_field('FO', 'N', None, at=(50, 200), **_args), 600, 400)
+    _line = _added(_bare, _inked(_bar_field('FO', 'N', 'N', at=(50, 200),
+                                            **_args), 600, 400))
+    _bars = _bare.getbbox()
+    _gaps = (_line[0] - _bars[0], _bars[2] - _line[2])
+    check(f"the line of {_what} is {'at the left' if _left else 'centred'}",
+          _gaps[0] <= 4 < _gaps[1] - 4 if _left
+          else abs(_gaps[0] - _gaps[1]) <= 6
+          and (_gaps[0] > 6 or ',D' in _args.get('tail', '')), _gaps)
+
+# A line longer than its bars runs on past them, at every turn, rather than
+# being cut off where they end - and covers only what its letters cover
+_long = dict(data='WWWW', font='^A0N,60,60')
+_got = {}
+for _turn in 'NRIB':
+    _bare = _inked(_bar_field('FO', _turn, None, at=(200, 150), **_long), 600, 400)
+    _line = _added(_bare, _inked(_bar_field('FO', _turn, 'N', at=(200, 150),
+                                            **_long), 600, 400))
+    _bars = _bare.getbbox()
+    _got[_turn] = {'N': _line[2] - _bars[2], 'R': _line[3] - _bars[3],
+                   'I': _bars[0] - _line[0], 'B': _bars[1] - _line[1]}[_turn]
+check("a line longer than the bars runs on past them in the preview",
+      all(past > 40 for past in _got.values()), _got)
+_beside = ("^XA^PW600^LL400^FO290,150^GB4,140,4^FS"
+           + _bar_field('FO', 'N', 'N', at=(200, 150), **_long) + "^XZ")
+check("and leaves what it does not touch",
+      ZPLRenderer(600, 400).render(_beside).convert('L').getpixel((292, 160)) == 0)
+
+# An edit changes where in the box the bars stand, and the saved point follows
+# them, so what prints is what the canvas shows
+_edited = _barcode_of(_bar_field('FT', 'N', 'N'))
+for _change in (dict(text_above=True), dict(bar_height=70),
+                dict(font=('0', 50, 50)), dict(orientation='R'),
+                dict(show_text=False), dict(orientation='B', text_above=True,
+                                            show_text=True)):
+    for _name, _value in _change.items():
+        setattr(_edited, _name, _value)
+    _edited.sync_box()
+    _back = _barcode_of(_edited.to_zpl())
+    check(f"a ^FT bar code saved after {', '.join(_change)} changed prints "
+          "where it was shown",
+          (_back.x, _back.y, _back.width, _back.height)
+          == (_edited.x, _edited.y, _edited.width, _edited.height)
+          and _bars_on_label(_back) == _bars_on_label(_edited),
+          [(e.x, e.y, e.width, e.height) for e in (_edited, _back)])
+
+# The Qt canvas draws what the preview does
+def _canvas_ink(element):
+    """What the canvas draws for an element alone on it, ink white on black."""
+    _bl.document.elements[:] = [element]
+    _bl.document.clear_selection()
+    surface = QImage(600, 400, QImage.Format_RGB888); surface.fill(Qt.white)
+    _bl.canvas.render(surface)
+    image = Image.frombytes('RGB', (600, 400), bytes(surface.constBits()), 'raw',
+                            'RGB', surface.bytesPerLine())
+    # Darker than the grey outline round the element's box
+    return image.convert('L').point(lambda v: 255 if v < 90 else 0)
+
+for _path in (FONT, None):
+    _off = []
+    for _turn in 'NRIB':
+        for _above in 'NY':
+            _ink = []
+            for _side in (None, _above):
+                _el = _barcode_of(_bar_field('FO', _turn, _side))
+                _el.font_path = _path
+                _ink.append(_canvas_ink(_el))
+            # The outline round the box is drawn over the bars' outer dots,
+            # so those come and go with the line beside them
+            _shown = _inked(_bar_field('FO', _turn, None), 600, 400).getbbox()
+            _line = ImageChops.difference(*_ink)
+            _line.paste(0, _shown)
+            _line = _line.getbbox()
+            _line = _line and tuple(v - 200 for v in _line)
+            if (any(abs(a - b) > 1 for a, b in zip(_ink[0].getbbox(), _shown))
+                    or _line_off(_turn, _line, _LINE[_turn, _above], 3)):
+                _off.append((_turn, _above, _ink[0].getbbox(), _line,
+                             _LINE[_turn, _above]))
+    check("the Qt canvas draws the bars and the line where they print "
+          f"({'with' if _path else 'without'} a font file)", not _off, _off)
+
+# A field's text starts where it prints too: its H at the font's own side
+# bearing, which for Liberation Sans was 3 dots at 30 high, 5 at 60, 7 at 90
+if _liberation:
+    _got = {}
+    for _height in (30, 60, 90):
+        _el = TextElement(50, 50, 'H', _height, _height, font_code='F')
+        _el.font_path = _liberation
+        _bl.document.sync_text_width(_el)
+        _shown = _canvas_ink(_el)
+        _shown.paste(0, (0, 0, 51, 400))        # the outline round the box
+        _got[_height] = _shown.getbbox()[0] - 50
+    check("the Qt canvas starts TrueType text where it prints",
+          all(abs(_got[h] - printed) <= 1
+              for h, printed in ((30, 3), (60, 5), (90, 7))), _got)
+else:
+    print("SKIPPED: Liberation Sans is not installed")
+
+# What the line is set in. The ZT410 let an ^A choose for Code 128 alone. Every
+# other symbology's line came out in its font A, magnified by the module width
+# and centred on the bars, and so did a Code 128's with no ^A. Each as (command,
+# data, the line's text, how far in from the bars its first character's cell
+# starts at module widths 1 to 4).
+_OWN_FONT = {
+    'a Code 128 with no ^A': ('^BCN,40,Y', 'HE12', 'HE12', (27, 55, 82, 110)),
+    'a LOGMARS': ('^BLN,40,N', 'AB1', 'AB1M', (35, 71, 106, 142)),
+    'an Interleaved 2 of 5': ('^B2N,40,Y,N,N', '1234', '1234',
+                              (10, 21, 31, 42)),
+    'an Industrial 2 of 5': ('^BIN,40,Y,N', '1234', '1234', (25, 51, 76, 102)),
+    'a Standard 2 of 5': ('^BJN,40,Y,N', '1234', '1234', (20, 41, 61, 82))}
+
+_OWN_FONT.update({
+    'a Code 39': ('^B3N,N,40,Y,N', 'AB1', '*AB1*', (24, 49, 73, 98)),
+    'a Code 39 with its check digit': ('^B3N,Y,40,Y,N', 'AB1', '*AB1M*',
+                                       (29, 59, 88, 118)),
+    # A box either side, and for a Code 11 a triangle
+    'a Code 93': ('^BAN,40,Y,N,N', 'AB1', '\u25a1AB1\u25a1', (17, 34, 51, 68)),
+    'a Code 93 with its check characters': (
+        '^BAN,40,Y,N,Y', 'AB1', '\u25a1AB16Y\u25a1', (11, 22, 33, 44)),
+    'a Codabar': ('^BKN,N,40,Y,N,A,B', '1234', 'A1234B', (19, 39, 58, 78)),
+    'a Code 11': ('^B1N,N,40,Y,N', '1234', '\u25b3123496\u25b3',
+                  (15, 31, 46, 62)),
+    'an MSI': ('^BMN,B,40,Y,N,N', '1234', '1234', (32, 65, 97, 130)),
+    'a Plessey': ('^BPN,N,40,Y,N', '12AB', '12AB', (54, 108, 162, 216)),
+    'a POSTNET': ('^BZN,40,Y,N,0', '12345', '12345', (17, 50, 67, 100)),
+    'a PLANET': ('^B5N,40,Y,N', '12345678901', '12345678901', (29, 89, 118))})
+
+def _line_of(element):
+    """A bar code's line, each run of it as (text, font, height, width, x and
+    y of its first cell from the bars' top-left)."""
+    layout = geometry.barcode_layout(element)
+    top = layout['bars'][1]
+    return [(piece.text, piece.font_code, piece.font_height, piece.font_width,
+             piece.x, piece.y - top) for piece in layout['texts']]
+
+def _line_drawn(element, field, at, path=None):
+    """The ink under a bar code's 40-dot bars, from their left and their top,
+    as (the preview's, the Qt canvas's)."""
+    below = at[1] + 42
+    boxes = [image.crop((0, below, 600, 400)).getbbox()
+             for image in (_inked(field, 600, 400), _canvas_ink(element))]
+    return [box and (box[0] - at[0], box[1] + 42, box[2] - at[0], box[3] + 42)
+            for box in boxes]
+
+for _what, (_command, _data, _text, _starts) in _OWN_FONT.items():
+    _off, _drawn_off = [], []
+    for _module, _x in zip((1, 2, 3, 4), _starts):
+        for _font in ([''] if 'no ^A' in _what
+                      else ['', '^A0N,60,60', '^AFN,26,13', '^A@N,50,50,E:X.TTF']):
+            _field = f"^FO100,100^BY{_module}{_font}{_command}^FD{_data}^FS"
+            _el = _barcode_of(_field)
+            _got = (_line_of(_el), _el.height)
+            if _got != ([(_text, 'A', 9 * _module, 5 * _module, _x, 46)],
+                        40 + 6 + 9 * _module):
+                _off.append((_module, _font, _got))
+        if _text[0] in '\u25a1\u25b3':
+            continue    # a screen face's box hangs below its letters' feet
+        # Drawn in those cells, on the font's own baseline 7 rows down them
+        for _box in _line_drawn(_el, _field, (100, 100)):
+            _end = _x + (len(_text) * 6 - 1) * _module
+            if not (_box and _x - 1 <= _box[0] <= _x + 3 * _module
+                    and _end - 3 * _module <= _box[2] <= _end + 1
+                    and _box[1] >= 45
+                    and abs(_box[3] - 46 - 7 * _module) <= 1):
+                _drawn_off.append((_module, _box, (_x, _end)))
+    check(f"the line of {_what} is the size and in the place it printed, "
+          "whatever ^A comes before it", not _off, _off)
+    if _text[0] not in '\u25a1\u25b3':
+        check(f"and the preview and the Qt canvas draw {_what}'s there",
+              not _drawn_off, _drawn_off)
+
+# A Code 39 took capitals for lower case, and left out what it has no pattern
+# for, a * of the data's own too: these all printed the same 79 dots of bars
+_got = {_data: (_el.symbol_size()[0], [run[0] for run in _line_of(_el)])
+        for _data, _el in ((d, _barcode_of(f"^FO20,20^BY1^B3N,N,40,Y,N^FD{d}^FS"))
+                           for d in ('AB1', 'ab1', '*AB1*', '**AB1**', '*AB1',
+                                     'A*B1', 'A!B1'))}
+check("a Code 39's own asterisks are the only ones, in its bars and its line",
+      all(got == (79, ['*AB1*']) for got in _got.values()), _got)
+_got = {_data: (_el.symbol_size()[0], [run[0] for run in _line_of(_el)])
+        for _data, _el in ((d, _barcode_of(f"^FO20,20^BY1^BLN,40,N^FD{d}^FS"))
+                           for d in ('ab1', '*AB1*', 'A*B'))}
+check("and a LOGMARS's line has none",
+      _got == {'ab1': (95, ['AB1M']), '*AB1*': (95, ['AB1M']),
+               'A*B': (79, ['ABL'])}, _got)
+
+# What the rest said, for as much of the data as they carry
+_got = {field: _line_of(_barcode_of(f"^FO20,20^BY2{field}^FS"))[0][0]
+        for field in (
+            '^B1N,N,40,Y,N^FD1234', '^B1N,Y,40,Y,N^FD1234',
+            '^B1N,N,40,Y,N^FD12-34', '^BKN,N,40,Y,N,C,D^FD12-34',
+            '^BKN,N,40,Y,N^FDA1234B', '^BKN,N,40,Y,N,X,Z^FD1234',
+            '^BAN,40,Y,N,N^FDab1', '^BPN,Y,40,Y,N^FD12AB',
+            '^BPN,Y,40,Y,N^FD1234', '^BPN,N,40,Y,N^FDxy12z',
+            '^BZN,40,Y,N,0^FD12345', '^BZN,40,Y,N,0^FD12345-6789',
+            '^B5N,40,Y,N^FD12345678901',
+            '^BZN,40,Y,N,3^FD01234567094987654321',
+            '^BZN,40,Y,N,3^FD01234987654321123456',
+            '^BZN,40,Y,N,3^FD0123498765432112345612345',
+            '^BZN,40,Y,N,3^FD01234567094987654321123456789',
+            '^BZN,40,Y,N,3^FD0123456709498765432112345678901')}
+check("a bar code's line has the characters it printed with, no more and no "
+      "fewer",
+      list(_got.values()) == [
+          '\u25b3123496\u25b3', '\u25b312349\u25b3', '\u25b312-3495\u25b3',
+          'C12-34D', 'A1234A', 'A1234A', '\u25a1AB1\u25a1', '12AB8C', '12340D',
+          '12', '12345', '123456789', '12345678901',
+          '01 234 567094 987654321', '01 234 987654321 123456',
+          '01 234 987654321 123456 12345',
+          '01 234 567094 987654321 12345 6789',
+          '01 234 567094 987654321 12345 6789 01'], _got)
+
+# Above the bars: the same line, its cell's foot 8 dots over them
+_el = _barcode_of("^FO100,100^BY2^B2N,40,Y,Y,N^FD1234^FS")
+check("above the bars too, 8 dots over them",
+      _line_of(_el) == [('1234', 'A', 18, 10, 21, -26)]
+      and _el.height == 40 + 18 + 8, (_line_of(_el), _el.height))
+
+# A postal code's line is in font A as well, but for an Intelligent Mail
+# barcode's: font 0 at 40 dots, from the bars' left, at every module width
+_got = [_line_of(_barcode_of(
+            f"^FO20,20^BY{_module}^A0N,20,20^BZN,40,Y,N,3"
+            "^FD0123456709498765432101234567891^FS"))[0][1:]
+        for _module in (1, 2, 3)]
+check("an Intelligent Mail barcode's line is in font 0 at 40, from the left",
+      _got == [('0', 40, 10, 0, 46), ('0', 40, 16, 0, 46), ('0', 40, 24, 0, 46)],
+      _got)
+
+# A Code 128's Text Height is its ^A. An edit of anything else gives one that
+# has none no ^A, and with it another font, size and place
+_shown = []
+for _name in zpl_symbology.SYMBOLOGIES:
+    _form = qt_dialogs.barcode_form(BarcodeElement(20, 20, symbology=_name))
+    if _form.body.findChild(_QSpinBox, 'text_height').isVisibleTo(_form.body):
+        _shown.append(_name)
+check("Qt: so Code 128 is the one symbology with a Text Height to set",
+      _shown == ['code128'], _shown)
+_el = _barcode_of("^FO20,20^BY2^BCN,60^FD12345^FS")
+_form = qt_dialogs.barcode_form(_el)
+_spin = _form.body.findChild(_QSpinBox, 'text_height')
+_shown = [_spin.value()]
+next(s for s in _form.body.findChildren(_QSpinBox) if s.value() == 60).setValue(70)
+_form.apply()
+_shown.append((_el.bar_height, _el.font, '^A' in _el.to_zpl()))
+_module_spin = next(s for s in _form.body.findChildren(_QSpinBox)
+                    if s.value() == 2 and s is not _spin)
+_module_spin.setValue(3)
+_form.apply()
+_shown.append((_spin.value(), _el.font))
+_spin.setValue(30)
+_form.apply()
+_shown.append((_el.font, '^A0N,30,30' in _el.to_zpl()))
+check("Qt: a Code 128 with no ^A gains one when its Text Height changes, and "
+      "not before",
+      _shown == [18, (70, None, False), (27, None), (('0', 30, 30), True)],
+      _shown)
+
+# A UPC or EAN's digits stand among guard bars that reach 13 dots past the rest,
+# the first and last outside them, in font A magnified by the module width and
+# from 3 dots a module in font E. Each run of them as (text, the x of its first
+# cell at module widths 1 to 4), with the bars that are the longer.
+_UPC_EAN = {
+    'an EAN-13': ('^BEN,40,Y,N', '123456789012', (0, 1, 14, 15, 28, 29), (
+        ('1', (-9, -18, -27, -36)), ('234567', (9, 19, 16, 62)),
+        ('890128', (50, 101, 151, 202)))),
+    'an EAN-8': ('^B8N,40,Y,N', '1234567', (0, 1, 10, 11, 20, 21), (
+        ('1234', (7, 15, 14, 46)), ('5670', (36, 73, 109, 146)))),
+    'a UPC-A': ('^BUN,40,Y,N,Y', '12345678901',
+                (0, 1, 2, 3, 14, 15, 26, 27, 28, 29), (
+        ('1', (-9, -18, -27, -36)), ('23456', (15, 31, 36, 82)),
+        ('78901', (50, 101, 151, 202)), ('2', (97, 194, 291, 388)))),
+    'a UPC-A not showing its check digit': (
+        '^BUN,40,Y,N,N', '12345678901', (0, 1, 2, 3, 14, 15, 26, 27, 28, 29), (
+        ('1', (-9, -18, -27, -36)), ('23456', (15, 31, 36, 82)),
+        ('78901', (50, 101, 151, 202)))),
+    'a UPC-E': ('^B9N,40,Y,N,Y', '1230000045', (0, 1, 14, 15, 16), (
+        ('0', (-9, -18, -27, -36)), ('123453', (7, 15, 16, 42)),
+        ('1', (53, 106, 159, 212))))}
+for _what, (_command, _data, _guards, _runs) in _UPC_EAN.items():
+    _off, _bars_off, _drawn_off = [], [], []
+    for _i, _module in enumerate((1, 2, 3, 4)):
+        _cell = ('E', 28, 15) if _module > 2 else ('A', 9 * _module, 5 * _module)
+        _field = (f"^FO100,100^BY{_module}^A0N,30,30{_command}^FD{_data}^FS")
+        _el = _barcode_of(_field)
+        _got = (_line_of(_el), _el.height, _el.x)
+        if _got != ([(text, *_cell, starts[_i], 44) for text, starts in _runs],
+                    40 + max(13, 4 + _cell[1]), 100):
+            _off.append((_module, _got))
+        _longer = tuple(i for i, rect in
+                        enumerate(geometry.barcode_layout(_el)['rects'])
+                        if rect[3] == 53)
+        if _longer != _guards or {r[3] for r in geometry.barcode_layout(_el)[
+                'rects']} != {40, 53}:
+            _bars_off.append((_module, _longer))
+        # Drawn there: the feet of the digits below the guard bars', at font A
+        # twice over and font E's, and the ends of the outermost
+        if _module in (2, 3):
+            _last, _starts = _runs[-1]
+            _step = 12 if _module == 2 else 20
+            _ends = (min(0, _runs[0][1][_i]),
+                     max(_el.width, _starts[_i] + _step * len(_last)))
+            _feet = 44 + (14 if _module == 2 else 23)
+            for _image in (_inked(_field, 600, 400), _canvas_ink(_el)):
+                _box = _image.getbbox()
+                if not (_ends[0] - 1 <= _box[0] - 100 <= _ends[0] + 6
+                        and _ends[1] - 12 <= _box[2] - 100 <= _ends[1] + 1
+                        and abs(_box[3] - 100 - _feet) <= 1):
+                    _drawn_off.append((_module, _box, _ends, _feet))
+    check(f"the digits of {_what} are in the font and the places they printed",
+          not _off, _off)
+    check(f"and {_what}'s guard bars are the ones that printed longer",
+          not _bars_off, _bars_off)
+    check(f"and the preview and the Qt canvas draw {_what} so",
+          not _drawn_off, _drawn_off)
+
+# With its digits over the bars, or none, the guard bars are as long, and the
+# digits are one line in font A at every module width
+_got = {}
+for _flags in ('Y,Y', 'N,N'):
+    for _module in (2, 3):
+        _el = _barcode_of(f"^FO100,100^BY{_module}^BEN,40,{_flags}"
+                          "^FD123456789012^FS")
+        _got[_flags, _module] = (_line_of(_el), _el.height, _bars_on_label(_el)[1:4:2])
+check("over the bars, an EAN-13's digits are one line",
+      _got == {('Y,Y', 2): ([('1234567890128', 'A', 18, 10, 17, -26)], 79,
+                            (100, 153)),
+               ('Y,Y', 3): ([('1234567890128', 'A', 27, 15, 25, -35)], 88,
+                            (100, 153)),
+               ('N,N', 2): ([], 53, (100, 153)),
+               ('N,N', 3): ([], 53, (100, 153))}, _got)
+
+# The ^FO and the ^FT name the ordinary bars, and a turn takes the guard bars
+# and the digits round with them
+_got = {}
+for _command in ('FO', 'FT'):
+    for _turn in 'NRIB':
+        _el = _barcode_of(f"^{_command}200,200^BY1^BE{_turn},40,Y,N"
+                          "^FD123456789012^FS")
+        _got[_command, _turn] = tuple(v - 200 for v in _bars_on_label(_el))
+check("an EAN-13's ^FO and ^FT name its bars less the guard bars' reach",
+      _got == {('FO', 'N'): (0, 0, 95, 53), ('FO', 'R'): (-13, 0, 40, 95),
+               ('FO', 'I'): (0, -13, 95, 40), ('FO', 'B'): (0, 0, 53, 95),
+               ('FT', 'N'): (0, -39, 95, 14), ('FT', 'R'): (-13, 0, 40, 95),
+               ('FT', 'I'): (-95, -13, 0, 40), ('FT', 'B'): (-39, -95, 14, 0)},
+      _got)
+
+# An extension's digits stand 4 dots over its bars, in font E from 3 dots a
+# module, twice over at the most; under them it is as every other symbology
+_got = {}
+for _data in ('12', '12345'):
+    _els = [_barcode_of(f"^FO100,100^BY{_module}^BSN,40,Y,Y^FD{_data}^FS")
+            for _module in (1, 2, 3, 4)]
+    _got[_data] = [(_el.symbol_size()[0], *_line_of(_el)[0][1:]) for _el in _els]
+check("an extension's digits are over its bars as they printed",
+      _got == {'12': [(20, 'A', 9, 5, 4, -11), (40, 'A', 18, 10, 8, -18),
+                      (60, 'E', 28, 15, 10, -27), (80, 'E', 28, 15, 20, -27)],
+               '12345': [(47, 'A', 9, 5, 8, -11), (94, 'A', 18, 10, 17, -18),
+                         (141, 'E', 28, 15, 20, -27),
+                         (188, 'E', 28, 15, 44, -27)]}, _got)
+_got = [_line_of(_barcode_of(f"^FO20,20^BY{_module}^BSN,40,Y,{_above}^FD12^FS"))
+        [0][1:4] for _module, _above in ((6, 'Y'), (9, 'Y'), (3, 'N'))]
+check("in font E twice over at the most, and in font A under them",
+      _got == [('E', 56, 30), ('E', 56, 30), ('A', 27, 15)], _got)
+
+# The manual gives the module width font E starts at by resolution
+_got = {}
+for _dpi in (203, 300, 600):
+    _el = _barcode_of("^FO20,20^BY1^BUN,40,Y,N,Y^FD12345678901^FS")
+    _el.dpi, _fonts = _dpi, ''
+    for _el.module_width in range(1, 11):
+        _fonts += _el.text_font()[0]
+    _got[_dpi] = _fonts.index('E') + 1
+check("a UPC-A's digits change font at the module width the manual gives",
+      _got == {203: 3, 300: 5, 600: 9}, _got)
+
+# A value that cannot be a UPC-E draws its placeholder, and what was typed
+_el = _barcode_of("^FO20,20^BY2^B9N,40,Y,N,Y^FD12345^FS")
+_el.barcode_value = '9999999999'
+_got = ([run[0] for run in _line_of(_el)], bool(_el.symbol_error))
+check("a UPC-E that cannot be built has one line of text",
+      len(_got[0]) == 1 and _got[1], _got)
+
+# --- how wide a bar code's bars are ------------------------------------------
+# Every number here is off the same ZT410. A wide element is the module width by
+# ^BY's ratio, rounded down to a whole dot, in all nine symbologies that have
+# one: the dots each symbol took across at (module width, ratio).
+_RATIOS = ((1, 2.0), (1, 2.5), (1, 3.0), (2, 2.0), (2, 2.3), (2, 2.5), (2, 2.7),
+           (2, 3.0), (3, 2.0), (3, 2.2), (3, 2.5), (3, 2.8), (3, 3.0), (5, 2.0),
+           (5, 2.1), (5, 2.5), (5, 2.9), (5, 3.0))
+_ACROSS = {
+    'Code 39': ('^B3N,N,30,N,N', 'A1', (
+        51, 51, 63, 102, 102, 114, 114, 126, 153, 153, 165, 177, 189, 255, 255,
+        279, 303, 315)),
+    'LOGMARS': ('^BLN,30,N', 'A', (
+        51, 51, 63, 102, 102, 114, 114, 126, 153, 153, 165, 177, 189, 255, 255,
+        279, 303, 315)),
+    'Interleaved 2 of 5': ('^B2N,30,N,N,N', '1234', (
+        36, 36, 45, 72, 72, 81, 81, 90, 108, 108, 117, 126, 135, 180, 180, 198,
+        216, 225)),
+    'Industrial 2 of 5': ('^BIN,30,N,N', '12', (
+        39, 39, 47, 78, 78, 86, 86, 94, 117, 117, 125, 133, 141, 195, 195, 211,
+        227, 235)),
+    'Standard 2 of 5': ('^BJN,30,N,N', '12', (
+        32, 32, 37, 64, 64, 69, 69, 74, 96, 96, 101, 106, 111, 160, 160, 170,
+        180, 185)),
+    'Codabar': ('^BKN,N,30,N,N,A,B', '12', (
+        41, 41, 51, 82, 82, 92, 92, 102, 123, 123, 133, 143, 153, 205, 205, 225,
+        245, 255)),
+    'Code 11': ('^B1N,Y,30,N,N', '12', (
+        39, 39, 49, 78, 78, 88, 88, 98, 117, 117, 127, 137, 147, 195, 195, 215,
+        235, 245)),
+    'MSI': ('^BMN,A,30,N,N,N', '19', (
+        31, 31, 41, 62, 62, 72, 72, 82, 93, 93, 103, 113, 123, 155, 155, 175,
+        195, 205)),
+    'Plessey': ('^BPN,N,30,N,N', '1A', (
+        75, 75, 100, 150, 150, 175, 175, 200, 225, 225, 250, 275, 300, 375, 375,
+        425, 475, 500))}
+
+def _elements(element):
+    """Every bar and space of a symbol in dots, starting with a bar."""
+    out, end = [], 0
+    for x, _y, width, _h in sorted(geometry.barcode_layout(element)['rects']):
+        if x > end:
+            out.append(x - end)
+        out.append(width)
+        end = x + width
+    return out
+
+def _bars_of(module, ratio, command, data):
+    return _barcode_of(f"^FO20,20^BY{module},{ratio}{command}^FD{data}^FS")
+
+for _what, (_command, _data, _printed) in _ACROSS.items():
+    _got = []
+    for _module, _ratio in _RATIOS:
+        _el = _bars_of(_module, _ratio, _command, _data)
+        _got.append(_el.width)
+        # and no element but a narrow, a wide, and Plessey's one of both
+        _wide = int(_module * _ratio + 1e-9)
+        _widths = set(_elements(_el))
+        if not _widths <= {_module, _wide, _wide + _module}:
+            _got[-1] = _widths
+    check(f"{_what} is as wide as it printed, at every ratio",
+          tuple(_got) == _printed, (_got, _printed))
+_got = [max(_elements(_bars_of(_module, _tenths / 10, '^B2N,30,N,N,N', '12')))
+        for _module in (4, 6, 7, 8, 9, 10) for _tenths in range(20, 31)]
+check("a wide bar is rounded down where the manual's own example rounds up",
+      _got == [_module * _tenths // 10 for _module in (4, 6, 7, 8, 9, 10)
+               for _tenths in range(20, 31)]
+      and max(_elements(_bars_of(9, 2.4, '^B2N,30,N,N,N', '12'))) == 21, _got)
+
+check("MSI's elements are the ones it printed",
+      _elements(_bars_of(1, 3.0, '^BMN,A,30,N,N,N', '19'))
+      == [3, 1, 1, 3, 1, 3, 1, 3, 3, 1, 3, 1, 1, 3, 1, 3, 3, 1, 1, 3, 1],
+      _elements(_bars_of(1, 3.0, '^BMN,A,30,N,N,N', '19')))
+_got = _elements(_bars_of(1, 3.0, '^BPN,N,30,N,N', '1A'))
+check("and Plessey's, its terminator's first bar a wide and a narrow together",
+      _got == [3, 1, 3, 1, 1, 3, 3, 1, 3, 1, 1, 3, 1, 3, 1, 3, 1, 3, 3, 1, 1, 3,
+               3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 1, 3, 4, 3, 1, 3,
+               1, 1, 3, 1, 3], _got)
+
+# A Code 11's 0, 9 and - have one wide element where the rest have two, and it
+# prints wider than theirs
+check("a Code 11's 0, 9 and - have the wider element they printed with",
+      _elements(_bars_of(1, 3.0, '^B1N,Y,30,N,N', '09-'))
+      == [1, 1, 3, 3, 1, 1, 1, 1, 1, 1, 5, 1, 5, 1, 1, 1, 1, 1, 1, 1, 5, 1, 1, 1,
+          1, 3, 3, 1, 1, 1, 1, 1, 3, 3, 1],
+      _elements(_bars_of(1, 3.0, '^B1N,Y,30,N,N', '09-')))
+_printed = {
+    (1, 2.0): 3, (1, 2.3): 3, (1, 2.5): 4, (1, 2.8): 4, (1, 3.0): 5,
+    (2, 2.0): 6, (2, 2.3): 7, (2, 2.5): 8, (2, 2.8): 9, (2, 3.0): 10,
+    (3, 2.0): 10, (3, 2.3): 11, (3, 2.5): 12, (3, 2.8): 14, (3, 3.0): 15,
+    (4, 2.0): 13, (4, 2.3): 15, (4, 2.5): 16, (4, 2.8): 18, (4, 3.0): 20,
+    (5, 2.0): 16, (5, 2.3): 19, (5, 2.5): 20}
+_got = {key: max(_elements(_bars_of(*key, '^B1N,Y,30,N,N', '0')))
+        for key in _printed}
+check("at every module width and ratio", _got == _printed, _got)
+
+# The postal codes take nothing from the ratio: their bars are two and a half
+# modules apart, in whole dots
+_got = {}
+for _module in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10):
+    _starts = [{r[0] for r in geometry.barcode_layout(
+        _bars_of(_module, _ratio, '^BZN,30,N,N,0', '12'))['rects'][1:2]}
+        for _ratio in (2.0, 2.5, 3.0)]
+    _got[_module] = _starts[0].pop() if len(set(map(tuple, _starts))) == 1 else _starts
+check("a postal code's bars are as far apart as they printed",
+      _got == {1: 2, 2: 5, 3: 7, 4: 10, 5: 12, 6: 15, 7: 17, 8: 20, 9: 22, 10: 25},
+      _got)
+# The gap after the last bar is part of the symbol, whichever way it is turned
+# and whichever corner of it is named: the bars' box from the point
+_printed = {
+    ('FO', 'N'): (0, 0, 82, 40), ('FO', 'R'): (0, 0, 40, 82),
+    ('FO', 'I'): (3, 0, 85, 40), ('FO', 'B'): (0, 3, 40, 85),
+    ('FT', 'N'): (0, -39, 82, 1), ('FT', 'R'): (0, 0, 40, 82),
+    ('FT', 'I'): (-82, 0, 0, 40), ('FT', 'B'): (-39, -82, 1, 0),
+    ('FO,1', 'N'): (-85, 0, -3, 40), ('FO,1', 'R'): (-39, 0, 1, 82),
+    ('FO,1', 'I'): (-82, 0, 0, 40), ('FO,1', 'B'): (-40, 3, 0, 85),
+    ('FT,1', 'N'): (-85, -39, -3, 1), ('FT,1', 'R'): (0, -85, 40, -3),
+    ('FT,1', 'I'): (3, 0, 85, 40), ('FT,1', 'B'): (-39, 3, 1, 85)}
+_got = {}
+for _command, _turn in _printed:
+    _name, _comma, _right = _command.partition(',')
+    _el = _barcode_of(f"^{_name}200,200{_comma}{_right}^BY2^BZ{_turn},40,N,N,0"
+                      "^FD12^FS")
+    _got[_command, _turn] = tuple(v - 200 for v in _bars_on_label(_el))
+check("a postal code's ^FO and ^FT put its bars where they printed",
+      _got == _printed,
+      {key: (_got[key], _printed[key]) for key in _got
+       if _got[key] != _printed[key]})
+
+def _placed_off(fields, printed, width=600, height=400):
+    """What of `printed`, a printer's boxes from the point named, the canvas,
+    the preview or a save has somewhere else. Each of `fields` is the text of
+    a field with its ^FO or ^FT to go in front, at 200,200."""
+    off = {}
+    for key, want in printed.items():
+        command, _comma, place = key[0].partition(',')
+        field = (f"^{command}200,200{',' + place if place else ''}"
+                 f"{fields(*key[1:])}^FS")
+        element = _barcode_of(field)
+        box = (_bars_on_label(element) if element.element_type == 'barcode'
+               else (element.x, element.y, element.x + element.width,
+                     element.y + element.height))
+        canvas = tuple(v - 200 for v in box)
+        preview = tuple(v - 200 for v in _inked(field, width, height).getbbox())
+        again = _barcode_of(element.to_zpl())
+        if canvas != want or preview != want or (again.x, again.y) != (
+                element.x, element.y):
+            off[key] = (want, canvas, preview, element.to_zpl())
+    return off
+
+# A MicroPDF417 is placed by a box 35 modules wide whatever the symbol's own
+# width, or 69 for mode 0, so a turned or right justified one is off its point
+_printed = {
+    ('FO', 0, 'N'): (0, 0, 38, 44), ('FO', 0, 'R'): (0, 0, 44, 38),
+    ('FO', 0, 'I'): (31, 0, 69, 44), ('FO', 0, 'B'): (0, 31, 44, 69),
+    ('FO,1', 0, 'N'): (-69, 0, -31, 44), ('FO,1', 0, 'R'): (-43, 0, 1, 38),
+    ('FO,1', 0, 'I'): (-38, 0, 0, 44), ('FO,1', 0, 'B'): (-44, 31, 0, 69),
+    ('FT', 0, 'N'): (0, -43, 38, 1), ('FT', 0, 'R'): (0, 0, 44, 38),
+    ('FT', 0, 'I'): (-38, 0, 0, 44), ('FT', 0, 'B'): (-43, -38, 1, 0),
+    ('FT,1', 0, 'N'): (-69, -43, -31, 1), ('FT,1', 0, 'R'): (0, -69, 44, -31),
+    ('FT,1', 0, 'I'): (31, 0, 69, 44), ('FT,1', 0, 'B'): (-43, 31, 1, 69),
+    ('FO', 7, 'N'): (0, 0, 55, 44), ('FO', 7, 'R'): (0, 0, 44, 55),
+    ('FO', 7, 'I'): (-20, 0, 35, 44), ('FO', 7, 'B'): (0, -20, 44, 35),
+    ('FO,1', 7, 'N'): (-35, 0, 20, 44), ('FO,1', 7, 'R'): (-43, 0, 1, 55),
+    ('FO,1', 7, 'I'): (-55, 0, 0, 44), ('FO,1', 7, 'B'): (-44, -20, 0, 35),
+    ('FT', 7, 'I'): (-55, 0, 0, 44), ('FT', 7, 'B'): (-43, -55, 1, 0),
+    ('FT,1', 7, 'N'): (-35, -43, 20, 1), ('FT,1', 7, 'R'): (0, -35, 44, 20),
+    ('FT,1', 7, 'I'): (-20, 0, 35, 44), ('FT,1', 7, 'B'): (-43, -20, 1, 35),
+    ('FO', 13, 'I'): (-47, 0, 35, 24), ('FO', 13, 'B'): (0, -47, 24, 35),
+    ('FO,1', 13, 'N'): (-35, 0, 47, 24), ('FT,1', 13, 'R'): (0, -35, 24, 47)}
+_off = _placed_off(lambda mode, turn: f"^BY1^BF{turn},4,{mode}^FDAB", _printed)
+check("a MicroPDF417 goes where it printed, at every turn, justified left and "
+      "right", not _off, _off)
+_near = _barcode_of("^FO300,300^BY1^BFI,4,0^FDAB^FS")
+_near.x, _near.y = 5, 0
+_again = _barcode_of(_near.to_zpl())
+check("and one dragged nearer the edge than an ^FO can put it is written with "
+      "an ^FT", box_of(_again) == box_of(_near) and '^FT43,0\n' in _near.to_zpl(),
+      (box_of(_near), box_of(_again), _near.to_zpl()))
+
+_printed = {
+    ('FO', 'I'): (0, 0, 60, 60), ('FO', 'B'): (0, 0, 60, 60),
+    ('FO,1', 'N'): (-60, 0, 0, 60), ('FO,1', 'R'): (-60, 0, 0, 60),
+    ('FO,1', 'I'): (-60, 0, 0, 60), ('FO,1', 'B'): (-60, 0, 0, 60),
+    ('FT', 'N'): (0, -59, 60, 1), ('FT', 'R'): (0, 0, 60, 60),
+    ('FT', 'I'): (-59, 0, 1, 60), ('FT', 'B'): (-59, -59, 1, 1),
+    ('FT,1', 'N'): (-60, -59, 0, 1), ('FT,1', 'R'): (0, -59, 60, 1),
+    ('FT,1', 'I'): (1, 0, 61, 60), ('FT,1', 'B'): (-59, 1, 1, 61)}
+_off = _placed_off(lambda turn: f"^B0{turn},4,N,0,N,1,0^FDABCD", _printed)
+check("an Aztec goes where it printed at every turn", not _off, _off)
+
+# An ^FT names the last row of a shape, and of a ^GF the second row below it
+_printed = {
+    ('FO', '^GB50,30,3'): (0, 0, 50, 30), ('FT', '^GB50,30,3'): (0, -29, 50, 1),
+    ('FT', '^GB50,31,5'): (0, -30, 50, 1), ('FT', '^GB50,1,1'): (0, 0, 50, 1),
+    ('FT', '^GB3,40,3'): (0, -39, 3, 1),
+    ('FT,1', '^GB50,30,3'): (-50, -29, 0, 1),
+    ('FO', '^GFA,8,8,2,F00FF00FF00FFFFF'): (0, 0, 16, 4),
+    ('FT', '^GFA,8,8,2,F00FF00FF00FFFFF'): (0, -5, 16, -1),
+    ('FT', '^GFA,2,2,1,FFFF'): (0, -3, 8, -1),
+    ('FT', '^GFA,16,16,1,' + 'FF' * 16): (0, -17, 8, -1)}
+_off = _placed_off(lambda body: body, _printed)
+check("a box and an image placed by ^FT go where they printed", not _off, _off)
+_off = [body for body in ('^GC30,3', '^GE50,30,3', '^GD50,30,3,B,L')
+        if [_barcode_of(f'^FT200,200{body}^FS').y + _barcode_of(
+            f'^FT200,200{body}^FS').height,
+            _inked(f'^FT200,200{body}^FS', 600, 400).getbbox()[3]] != [201, 201]]
+check("and so do a circle, an ellipse and a line", not _off, _off)
+
+graphic_store.store('R:PLACED.GRF', Image.new('RGB', (16, 4), 'black'))
+_off = _placed_off(lambda body: body, {
+    ('FO', '^XGR:PLACED.GRF,2,3'): (0, 0, 32, 12),
+    ('FT', '^XGR:PLACED.GRF,1,1'): (0, -3, 16, 1),
+    ('FT', '^XGR:PLACED.GRF,2,3'): (0, -11, 32, 1),
+    ('FT,1', '^XGR:PLACED.GRF,2,3'): (-32, -11, 0, 1),
+    ('FT', '^IMR:PLACED.GRF'): (0, -3, 16, 1)})
+check("a stored image placed by ^FT stands on its point, as printed",
+      not _off, _off)
+graphic_store.clear()
+
+_got = {}
+for _height in (5, 9, 10, 14, 19, 33, 38, 43, 83):
+    _el = _barcode_of(f"^FO20,20^BZN,{_height},N,N,0^FD12^FS")
+    _got[_height] = min(r[3] for r in geometry.barcode_layout(_el)['rects'])
+check("and its short bars as tall",
+      _got == {5: 2, 9: 2, 10: 4, 14: 4, 19: 6, 33: 12, 38: 14, 43: 16, 83: 32},
+      _got)
+_got = {}
+for _height in (20, 33, 40, 50):
+    _el = _barcode_of(f"^FO20,20^BZN,{_height},N,N,3^FD01234567094987654321^FS")
+    _got[_height] = sorted({(r[1], r[1] + r[3])
+                            for r in geometry.barcode_layout(_el)['rects']})
+check("an Intelligent Mail barcode's bars start and stop where they printed",
+      _got == {20: [(0, 14), (0, 20), (6, 14), (6, 20)],
+               33: [(0, 22), (0, 33), (11, 22), (11, 33)],
+               40: [(0, 27), (0, 40), (13, 27), (13, 40)],
+               50: [(0, 34), (0, 50), (16, 34), (16, 50)]}, _got)
+
+# A drag asks for the module width whose symbol is the nearest long, which is
+# not quite in proportion to it. Letting go where it was changes nothing.
+_off = []
+for _command, _data in (('^B2N,30,N,N,N', '1234'), ('^B1N,Y,30,N,N', '09-'),
+                        ('^BPN,N,30,N,N', '1A'), ('^BZN,30,N,N,0', '12'),
+                        ('^BCN,30,N', 'A1')):
+    for _ratio in (2.0, 2.3, 2.5, 2.9, 3.0):
+        _runs = [_bars_of(_m, _ratio, _command, _data).symbol_size()[0]
+                 for _m in range(1, 13)]
+        for _module in range(1, 11):
+            for _nudge in (-1, 0, 1):
+                _el = _bars_of(5, _ratio, _command, _data)
+                _want = _runs[_module - 1] + _nudge
+                geometry._resize_barcode(_el, _want, 30)
+                _miss = abs(_el.symbol_size()[0] - _want)
+                if (_miss != min(abs(run - _want) for run in _runs)
+                        or (_nudge == 0 and _el.module_width != _module)):
+                    _off.append((_command, _ratio, _module, _nudge,
+                                 _el.module_width))
+check("a bar code dragged to a length takes the module width nearest it",
+      not _off, _off[:5])
+
+# MSI and Plessey draw at the ratio, so their editor offers it, and it is saved
+_got = {}
+for _name in ('msi', 'plessey', 'code11', 'postal', 'code128'):
+    _el = BarcodeElement(20, 20, 60, '12', symbology=_name, ratio=2.5)
+    _got[_name] = (BARCODE_FEATURES[_name]['ratio'], '^BY2,2.5' in _el.to_zpl())
+check("the Ratio row is there for every symbology it changes",
+      _got == {'msi': (True, True), 'plessey': (True, True),
+               'code11': (True, True), 'postal': (False, True),
+               'code128': (False, True)}
+      and {name for name, on in BARCODE_FEATURES.items() if on['ratio']} - {'tlc39'}
+      == zpl_symbology.USES_RATIO, _got)
 
 # --- printer_status: what the printer reports about itself -------------------
 # Every fixture below is either the ZPL manual's own worked example or a reply
@@ -13900,7 +17097,7 @@ _paztec = BarcodeElement(symbology='aztec')
 _p128 = BarcodeElement(symbology='code128')
 _pmaxi = BarcodeElement(symbology='maxicode')
 check("shared rows: a QR code has no bar height to share with a Code 128",
-      _pkeys([_pqr, _p128]) == ['module_width', 'orientation', 'reverse_print'],
+      _pkeys([_pqr, _p128]) == ['module_width', 'reverse_print'],
       _pkeys([_pqr, _p128]))
 check("shared rows: a MaxiCode has neither module width nor orientation",
       _pkeys([_pmaxi, _p128]) == ['reverse_print'], _pkeys([_pmaxi, _p128]))
@@ -14997,7 +18194,8 @@ from zplcore import symbology as _tip_sym
 def _tip_barcode(symbology):
     """What the barcode editor should explain for `symbology`: the keys,
     and the tips the table keys by symbology or label."""
-    features = _tip_sym.BARCODE_FEATURES[symbology]
+    # A GS1 DataBar as it is made, of a type the printer gives a height
+    features = _tip_sym.features(symbology, '1')
     keys = {'reverse_print', 'element_id'} | _tip_fn_rows
     keys |= {key for key, on in (
         ('orientation', features['orientation']),

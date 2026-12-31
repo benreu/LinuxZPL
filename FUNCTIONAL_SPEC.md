@@ -36,7 +36,12 @@ tracks the resolution a label was drawn for separately (§11).
 **A thermal printer only adds black; it cannot erase.** Overlapping fields
 combine — an image placed over text does *not* hide the text, which prints
 through the image's white areas. Anything a port draws as opaque on screen
-misrepresents the output.
+misrepresents the output. That goes for a bar code too: a rule or a frame's
+edge under one prints through it, dot for dot on a ZT410 whichever came first,
+and over solid black there is no bar code left. The canvases and the preview
+used to paint white behind one, which hid the reason it would not scan. It goes
+for a graphic recalled by `^XG`, `^IM` or `^IL` as much as for one in a `^GF`:
+the preview used to draw all four opaque, and the canvases the recalled ones.
 
 **The canvas shows the printed result, not the source material.** Images are
 displayed as the 1-bit dithered bitmap the printer receives; text is displayed
@@ -108,6 +113,14 @@ dimension changes:
   in the field data is not a character - a file that puts `^FD` and `^FS` on
   separate lines leaves one at the end of it - and measures nothing: the
   printer discards it.
+- **With a downloaded font (`^A@`) that is not installed here**, and no label
+  font: measured the same way in DejaVu Sans, which also draws it. The font's
+  own widths are not known, so this is approximate - but downloaded fonts are
+  nearly all proportional, and six measured averaged 0.50 to 0.60 of
+  `font_width` a character, DejaVu Sans 0.58. The stand-in is never the
+  field's own font: the field is still written with the font it named, and
+  that font is still reported missing before printing (§10.3). With no DejaVu
+  Sans installed either, `len(text) × font_width`.
 - **Without one, in a resident bitmap font** (`A` to `H`, `F` being the
   default): a row of the font's magnified cells. A bitmap font is magnified
   by whole numbers only - each of `font_height` and `font_width` is rounded
@@ -119,32 +132,80 @@ dimension changes:
   26 tall, not the 200 × 36 the two numbers suggest. Confirmed against a 203
   dpi printer, which printed it 312 dots wide, 32 dots a character. The file
   keeps the sizes it gave; only the box and the drawing snap.
-- **Without one, in the scalable font `0`**: measured as a TrueType font is,
-  in a stand-in for the printer's resident face (§18): Nimbus Sans Narrow
-  Bold, the OpenType file `fonts-urw-base35` installs, for CG Triumvirate
-  Bold Condensed. It is opened at `font_height × 0.745 / 0.718`, the size
-  that gives it the cap height font 0 printed (0.745 of `font_height`, where
-  the stand-in's own is 0.718 em), and its advances scale by
-  `font_width / font_height` as above. `^FT` names Table 33's baseline for
-  font 0, `3 × font_height / 4` rounded down, not the stand-in's ascent.
-  Where the stand-in is not installed: `len(text) × font_width`, two to four
-  times what font 0 prints, and a baseline 4/5 of the way down. The stand-in
-  is never the field's own font: the field is still written `^A0`, and the
-  stand-in is neither uploaded nor reported missing. With a label font set,
-  the field is written `^A@` in that font and measured in it instead.
+- **Without one, in the scalable font `0`**: the sum of its characters' own
+  widths, which were read off a printer (`font0.py`, §18). Each character is
+  `n / 54` of `font_width` - 15 for an `I`, 26 for a digit, 44 for a `W` -
+  rounded to a whole dot; a half goes down for a character 13, 15, 21, 23, 25,
+  29, 33, 41, 47 or 49 parts wide, so an `H` is 27 dots at 45, and up for the
+  rest. `font_height` has no part in it and there is no kerning. So `Illinois 111` at `^A0N,40,40` is 176 dots wide.
+  A character that was not measured is as wide as the face that draws it has
+  it, rounded the same way. The field is laid out and drawn a character at a
+  time (§3.3, `^FP`), and because of the rounding `font_width_for` looks for
+  the font width that comes nearest.
 
-Getting this wrong is the single most visible defect a port can have: assuming
-fixed width for a proportional font makes `IIII` print far narrower and `WWWW`
-far wider than the canvas showed, and taking a bitmap font's sizes at their
-word made every default-font field on the canvas 36 tall and 20 a character
-where it printed 26 tall and 32.
+  The letters are drawn in a stand-in for the printer's resident face, CG
+  Triumvirate Bold Condensed: Nimbus Sans Narrow Bold, the OpenType file
+  `fonts-urw-base35` installs, or DejaVu Sans where that is not installed.
+  Either is opened at the size that gives it the cap height font 0 printed,
+  0.745 of `font_height` (their own are 0.718 and 0.729 em), and each glyph is
+  squeezed or stretched to its character's width - to no more than 1.5 times
+  its own shape, past which it is centred. With neither face installed:
+  `len(text) × font_width`. The stand-in is never the field's own font: the field is still
+  written `^A0`, and the stand-in is neither uploaded nor reported missing.
+  With a label font set, the field is written `^A@` in that font and measured
+  in it instead.
+- **Without one, in fonts `P` to `V`**: font 0's own letters, drawn and
+  measured as above, but at fixed sizes. Each font has a matrix, `P` 20 × 18
+  to `V` 80 × 71 at every resolution, and each of `font_height` and
+  `font_width` is rounded to a whole multiple of it, 1 to 10, as a bitmap
+  font's is. What prints is font 0 at a size the printer has for that
+  multiple, which is not quite a multiple itself: `T` at 48 × 42 is font 0 at
+  40 high and 39 wide, and twice that at 81 and 79. The sizes were read off a
+  printer (`font0.fixed`, §18), and so were the depth of each one's baseline
+  and of its box: 36 and 46 for `T`, 74 and 95 at twice.
+
+  In a `^FB`, and as a Code 128's interpretation line, these fonts are font 0
+  outright: baseline, box and line spacing are font 0's at that size, and so
+  are the rows of a column (`^FPV`). But there the size goes through the
+  rounding again, so the letters can come out smaller than the lines are laid
+  out for: `^AP,60` is 49 dots high, and in a block 49 is rounded to twice
+  `P`'s 20, which is 34, in lines 49 apart. Each line of a block goes through
+  it once more than the one before, until it settles: ten times `P` prints
+  its lines 129, 97, 81, 64, 49 and 34 dots high. A `^TB`'s lines are 1.26 of
+  the magnified matrix apart, as a bitmap font's are not, and start down at
+  the font's own baseline where an `^FO` places the block at `N` or `B`, and
+  at font 0's otherwise.
+
+**Text stands on its baseline, whatever letters it has.** The manual: *"The
+baselines for all scalable fonts are calculated against the dot size of the
+cell. The baseline is 3/4 down from the top of the cell."* So font `0` and a
+TrueType font stand `3 × font_height / 4` down the box, rounded down,
+whatever the font file gives as its ascent; a resident bitmap font stands on
+its own magnified baseline from Table 33, and `P` to `V` on the ones read off
+a printer (above). That is the line
+`^FT` names, and every path draws on it: both canvases, the preview, each line
+of a block, each letter of a column and a bar code's interpretation line. Where
+the top of the ink falls follows from the letters - `ace` starts well down its
+box, and the accent on a capital rises out of it, as it prints. Lining text up
+by the top of its ink instead drew `ace` where `ACE` goes, 15 dots too high at
+89. The rasters (`textraster`) start `headroom()` rows above the field's frame
+to hold what rises out of it, and are ink alone, covering nothing under them.
+Along the line, text starts at its `^FO` and its first letter's ink at that
+letter's own side bearing.
+
+Getting the width wrong is the single most visible defect a port can have:
+assuming fixed width for a proportional font makes `IIII` print far narrower
+and `WWWW` far wider than the canvas showed, and taking a bitmap font's sizes
+at their word made every default-font field on the canvas 36 tall and 20 a
+character where it printed 26 tall and 32.
 
 **Lock Ratio** (`ratio_locked`) keeps a field in its font's own shape. The
 manual: *"If you specify only the height or width value, the standard matrix
 for that font automatically determines the other value."* That other value is
 the one a locked field holds: for a resident bitmap font, its cell at the same
 whole magnification as the height (`^AFN,36` is 26 x 13, `^AFN,52` is 52 x 26,
-and font E's bigger cell at 300 and 600 dpi); for font 0 or any font drawn in
+and font E's bigger cell at 300 and 600 dpi), and for `P` to `V` their matrix
+at that magnification (`^AT,96` is 96 x 84); for font 0 or any font drawn in
 a face - a TrueType font, the label font - the height itself. It is held
 through every change of size: the editors, a handle, a group resize, a new
 face or a cleared one, a new resolution, and the font shrinking to fit a
@@ -172,21 +233,64 @@ rescaled.
 maximum number of lines, extra spacing between them, a justification
 (left / centre / right / justified) and a hanging indent. Text in a block:
 
-- breaks first at `\&`, a forced line break inside the field data
+- breaks first at `\&`, a forced line break inside the field data. `\\` there
+  is one backslash. A lone one is dropped, and what is after it is not, but for
+  a `(` (`FieldBlock.paragraphs`); it is a soft hyphen, below. Two codes the manual does not have print
+  nothing: `\#` with the character after it, and `\(` with two and a `)`
 - then wraps greedily to the block width, measured with the same metrics as
   above, so the wrap and the box that holds it cannot disagree
-- **drops** lines past the maximum rather than overflowing, as the printer does
+- prints lines past the maximum **over the last one**, as the manual has it,
+  none of them justified
 - takes its `width` from the block and its `height` from
-  `lines × (font_height + line spacing)`
+  `lines × (font_height + line spacing)`, up to the maximum
 
-A word too long for the block is left on its own line rather than split.
+Where the lines break, and where each one lies, is as a ZT410 had them
+(`textraster._wrap_field_block`, `textraster.placements`; §18):
+
+- the gap after a character - a bitmap font's, or `^FP`'s - counts after the
+  last one too, so a line has to have room for it
+- one space goes with a break. In a run of them the others stay on the line
+  that ends, where they push right justified text along, if the whole run fits
+  there; if not, the whole run goes
+- the indent hangs on the lines a wrap started, not on the first of the text
+  or the first after a `\&`, and those lines have that much less to print in;
+  a right justified line is not moved by it
+- a word too long for the block starts where the line has got to, and as much
+  of it as leaves a dot to spare is printed with a hyphen after it. In font `0`
+  that is not its own `-` but one 16/54 of the font width wide
+- a `\&` straight after what is left of such a word prints as a space, and
+  breaks nothing
+- the space after a line is a break itself where it reaches the edge, so a
+  space before a `\&` there costs an empty line, and the last line of a
+  justified block is stretched when it is that full
+- a last word that did not fit, with its `\&` straight after it, goes on a
+  line with no indent, and the line above it is not justified
+- a centred line counts the space it broke at, and so sits half a space to the
+  left, unless there is no room for it or the line ended at a `\&` with no
+  space before it - the manual's reason to end a centred block with one
+- justified, the slack is shared evenly among the spaces, and the dots over go
+  one each to the first of them
+- a word that fits the block but not beside its indent is not broken, and the
+  rest of its paragraph runs on after it past the edge, where it is cut off
+  here
+- a soft hyphen - a `\` before anything but a `&`, a `\`, a space or the codes
+  above - divides a word that does not fit into parts. As many as fit with a
+  hyphen after them stay on the line, and the next part starts another. A part
+  that ends in a `-` takes no second one, and one with no room for its hyphen
+  prints without. If the first part has no room for its hyphen, the line it
+  would have started is ended before it, even where nothing is on it yet
+- a part too long for a line is broken by letters, as a word is, starting where
+  the parts before it end. The soft hyphen straight after what is left of it is
+  then a character like any other: `-` in font `0` and a blank in a bitmap font,
+  or nothing where the line ends there
 
 **A text block (`^TB`) is a box of fixed width and height.** Its text wraps
 as a field block's does, with these differences - from the manual's one page
 on it, and from a printed label (§18):
 
 - its `height` is the block's own, in dots, however many lines the text takes;
-  lines are 1.277 × `font_height` apart, rounded to a dot - 38 at 30 - and
+  lines are 1.26 × `font_height` apart, each rounded to a dot from the top - 38,
+  76 and 113 down at 30 - or in a bitmap font its cell's own height, and
   every line that starts inside the height is drawn, the last cut off at it
 - it has no justification of its own: its lines align by the field's own
   (`^FO` or `^FT`'s `z`, §11) - right when that is right, left otherwise,
@@ -196,8 +300,8 @@ on it, and from a printed label (§18):
   as written
 - a soft hyphen (U+00AD) neither prints nor breaks a line, and a line breaks
   at a space only, so a no-break space holds its words together; a word too
-  long for the block breaks where it runs out of room, and the rest goes on
-  with the next word
+  long for the block goes on a line of its own and breaks, with no hyphen,
+  where it runs out of room, and the rest goes on with the next word
 - `\&` breaks no line: it prints as the two characters it is
 - its rotation turns the whole field: a `^TB` that gives one sets the
   element's `orientation`, before or after the `^A`; one that gives none
@@ -224,14 +328,23 @@ is short from the text running out rather than from the next word not fitting.
 
 **Editing a block is editing the text, not spelling `\&`.** The value field is
 a multi-line box: a line break typed into it is written to the file as `\&`,
-and `\&` read from a file appears in the box as a line break. Two rules keep
-the two in step, because `\&` outside a block prints as the two characters it
-is written with rather than breaking:
+and `\&` read from a file appears in the box as a line break. A backslash typed
+into a `^FB` is likewise written as `\\`, and that shown as one. A box that still
+says what it did leaves the data as the file spelled it, so a lone backslash,
+which prints nothing and does not show, stays until the text itself is edited
+(`textraster.typed_data`) - unless it ends the data. No `^FB` is written so,
+or with a `\#` ending it, by a save or a print, since either can stop a printer
+until it is restarted (`fields.without_unfinished_code`, §18). Leaving them out
+changes nothing that prints. Three rules keep the two in step, because outside a
+block, and in a `^TB`, `\&` and `\\` print as the two characters they are
+written with:
 
 - typing a break into an element with no block gives it one, wide enough for
   its longest line, so nothing moves on the canvas
 - switching wrapping off joins the lines back into one with spaces, rather than
   leaving a break behind for the printer to print
+- switching it on, off, or from one kind of block to the other rewrites each
+  backslash, so the text prints as it did
 
 **The resize handles scale a block's text; they never re-wrap it.** A block is
 scaled as a single line of text is: each handle reads only the axes it moves,
@@ -253,8 +366,8 @@ is the editor's business: Wrap Width, Max Lines and Block Height.
 editor's text changes and the block no longer holds every line, the font
 height and width shrink by one factor - the largest size at which every line
 fits - rather than the printer dropping the lines past the bottom or past a
-`^FB`'s last line. A line fits when no line is wider than the block (a `^FB`
-keeps a word too long for it whole) and the lines fit its depth: a `^FB`'s
+`^FB`'s last line. A line fits when it is no wider than the block and no word
+in it had to be broken with a hyphen, and the lines fit its depth: a `^FB`'s
 depth is its maximum lines at the font it had, which it keeps in dots, so the
 smaller font gets more lines; a `^TB`'s is its height, and its last line needs
 only the font's height rather than a whole pitch. A bitmap font lands on one
@@ -283,7 +396,8 @@ one re-wrapped the text past a `^FB`'s last line.
 **A `^FB` is as wide as its widest line, up to its Wrap Width.** The Wrap
 Width the editor shows is the most the block may be (`FieldBlock.wrap_width`),
 and the lines break at it; the `^FB` width written is the widest of those
-lines (`Document.hug_block`), plus the indent for `L` and `J`, never narrower
+lines (`Document.hug_block`), with the indent of those that hang by it and,
+centred, the space each is centred with, never narrower
 than the font's cell - a printer prints nothing of a `^FB` narrower than its
 font - and kept as `FieldBlock.limit` while it is below the Wrap Width. Every
 editor's apply rebuilds the block at the Wrap Width and then narrows it, so
@@ -331,23 +445,28 @@ it - the manual's *combining semantic clusters* - so an accent shares its
 letter's cell.
 
 - `H`: a row, left to right, `char_gap` extra dots between each character and
-  the next (none after the last). `width` is the advances plus the gaps.
-- `R`: the same row, run right to left: the first character at the right end.
+  the next (none after the last), but none after a space, as printed. `width`
+  is the advances plus the gaps.
+- `R`: run right to left: the first character at the right end, and each with
+  its gap to the right of it still.
 - `V`: a column, top to bottom, each character centred on it. The column is as
   wide as its widest character; each row is `font_height` tall with `char_gap`
   between rows, so `height` is `rows × font_height + (rows − 1) × char_gap`.
+  A space is no row: it goes down by its own width, and the gap, unless it
+  comes first.
   Dragging a column's top or bottom sets the row height and its sides the
   font width, each from the one side the handle moves, since a column one
   character wide is often narrower than the minimum a resize clamps to.
 
 `H` with no gap is the whole-string measurement above, unchanged, except in a
-bitmap font, which has a gap of its own. Anything
+bitmap font, which has a gap of its own, and in font `0`. Anything
 else is measured a character at a time, which is also how every drawing path
 places it: the canvases and the preview all draw from one layout
 (`textraster.layout`), so none of them can put a character somewhere the box
 does not. Without a font file each character is a bitmap font's magnified
-cell, or font `0`'s `font_width`. Inside a block the gap widens every line and so wraps it
-sooner; the direction is carried but a block is always laid out left to right
+cell, or as wide as font `0` prints it. Inside a block the gap widens every
+line and so wraps it sooner - in a `^TB` in a scalable font it follows the
+spaces as well; the direction is carried but a block is always laid out left to right
 (§18).
 
 #### Frame
@@ -372,7 +491,9 @@ Thickness is a border drawn inward from the element bounds. Its useful maximum
 is `min(width, height) / 2` **rounded up**, at which point the border meets in
 the middle and the frame is a solid filled rectangle. Clamp to that maximum,
 minimum 1. Rounded up, not down: `^GB400,3,3` is a solid 3 dot rule, and half
-of 3 rounded down is a border of 1 that leaves a white row through it.
+of 3 rounded down is a border of 1 that leaves a white row through it. A frame
+with rounded corners prints a border 2 dots thick for a thickness of 1, and is
+drawn so (§18).
 
 The sides are `^GB`'s own range, 1 to 32000 - "value of t to 32000", the
 thickness held to fit the sides rather than the sides to fit it - so a rule
@@ -399,6 +520,12 @@ to fill it and with `^FR` a circle does too. Thickness is a border drawn inward
 from the circumference, and its useful maximum is the radius, `diameter / 2`
 rounded up, where the circle is a solid disc. Clamp to that maximum, minimum 1.
 
+**A circle's border prints a dot thicker than its thickness, and never under 3
+dots:** `^GC100,1` and `^GC100,2` print the same 3 dot ring, and `^GC100,8` one
+of 9. An ellipse's is the same. Both canvases and the preview draw the border
+that prints; the thickness shown in the editors and written to the file is the
+one asked for (§18).
+
 #### Ellipse
 
 | Property | Default |
@@ -413,11 +540,12 @@ the outline, as a frame's is, and its useful maximum is `min(width, height) / 2`
 rounded up, where the ellipse is solid. Clamp to that maximum, minimum 1.
 
 **The ring is the ellipse less an inset one.** The hole is the ellipse filling
-the box inset by the thickness on every side, `(t, t, w − 2t, h − 2t)` from the
-box's top-left, so the border is exactly `thickness` deep at the ends of both
-axes; it is thinner than that where the curve turns fastest on a long, narrow
-ellipse. Both canvases and the preview cut the ring with one function that
-gives the hole. This shape is inferred (§18).
+the box inset by the border `b` on every side, `(b, b, w − 2b, h − 2b)` from the
+box's top-left, where `b` is a circle's: a dot over the thickness, and at least
+3. So the border is exactly `b` deep at the ends of both axes; it is thinner
+than that where the curve turns fastest on a long, narrow ellipse. Both
+canvases and the preview cut the ring with one function that gives the hole,
+and a printer cut it the same way (§18).
 
 A white ellipse prints nothing on bare stock, as a white frame does, and `^FR`
 inverts under the ring's own ink and ignores its colour, as it does under a
@@ -434,18 +562,23 @@ frame's border.
 
 **The thickness is a run along each row, not a width square to the line.**
 Every row of dots from the top of the box to the bottom gets a run `thickness`
-dots long, moving steadily from one side of the box to the other, so the line's
-ends are horizontal cuts along the top and bottom edges and the whole line
-fills its `width × height` box exactly. The four corners, for `R`, are
-`(0, h) (t, h) (w, 0) (w − t, 0)` from the box's top-left, and `L` mirrors
-them; both canvases and the preview draw from one function that gives them.
-A consequence worth knowing: a shallow line looks thinner on paper than a steep
-one of the same thickness, since the run is measured across rather than
-square to it. This shape is inferred (§18).
+dots long, and never under 2, so the line's ends are horizontal cuts along the
+top and bottom edges. The left end of the run goes from one corner of the box to
+the opposite one, so the line reaches **past the box's right edge** by its own
+thickness. The four corners, for `R`, are `(0, h) (t, h) (w, 0) (w + t, 0)` from
+the box's top-left, and for `L` `(0, 0) (t, 0) (w, h) (w + t, h)`. The box is
+still what `^GD`'s sides say, and what the handles, a right justified origin and
+an alignment go by, as a printer places it. A consequence worth knowing: a
+shallow line looks thinner on paper than a steep one of the same thickness,
+since the run is measured across rather than square to it.
 
-Its useful maximum is the width, at which point the runs meet the far side and
-the box fills solid. Clamp to that maximum, minimum 1. A white line prints
-nothing on bare stock, as a white frame does, and `^FR` inverts under the
+Both canvases draw the four corners from one function. The preview draws the
+rows: with the slope `s = floor(65536 × w / h)`, row `r`, from 1, starts
+`floor(r × s / 65536)` from the box's left edge for `L`, and that far left of its
+right edge for `R` (§18).
+
+Its thickness is held to the width. Clamp to that maximum, minimum 1. A white
+line prints nothing on bare stock, as a white frame does, and `^FR` inverts under the
 line's own run and ignores its colour, as it does under a frame's border.
 
 #### Graphic symbol
@@ -531,36 +664,36 @@ else, so a symbology that is not bars and spaces needs nothing from them.
 | `symbology` | `code128` - which of the twenty-six |
 | `barcode_value` | `"123456789"` |
 | `bar_height` | 100 dots - the bars themselves |
-| `module_width` | 2 dots - and, for a matrix symbology, the magnification its own command carries instead of `^BY`'s w. An omitted one is the manual's default for the print resolution: 1 at 150 dpi, 2 at 200, 3 at 300, 6 at 600 |
-| `ratio` | 3.0 - the wide-to-narrow ratio Code 39 and Interleaved 2 of 5 draw their wide elements at; the other three are fixed-ratio and ignore it. A TLC39 carries its Code 39's in its own command, `^BT`'s r1, 2.0 when left out, and writes no `^BY` |
+| `module_width` | 2 dots - and, for a matrix symbology, the magnification its own command carries instead of `^BY`'s w. An omitted one is the manual's default for the print resolution: 1 at 150 dpi, 2 at 200, 3 at 300, 6 at 600. A QR code's and an Aztec code's go no higher than 10 (`symbology.LARGEST_MODULE`), read, dragged, rescaled or typed: a ZT410 drew 11, 20 and 200 as 10. It drew `^BX`'s 30 and `^BY`'s 23 as they were asked for |
+| `ratio` | 3.0 - the wide-to-narrow ratio Code 39, LOGMARS, the 2 of 5s, Codabar, Code 11, MSI and Plessey draw their wide elements at (below); the rest are fixed-ratio and ignore it. A TLC39 carries its Code 39's in its own command, `^BT`'s r1, 2.0 when left out, and writes no `^BY` |
 | `micro_width`, `micro_height` | `2`, `4` - a TLC39's MicroPDF417 module width and row height in dots, `^BT`'s w2 and h2. What an omitted one means depends on the head - the manual's 2 and 4 up to 300 dpi, 4 and 8 at 600 - and they are always written |
 | `orientation` | none - `N` upright, `R` 90°, `I` 180°, `B` 270°. None is written as no letter; a letter the file leaves out is `^FW`'s (§8.3) |
 | `show_text` | true - whether the value prints as an interpretation line |
 | `text_above` | false for every symbology but the UPC/EAN extension, where it is true - the line goes above the bars instead of below |
-| `check_digit` | false - and it means two different things. For Code 128, Code 39 and Interleaved 2 of 5 it *adds* one (a UCC/EAN, a Mod-43 or a Mod-10). For UPC-A, UPC-E, Code 93 and Plessey it only *shows* one: those symbologies carry theirs whatever the command says, so the symbol is identical either way and the interpretation line is not. EAN-13, EAN-8, the UPC/EAN extension and the 2 of 5 pair have no such flag; Codabar's command spells one that ZPL fixes at N, since Codabar has no checksum at all. Defaults to true for UPC-A and UPC-E |
+| `check_digit` | false - and it means two different things. For Code 39 and Interleaved 2 of 5 it *adds* one (a Mod-43 or a Mod-10). For Code 128 it does so only where mode `N` leaves an odd digit at the end of a run in subset C, which it completes (§3.3). For UPC-A, UPC-E, Code 93 and Plessey it only *shows* one: those symbologies carry theirs whatever the command says, so the symbol is identical either way and the interpretation line is not. EAN-13, EAN-8, the UPC/EAN extension and the 2 of 5 pair have no such flag; Codabar's command spells one that ZPL fixes at N, since Codabar has no checksum at all. Defaults to true for UPC-A and UPC-E |
 | `code11_check` | `N` - and it reads backwards: Code 11 is not self-checking, so `N` is *two* check characters and `Y` is one |
 | `msi_check` | `B` - MSI's four checksums: `A` none, `B` one Mod 10, `C` two Mod 10, `D` a Mod 11 then a Mod 10. `msi_show_check` says whether the line shows what they added |
 | `start_char`, `stop_char` | `A` - which of Codabar's four start and stop characters, a pair a reader can be told to expect |
 | `quality_dm` | `0` - `^BX`'s quality level. Only ECC 200 is drawn, whichever is asked for |
 | `columns`, `rows` | `0` - force `^BX` up to at least this size, so a row of symbols comes out uniform. Data that will not fit the forced size draws nothing |
-| `format_id`, `escape_char`, `aspect` | `6`, `_`, `1` - `^BX`'s format ID (carried; it applies to the quality levels that are not drawn), the character that introduces an escape sequence in the field data, and square or rectangular |
+| `format_id`, `escape_char`, `aspect` | `6`, empty, `1` - `^BX`'s format ID (carried; it applies to the quality levels that are not drawn), the character that introduces an escape sequence in the field data, and square or rectangular. The manual's default for the second is `_`, but a ZT410 printed `_1ABC`, `__AB` and `_d065B` as they stand under a `^BX` that named none, and read them as escapes under one that named `_` |
 | `security` | `0` - `^B7`'s error correction, 0 to 8. Level 0 detects errors without correcting any; each level up roughly doubles the codewords spent |
 | `truncate` | `N` - drop `^B7`'s right row indicator and stop pattern, about a fifth narrower and worth having only where the label will not be damaged |
 | `micro_mode` | `0` - which of MicroPDF417's 34 sizes `^BF` asks for, by the manual's Table 10: one to four columns, four to 44 rows, each with its own error correction. The mode fixes the size; data that does not fit it draws nothing |
 | `aztec_size` | `0` - `^B0`'s error control and symbol size in one number: `0` the default, `1`–`99` a percentage of correction, `101`–`104` a compact symbol of that many layers, `201`–`232` a full-range one, `300` a Rune |
 | `eci`, `menu`, `append_count`, `append_id` | `N`, `N`, `1`, none - `^B0`'s extended channel codes, reader-initialisation flag and structured append. All carried, none simulated |
-| `databar_type` | `1` - which of `^BR`'s twelve. `7`–`10` are UPC-A, UPC-E, EAN-13 and EAN-8, and `11`–`12` GS1-128; `1`–`6` are the DataBar family and are not drawn (§18) |
+| `databar_type` | `1` - which of `^BR`'s twelve. `7`–`10` are UPC-A, UPC-E, EAN-13 and EAN-8, and `11`–`12` GS1-128; `1`–`6` are the DataBar family and are not drawn (§18). `bar_height` is in dots here as everywhere, always a whole number of modules, since `^BR` counts it in them |
 | `separator`, `segments` | `1`, `22` - `^BR`'s separator height and segments per line. Carried; nothing draws a composite yet |
 | `postal_type` | `0` - `^BZ`'s Postnet, `1` PLANET, `3` the USPS Intelligent Mail barcode. `2` is reserved and draws nothing |
 | `maxi_mode` | `2` - `^BD`'s mode: `2` a US parcel's sorting code (numeric postal code) ahead of the message, `3` an international one (alphanumeric postal code), `4` a plain message, `5` the same with more error correction, `6` reader programming |
 | `origins` | none - `^FM`'s origins for a PDF417 or MicroPDF417 series, one per symbol, as offsets from the element's top-left, or none for a symbol `^FM` excludes. None altogether for a barcode placed by `^FO` or `^FT` |
 | `symbol_number`, `symbol_count` | `1`, `1` - which of how many MaxiCodes, up to eight, carry one message between them |
 | `dpi` | the document's resolution - the head a barcode is drawn for. Only MaxiCode's size depends on it (below), and the document keeps it current |
-| `mode` | `N` - `A` lets Code 128 use subset C; no other symbology has a mode |
+| `mode` | `N` - how Code 128 reads its data: `N` by the data's own `>` codes, `A` choosing the subsets for itself, `U` an SSCC, `D` GS1 application identifiers (§3.3); no other symbology has a mode |
 | `quality` | QR's error correction: `Q` when `^BQ` leaves it out, `M` when `^BQ` names a letter QR has no level for - the manual distinguishes the two |
 | `qr_model` | `2`, the model the manual recommends. `1` is carried but drawn as 2 |
 | `qr_mask` | `7`, the manual's own default rather than "whichever scores best" |
-| `font` | `('0', 20, 20)` for a new barcode, font 0 at 20 dots - the `^A` before the barcode command, which sets the interpretation line's font; for one read from a file, the `^A` it had, else the file's `^CF` font when its line prints (§8.3), else none |
+| `font` | `('0', 20, 20)` for a new barcode, font 0 at 20 dots - the `^A` before the barcode command, which sets a Code 128's interpretation line's font and no other symbology's (below); for one read from a file, the `^A` it had, else none, whatever the file's `^CF` (§8.3) |
 | `printer_font_name`, `printer_font_spec`, `font_path` | none - for an `^A@` before the barcode command: the font's name, its `d:f.x` path as the file gave it, and its file on this machine if it is installed (§10.2). A save writes the path back |
 
 **`width` and `height` are the footprint, not the bars.** The element box is
@@ -569,20 +702,38 @@ rotated:
 
 ```
 linear:  run = sum(module widths) × module_width,  stack = bar_height
+         a wide element is floor(module_width × ratio) dots
 grid:    run = columns × module_width,             stack = rows × module_width
-postal:  run = (2 × bars - 1) × module_width,      stack = bar_height
+postal:  run = bars × pitch,                       stack = bar_height
+         pitch = floor(2.5 × module_width) dots
 stacked: run = modules across × module_width,     stack = rows × bar_height
-dots:    MaxiCode's one size at the document's resolution - 28.14 mm across:
-         225 × 213 dots at 203 dpi, 333 × 315 at 300, 665 × 630 at 600
-box      = (run, stack + text height) upright,  transposed rotated
+dots:    MaxiCode's one size at the document's resolution, about 26 mm across:
+         210 × 200 dots at 203 dpi, 300 × 299 at 300, 630 × 596 at 600
+box      = (run, above + stack + below) upright,  transposed rotated
+           above, below = text_space(): the line's height and its gap on its
+           side of the bars, and 13 dots below for a UPC or EAN's guard bars
 ```
 
+**A wide element is a whole number of dots, rounded down** (`wide_dots()`):
+`^BY2,2.5` makes it 5, and so does `^BY2,2.7`. The manual's Table 12 says so
+and a printer did it at all 66 combinations read, though the manual's example
+beside the table rounds `^BY9,2.4`'s 21.6 up to 22. Two symbologies have an
+element of a third width. Code 11's `0`, `9` and `-` have one wide element where
+the other characters have two, and it is `floor(5 × module_width × ratio / 3)`
+dots, which at 3.0 makes every character as long as the rest. Plessey's
+terminator starts with a bar as wide as a wide and a narrow together.
+
 The postal codes are the one family that does not vary bar *width*. Every bar
-is one module wide with one module between them; what carries the data is how
-tall each bar is and where it sits, so `^BY`'s ratio means nothing to them.
-Their encoder returns each bar's top and bottom as a fraction of the symbol's
-height - `(0.0, 1.0)` a full bar, `(0.6, 1.0)` a short one - and the
-Intelligent Mail barcode uses four such extents rather than two.
+is one module wide and two and a half from the next, rounded down, and the gap
+after the last is part of the symbol: a printer centres the text and turns the
+bars with it counted in. What carries the data is how tall each bar is and
+where it sits. `^BY`'s ratio
+changes nothing in them, though the manual gives `^BZ` one. Their encoder
+returns each bar's top and bottom as a fraction of the symbol's height -
+`(0.0, 1.0)` a full bar, `(0.6, 1.0)` a short one - and the Intelligent Mail
+barcode uses four such extents rather than two. In dots (`bar_span()`) a short
+bar is two for every whole five of height, and an Intelligent Mail bar stops
+`floor(height / 3)` short of the edge it does not reach.
 
 A matrix symbology has no bar height at all - its size is its grid - so
 neither its own command nor `^BY` carries one, and the Bar Height row is not
@@ -591,29 +742,48 @@ offered for it.
 **A PDF417's and a MicroPDF417's rows are a height in dots.** Neither's `h`
 is a multiple of the module: the manual's own `^BF` example, `^BY6^BFN,8,3`,
 is drawn with modules 6 dots wide and rows 8 dots tall, and a printer drew
-both `^BY2^BFN,4` and `^BY2^B7N,4` in rows 4 dots tall. An omitted `^B7` `h`
-is `^BY`'s whole-symbol height divided by however many rows the data needs,
-which is not known until the data has been encoded - so it is worked out
-then and written back. Its module width is
-`^BY`'s, so it writes a `^BY`; an omitted `h` is `^BY`'s height, or 10 when
-there is no `^BY` either, as the manual says. Its `m` names one of 34 fixed
+both `^BY2^BFN,4` and `^BY2^B7N,4` in rows 4 dots tall. An omitted `h`
+is `^BY`'s whole-symbol height divided by however many rows the symbol has,
+rounded down and never under 1, as a printer drew both (§18) - for a `^BF`,
+10 when there is no `^BY` either. How many rows is not known until the data
+has been encoded, so it is worked out then and written back. The module width
+is `^BY`'s, so each writes a `^BY`. A `^B7` with neither its columns nor its
+rows given takes the manual's 1:2 aspect ratio as a printer takes it: the
+fewest columns that bring the symbol nearest half as tall as it is wide,
+counting a row as 3 modules tall whatever `h` says. `^BF`'s `m` names one of 34 fixed
 sizes rather than letting the data choose one, so the Size row offers all 34
 by columns and rows, and data too long for the size draws nothing and keeps
 that size's footprint. A drag asks for a module width across and a row height
 down, independently, as a linear barcode's does. The symbol starts in byte
 compaction, so a message that opens with text spends a codeword latching into
-it, and a run of digits goes into numeric compaction whenever that is
-shorter - which is what lets mode 0 hold the eight digits Table 10 gives it.
-Text is written a character at a time, as a printer writes it: a capital
-among lower case, and punctuation anywhere, is shifted to rather than latched
-to, even where latching would be shorter. The room the data leaves is padded
-with the eight codewords a printer pads with, over and over - text
-compaction's switches between its submodes, which decode to nothing - where
-zint pads with a text latch. Every size, every correction share and both of
+it. The room the data leaves is padded with the eight codewords a printer
+pads with, over and over - text compaction's switches between its submodes,
+which decode to nothing - starting again, after a 900 more, every three times
+through, where zint pads with a text latch. Every size, every correction share and both of
 Table 10's capacities are checked against the table; every size filled to
 its last codeword is drawn module for module as zint draws it, and read back
 by zxing-cpp. Seven symbols on a printed label - four `^BF` sizes, a series
 of two and a `^B7` - match it module for module, padding and all.
+
+**PDF417 and MicroPDF417 write a message in the modes a printer does**, which
+are not always the fewest codewords, since what does not fit the size asked
+for draws nothing. Fourteen digits or more go into numeric compaction, and
+fewer only when there is no text next to them: any number in a MicroPDF417 or
+after bytes, eight or more in a PDF417 or after text. Text is written a
+character at a time: a capital among lower case, and punctuation anywhere, is
+shifted to, unless five capitals or four of punctuation come together, which
+are latched to. A byte text cannot hold is shifted to when it is alone in
+text, and otherwise takes text of fewer than five characters either side into
+byte compaction with it. A message too long that way for its size - a `^BF`,
+or a `^B7` given both its columns and rows - goes in as bytes alone if it
+fits so, as letters and digits by turns do.
+
+A backslash in either one's field data starts an escape, read before the
+message is compacted or an `^FM` series cut up: `\&` is a carriage return with
+a line feed and `\\` a backslash, as the manual has them, and a printer drops
+the backslash before anything else, or at the end of the data. The field is
+saved as it was typed. A Code 128 in mode `A` reads the same escapes; its
+other modes and the other symbologies carry a backslash as it is.
 
 **An `^FM` series is one element.** `^FM` gives a PDF417 or MicroPDF417 whose
 message is too long for one symbol an origin for each symbol it needs - up to
@@ -670,16 +840,28 @@ MicroPDF417, only the Code 39; an ECI number that is not six digits draws
 nothing and keeps the Code 39's footprint, since the printer refuses it. The
 Code 39 is `^BT`'s w1, r1 and h1 - module width, ratio and height, held
 where every barcode holds them - and the MicroPDF417 its w2 and h2, a module
-width and row height in dots. As a printer drew the manual's own example
-(§18): the MicroPDF417 on top, a module in from the origin and half of one
-down; the Code 39 a MicroPDF417 module below it, at the origin's left; and a
-lone Code 39 `T`, with no start or stop, ten of the Code 39's modules past
-its end and four past each of its ends up and down - 250 × 99 dots at a 203
-dpi head's defaults. The MicroPDF417 opens with ISO/IEC 15438's linkage flag,
-which zxing-cpp will not read, and holds the data in its shortest
-compaction, padded as `^BF` pads; its size is the smallest four-column one
-that would hold the flag and the data in byte compaction, which is how a
-printer sized it. Two module widths in one symbol cannot be
+width and row height in dots. As a printer drew them (§18): the MicroPDF417 on
+top, one of the Code 39's modules in from the origin and a dot down; the Code
+39 one of its own modules below it, at the origin's left; and a lone Code 39 `T`, with
+no start or stop, ten of the Code 39's modules past its end and past each of
+its ends up and down by 0.2136 of its height - 250 × 99 dots for the manual's
+example at a 203 dpi head's defaults. Its Code 39 and `T` are what it is
+turned and justified by, and its box: a MicroPDF417 wider than they are runs
+on past it. A `T` taller than the MicroPDF417 leaves room for reaches up past
+the `^FO`, and the box with it; an `^FT` names the last row of the Code 39.
+
+The MicroPDF417 carries the letters and digits after the first comma, with
+asterisks for the commas between them, and leaves out anything else; more
+than 25 characters between commas, or 150 in all, print nothing. It opens
+with ISO/IEC 15438's linkage flag, which zxing-cpp will not read, and is
+compacted and padded as a `^BF` is. How many rows it is given room for goes by
+how many characters there are, not by what they are: for a serial number
+alone 6 up to 22 characters and 8 past that, and otherwise the smallest
+four-column size that holds them in byte compaction, but never the one of
+four rows. What does not fit that goes in bytes, with no linkage flag, if it
+fits so; failing that it is drawn a size larger, which reaches up past the
+`^FO`; and failing that a printer leaves the MicroPDF417 off, where this
+draws nothing and says why. Two module widths in one symbol cannot be
 a grid, so it is drawn in dots as a MaxiCode is, turns as one field, and
 offers no handles; Edit Barcode's Module Width, Ratio and Bar Height set the
 Code 39, and two number boxes the MicroPDF417. Every one of the five sizes
@@ -695,27 +877,155 @@ covers Interleaved 2 of 5's checksum digit or EAN-13 and the extension's own
 fixed lengths. Summing each symbology's own encoded module widths is right for
 all of them; only Code 128's happens to have a closed form as well.
 
-Mode `A` is Code 128's automatic subset switching: move into subset C across a
-run of four or more digits (or two, when the whole value is numeric and the
-start code is free), and back to B for anything else. Switching for a shorter
-run costs more than it saves.
+**What a Code 128's data becomes is its mode's business** (`code128.symbol()`,
+which gives the symbol values and the line of text together). All of it was
+read back out of the bars a ZT410 drew (§18):
+
+- **`N`** starts in subset B unless the data opens with `>9`, `>:` or `>;`, and
+  changes only where the data says so: the manual's Table 7 of `>` and one
+  character. One the subset has no meaning for is passed over, as is a start
+  code anywhere else. Subsets A and C take two digits to a symbol. A character
+  that is no digit is passed over where a pair would start and takes the digit
+  before it with it where a pair would end, and an odd last digit is dropped.
+  `check_digit` completes that odd digit, in subset C, with the check digit of
+  the digits in a row it ends. It does nothing else, and nothing at all in the
+  other modes. A `~` or a `^` as it is, which takes an `^FH` escape to be there
+  at all, is passed over; `>=` and `><` are theirs. SHIFT (`>4`) lasts for one
+  character, but where an escape comes next what follows that is read in the
+  other subset too.
+- **`A`** chooses for itself, and `>` is only a character. A backslash starts
+  an escape, read first, as in a PDF417: `\&` is a carriage return with a line
+  feed, `\\` a backslash, and one before anything else is dropped, so
+  `C:\dir` prints as `C:dir`. A run of four digits or more goes into subset C.
+  An odd digit goes last when the data starts with the run and first when it
+  does not. Subset A is for control characters and B for lower case. A
+  character the subset has not got is reached by SHIFT when the next is one
+  only the subset has, or there is no next, and by changing subset otherwise.
+- **`U`** is an FNC1, the first 19 digits and their check digit. Fewer are filled
+  up with zeros on the *left*; the manual says the right. Anything else in the
+  data is left out of the bars. The line has every digit given, however many,
+  the spaces and parentheses among them, and the check digit.
+- **`D`** is an FNC1, then the data in the subsets `A` would choose, but for
+  where an odd digit goes. Parentheses and spaces are for the line alone. `>8`
+  or a GS is another FNC1, unless it is the last thing there, and any other `>`
+  ends the data. When it starts with the identifier 00, 01 or 02, the 18 or 14
+  digits after that lose whatever else stands among them, and the last becomes
+  their check digit whatever was written there.
 
 The interpretation line prints the encoded value - including a check digit
 when there is one, and EAN-13's own thirteenth digit or the extension's fitted
-length always - in the font the `^A` selected, at that font's dot height. After
-an `^A@` that is the downloaded font it names, when it is installed here. A
-new barcode is given one, `DEFAULT_FONT` (font 0 at 20 dots, the font the
-canvas already drew its line in), and so is any barcode its editor applies with
-the line switched on, so what prints is stated rather than inherited from
-whatever `^CF` the printer last selected. UPC-A is the manual's exception: its
-line's font is chosen by the module width - OCR-B from 3 dots up at 203 dpi,
-font A below - whatever `^A` precedes it, and the canvas does not yet draw
-that (§18).
+length always. `text_line()` is what it says, which for some symbologies is
+more or less than that:
 
-**EAN-13 and the UPC/EAN extension fit the value to a fixed length rather than
-validating it.** EAN-13 takes the last 12 digits (padding on the left with
-zeros if there are fewer) and appends its own check digit; the extension does
-the same to 2 digits if that many or fewer were given, or to 5 otherwise.
+- a Code 39's has its start and stop asterisks round it - a LOGMARS's, the same
+  bars, has not - and a Codabar's its start and stop letters. A Code 93's has a
+  small box at each end and a Code 11's a triangle, its bars' start and stop
+  having no character;
+- a Code 93's has each shift (`&`, `'`, `(` or `)`) and the character after it
+  as the one the two stand for in the manual's tables 5 and 6, so `)A` is an
+  `a`. A control character is a solid box and the character it is Ctrl of
+  (`code93.shown()`);
+- a Plessey's check digits, when shown, are its check's bits read as the data's
+  are, least significant first;
+- a POSTNET's and a PLANET's leaves out the check digit its bars carry. One
+  given 6, 10 or 12 digits, a ZIP code's 5, 9 or 11 and one more, is taken to
+  have its check digit already: the line leaves that out, and so does the sum
+  for the new one, but the bars have both;
+- an Intelligent Mail barcode's is in groups: 2 digits, 3, the mailer's 6 (or 9
+  when they start with a 9), the serial number's 9 (or 6), then a ZIP code's 5,
+  4 and 2.
+
+What the line is set in is `text_font()`:
+
+- a Code 128's is the font its `^A` selected, at that font's dot height. After
+  an `^A@` that is the downloaded font it names, when it is installed here. It
+  is never the font set for the whole label, which is the text fields';
+- a Code 128's in mode `D` is font 0 whatever its `^A`, as high as it is wide,
+  at the size that fills the bars (`_fitted_size()`). The printer starts at
+  twice the bars' width over the number of characters. When that is too wide it
+  goes down to the first size that fits, and when it is not it goes up for as
+  long as the next is narrower than the bars;
+- a Code 128's with no `^A`, and every other symbology's whatever `^A` comes
+  before it, is font A magnified by the module width: 9 dots high for each dot
+  of module width at 203 dpi;
+- an EAN-13's, EAN-8's, UPC-A's or UPC-E's digits under the bars, and a UPC/EAN
+  extension's over them, change from font A to font E, OCR-B, at the module
+  width the manual gives for `^BU`: 3 dots at 203 dpi, 5 at 300 and 9 at 600
+  (`OCR_MODULE`). Font E is magnified once for each time that width goes into
+  the module width - an extension's twice at the most;
+- an Intelligent Mail barcode's is font 0, 40 dots high and 8 wide for each
+  dot of module width, 10 at least.
+
+So the editor offers Text Height for a Code 128 only (`text_font` in
+`BARCODE_FEATURES`). A new barcode is given a font, `DEFAULT_FONT` (font 0 at
+20 dots), so that it has a height to set. One read with no `^A` shows the
+height the printer gives it, and gains an `^A` only when that is changed: an
+edit of its bars leaves its line as it prints.
+
+The line's cell starts 6 dots under the bars, or ends 8 dots above them
+(`TEXT_GAP_BELOW`, `TEXT_GAP_ABOVE`), and the box takes in the line and its
+gap. A Code 128's starts at the bars' left edge once an `^A` has named its
+font, and one longer than the bars runs on past them, and past the box. So
+does an Intelligent Mail barcode's. The line of a Code 128 with no `^A` or in
+mode `D`, and of every other symbology, is centred (`text_from_left`),
+counting the gap after its last character as part of it. All of it turns with
+the bars. A printer settled each of these (§18).
+
+**A UPC or EAN's digits stand among its guard bars.** `GUARD_BARS` are the
+bars of an EAN-13, EAN-8, UPC-A and UPC-E that reach 13 dots past the rest
+(`GUARD_DROP`), whether or not the digits print and whichever side they are on.
+Digits under the bars start 4 dots below the ordinary ones and are in the runs
+of `GUARDED_DIGITS`: the first of an EAN-13, and the first and last of a UPC-A
+and a UPC-E, are outside the bars, and so outside the element's box, which is
+as wide as the bars. `^FO` and `^FT` name the ordinary bars' corner. Digits over
+the bars are one centred line like any other symbology's. A UPC/EAN extension
+has no guard bars; the feet of its digits are 4 dots over its bars.
+
+**A `^BR`'s UPC, EAN or GS1-128 is not laid out as `^BU`'s or `^BC`'s is.** The
+printer keeps blank modules at both ends of the bars, 7 of them, or 10 for
+types 11 and 12, and places the field by the whole of it, so they are inside
+the element's box (`quiet_modules()`). It gives a UPC or an EAN-13 bars 74
+modules high and an EAN-8 60, with no guard bars and whatever the command's
+height, which is why the editors offer Bar Height for types 11 and 12 alone
+(`symbology.features()`). Theirs is the command's height times the
+magnification, 25 modules when it is left out and never `^BY`'s. There is no
+line of text. A magnification over 10 is 10, and the manual's default
+orientation of `R` is wrong: it is `^FW`'s, as every command's is.
+
+Types 11 and 12 choose their subsets by rules of their own
+(`code128.databar_symbol()`): as mode `A` for digits, and subset C for two that
+are all the data, but between A and B by the next character only one of them
+has, however far on, with A where there is none and never a SHIFT. Type 12
+prints nothing for data of fewer than three symbol characters.
+
+The canvases and the preview draw the line as they draw a text field: it is
+one, `BarcodeText` - several, for digits among guard bars - which
+`text_pieces()` places in the bar code's own frame.
+
+**The UPC and EAN symbols fit the value to a fixed length rather than
+validating it.** They have room for 11 digits (UPC-A), 12 (EAN-13) and 7
+(EAN-8), pad fewer with zeros on the left, and work out the check digit after
+them. What they do with more was read back from a ZT410's bars (`ean13.fit()`):
+
+- one digit more is taken for the check digit and left off, right or wrong, so
+  the 12 digits printed under a UPC-A are the same symbol as the first 11;
+- with more than that a UPC-A or an EAN-8 has the last of them, an EAN-13 the
+  first and then the last 11, and an EAN-8 given 9 to 13 the sixth to the
+  twelfth;
+- a character that is no digit is a 0, and still takes up its place;
+- **UPC-E** (`upce._read()`) is given 10 digits, by the manual, and shortens
+  them. It takes the short form as well: 6 digits, 7 with the number system
+  ahead of them, or 8 with a check digit after, which is worked out again. A
+  number system of 1 inverts the parities and is left out of the check digit;
+  any other is a 0. Of 11 digits it has the *first* 10, so a full UPC-A number
+  is not a way to give it one, and of more the last 10;
+- the **extension** is 2 digits if that many or fewer were given and otherwise 5,
+  the first 5 of more.
+
+A `^BR` reads its UPC and EAN types' data otherwise (`databar._bars()`): too
+many digits lose their first ones, but the check digit is over them all, and
+nothing prints for more than 12 or for a UPC-E that can't be shortened.
+
 Interleaved 2 of 5 similarly gets a leading zero if, after any check digit, its
 own digit count is odd - two digits share every symbol, so an odd count cannot
 be interleaved at all.
@@ -1865,7 +2175,7 @@ file choosers and the prompts — are modal.
 | **Edit Ellipse** | Width; Height; Thickness; Colour; Reverse | Width and height 3–4095, `^GE`'s own range, so an ellipse from a file is neither cut down nor enlarged by accepting an editor it was only looked at in. Thickness 1 to `min(width, height) / 2` rounded up, the maximum updating live as either side changes. Colour and Reverse as Edit Frame's. |
 | **Edit Diagonal Line** | Width; Height; Thickness; Colour; Direction; Reverse | Width and height 3–32000, `^GD`'s own range, so a line from a file is neither cut down nor enlarged by accepting an editor it was only looked at in. Thickness 1 to the width, the maximum updating live as the width changes. Direction is right-leaning ( / ) or left-leaning ( \ ) (§3.3). Colour and Reverse as Edit Frame's. |
 | **Edit Symbol** | Symbol; Height; Width; Orientation; Reverse; ID | Symbol is the five of §3.3, each named as `+ Symbol ▾` names it, after the character it prints or the initials of the mark ("®  Registered trademark", "UL  Underwriters Laboratories approval"). Data that is not one of the five - `^GS^FDAB` is two symbols - is offered first, as "As written: AB", and selected, so accepting the editor unchanged does not rewrite it. Height and width 1–32000, `^GS`'s own range, for the same reason. Orientation is the four of Edit Text. Reverse as Edit Text's. |
-| **Edit Barcode** | Symbology; Value; Insert; Bar Height; Module Width; Ratio; Orientation; Value Text; Text Height; Check Digit; Mode; Reverse; ID; and the chosen symbology's own rows | Bar height 1–32000 dots, `^BC`'s and its kin's own range (1–9999 dots for PDF417 and MicroPDF417, whose row height it is), module width 1–20, text height 6–200, ratio 2.0–3.0 in tenths. A height below its symbology's range is clamped only once that range is known, so opening a PDF417 with rows 3 dots tall and pressing OK leaves it 3. Symbology is the choices of §3.3; the rest are that symbology's own parameters, and every row is shown only for the symbologies that have one — Check Digit's own label changes with it, and Module Width is called Magnification for a matrix symbology. A parameter two symbologies share takes each one's own label and choices: a Data Matrix's columns and rows are Least Columns and Least Rows from 10 up, and a PDF417's are Columns, 1–30, and Rows, 3–90, so a row never offers, or writes back, a value from the other's list. Their tooltips are each symbology's too, as is Check Digit's, whose label names three different checksums and three choices of showing one (§7.1). A matrix symbology hides Bar Height (its size is its grid) and both interpretation-line rows (it has no line). PDF417 and MicroPDF417 show **Positions**, `^FM`'s origins, as an X, a Y and a Print tick per symbol, with Add and Remove (§3.3). TLC39 shows Ratio for its Code 39, and its MicroPDF417's module and row height as number boxes, 1–10 and 1–255 dots — a parameter with too many values to list is a number box rather than a choice. MaxiCode hides Module Width and Orientation as well, since `^BD` has neither, and shows Mode, Symbol Number and Total Symbols, and **Insert**: GS, RS and EOT buttons that put the character in at the cursor as a `^FH` escape (`_1D`, `_1E`, `_04`), because no keyboard types them. A field with no `^FH` yet has it switched on, and any `_` already typed is escaped as `_5F` first so it goes on meaning itself. Like every other row, an insert applies at once. The extra rows come from the catalogue rather than from either toolkit, so a parameter cannot arrive with no way to set it, and which rows to *write* is read from the catalogue too rather than from whether a row is on screen — a dialog driven rather than clicked has no visible widgets at all. Width is derived from the symbol, never entered. |
+| **Edit Barcode** | Symbology; Value; Insert; Bar Height; Module Width; Ratio; Orientation; Value Text; Text Height; Check Digit; Mode; Reverse; ID; and the chosen symbology's own rows | Bar height 1–32000 dots, `^BC`'s and its kin's own range (1–9999 dots for PDF417 and MicroPDF417, whose row height it is), module width 1–100, or 1–10 for a QR code or an Aztec code, text height 6–200, ratio 2.0–3.0 in tenths. A height below its symbology's range is clamped only once that range is known, so opening a PDF417 with rows 3 dots tall and pressing OK leaves it 3. Symbology is the choices of §3.3; the rest are that symbology's own parameters, and every row is shown only for the symbologies that have one — Check Digit's own label changes with it, and Module Width is called Magnification for a matrix symbology. A parameter two symbologies share takes each one's own label and choices: a Data Matrix's columns and rows are Least Columns and Least Rows from 10 up, and a PDF417's are Columns, 1–30, and Rows, 3–90, so a row never offers, or writes back, a value from the other's list. Their tooltips are each symbology's too, as is Check Digit's, whose label names three different checksums and three choices of showing one (§7.1). A matrix symbology hides Bar Height (its size is its grid) and both interpretation-line rows (it has no line). PDF417 and MicroPDF417 show **Positions**, `^FM`'s origins, as an X, a Y and a Print tick per symbol, with Add and Remove (§3.3). TLC39 shows Ratio for its Code 39, and its MicroPDF417's module and row height as number boxes, 1–10 and 1–255 dots — a parameter with too many values to list is a number box rather than a choice. MaxiCode hides Module Width and Orientation as well, since `^BD` has neither, and shows Mode, Symbol Number and Total Symbols, and **Insert**: GS, RS and EOT buttons that put the character in at the cursor as a `^FH` escape (`_1D`, `_1E`, `_04`), because no keyboard types them. A field with no `^FH` yet has it switched on, and any `_` already typed is escaped as `_5F` first so it goes on meaning itself. Like every other row, an insert applies at once. The extra rows come from the catalogue rather than from either toolkit, so a parameter cannot arrive with no way to set it, and which rows to *write* is read from the catalogue too rather than from whether a row is on screen — a dialog driven rather than clicked has no visible widgets at all. Width is derived from the symbol, never entered. |
 | **Edit Image** | file chooser | Replaces the source file, keeping position and size |
 | **Crop Image** | Page (a PDF of several pages); the picture; Left; Top; Right; Bottom; Reset | The whole source drawn at the shape it prints, filling the window - a small image enlarged so each dot can be taken off - with the part the crop trims off dimmed. The kept part's edges and corners drag, and its inside moves it whole, as far as the source's edges. Left, Top, Right and Bottom are the dots trimmed off each side at the size the image prints, each limited to what leaves one dot between it and the side opposite; the boxes and the picture follow each other, and a line under them gives the result in dots. An edge dragged past the opposite one stops a dot short of it. Reset keeps the whole picture. OK applies the crop (§3.3) and Cancel changes nothing; OK with nothing moved keeps the crop exactly as it was rather than one rounded through whole dots. Opened on a PDF being added or replaced, it shows the page drawn in grey, anti-aliased, and a PDF of several pages has a Page row, "n of N"; another page is shown at its own size with nothing trimmed, and OK answers the page with the crop. |
 | **Label Size** | Presets 4×6, 5×7, 6×4, 3×5, 2×3; custom Width and Height **in inches**; DPI; Home X and Y | Home is `^LH`, 0–32000 dots. 0.5–25 inches, two decimals, stepping by a tenth. DPI is the same 203 / 300 / 600 choice as Choose Printer and writes the same one setting; changing it here runs §11's prompt. A live hint shows the resulting dots at the **chosen** resolution and the `^PW` / `^LL` values — changing the resolution holds the inches fixed and recomputes the dots. Shrinking clamps elements to the new bounds. The accepted size is remembered (§13). |
@@ -1916,8 +2226,7 @@ instead, `e,e` for a symbol left out.
 Each command is on its own line. `^BY` must be emitted: without it the printer
 uses its own default module width of 2, which pins the barcode's physical size
 to the head resolution and makes it the one element that cannot be rescaled.
-Its ratio is written too, for Code 39 and Interleaved 2 of 5, when it is not
-the default 3.0.
+Its ratio is written too when it is not the default 3.0.
 
 **Field data holding `^` or `~` is written with them as `^FH` escapes** (`_5E`,
 `_7E`). Raw, a `^` ends the field and a `~` starts a control command even
@@ -1964,6 +2273,38 @@ script"* — and which one is decided in this order:
    `€`, so an ASCII-only label must keep the set it was written for;
 3. otherwise nothing. Every ASCII-only file this designer ever wrote stays
    byte-identical (§9 for why printing differs).
+
+**A field that would not print as it is under `^CI28` has a `^CI` of its own**
+(`Document._prints_otherwise`, `fields.keep_characters`), and the label's
+`^CI28` stated again after it for the fields that follow. A printer does three
+things under `^CI28` that the design does not show (§18):
+
+- it leaves `\` and `~` out of a QR code whose data is all ASCII
+  (`qr.loses_characters`), so a Wi-Fi network's `\;` or the `~` of a web address
+  would not be in the code;
+- it prints a `\` in text as `¢`;
+- it prints a `\` in a Code 128's line of text as `¢`, and that under any `^CI`:
+  the line is always out of `^CI0`'s characters.
+
+One thing settles all three. `^CI0` leaves nothing out of a QR code, and its
+characters are `^CI28`'s but for a place of their own for a backslash, at 31. So
+`^CI0,31,92` ahead of the field puts that one where the `¢` is, and `^CI0,92,92`
+puts the `¢` back after it. The second is as needed as the first: a printer goes
+on with a remap after the label is over. Two others have a backslash in text
+without a remap, and neither will do: `^CI27` prints a `ð` for the hyphen a
+`^FB` breaks a word with, and `^CI13`, which the manual names for a backslash,
+has another `0` in fonts `A` to `D`, `F` and `G`.
+
+It is done only where the label is written under `^CI28`, by a save or a print,
+and only for a field that has such a character. Fonts `E` and `H` print a `\`
+as one already and are left alone, unless a `^CW` has given their letter to
+another font. Nor is it done where it would not help: in a serial number's or a
+clock's text, or beside a character outside ASCII, whose UTF-8 bytes `^CI0`
+would print as others (§18). In a `^FB` only a `\\` is a backslash. The data of
+a recall call does not say what kind of field it fills, so it is done for any
+pair with a `\` in it, and for one that starts with a QR code's switches and
+would lose characters. Reading it back changes nothing, since a label's `^CI` is
+the first one in it.
 
 `^CW` and `^FL` follow it, one line each, exactly as the file spelled them:
 `^CW` in first-seen order of letter, each letter with its last assignment,
@@ -2154,17 +2495,14 @@ dots. Requiring an explicit `^A` before building a text element does not
 degrade such a field — it **discards** it, and the element is gone from the
 canvas, the preview and the next save.
 
-**A barcode whose line prints takes a `^CF` font as its own `^A`.** Its
-interpretation line prints in the `^CF` font too, and a save writes no `^CF`
-- a text field carries the font in the `^A` it is written with - so a barcode
-left naming none would print its line in the printer's power-up font once the
-label was saved, and opening and saving would change what prints. It is
-therefore given the `^CF`'s font, and the file grows an `^A` before its `^BC`
-that prints exactly what the `^CF` did. A barcode is left naming none when
-nothing would change: no `^CF` other than the power-up font A at 9 × 5, a line
-switched off, or a symbology with no line (a matrix code). Until 2026-11-07
-the rule was the reverse - never grow an `^A` - which kept the file's spelling
-and lost what it printed.
+**A barcode takes nothing from `^CF`.** With no `^A` of its own its
+interpretation line prints in a font the printer picks, and a save writes no
+`^A` for it. A ZT410 at 203 dpi drew twelve kinds of bar code the same to the
+dot under `^CF0,60`, `^CF0,30,30`, `^CFF,52,26` and `^CFD,36,20` as under no
+`^CF`, set at the top of the label or inside the field. An `^A` with no sizes
+does take `^CF`'s, before a barcode as before text. From 2026-11-07 to
+2026-12-29 a barcode was given the `^CF`'s font, on the belief that its line
+printed in it, and a save then wrote an `^A` that changed what printed.
 
 **`^FW` is the default orientation, and a field that leaves its orientation
 out is not an upright field.** `^FW<r>` sets the orientation every later
@@ -2202,6 +2540,15 @@ bar height that every later barcode inherits, and it stays in effect until
 another `^BY` replaces it. Each of its three parameters keeps its previous value
 when omitted.
 
+**A `^BQ` sets the module width too.** A ZT410 kept a QR code's magnification as
+`^BY`'s w: a `^BC` with no `^BY` of its own was drawn at 6 dots a module after a
+`^BQN,2,6`, and at 2 after a `^BY4` and a `^BQN,2`, which means 2 at 203 dpi. It
+does so as the command is read, data or none, and leaves the ratio and the
+height alone. `^BX`, `^B0`, `^BT`, `^BD`, `^BR`, `^B7` and `^BF` change nothing.
+The manual does not say so. `parser.default_after_qr` is the rule, for the
+canvas and the preview both; every bar code is saved with its own `^BY`, so a
+file saved here never depends on it.
+
 Reading it only inside an open field — below the point that needs a `^FO` —
 dropped every `^BY` written at the top of a format, which is where the manual's
 own examples put it and where most generators emit it. The barcode came back at
@@ -2209,14 +2556,32 @@ the power-up module width of 2 and **printed at half the width the file asked
 for** (404 dots to 202), and a save wrote that back. Nothing was said either,
 because `^BY` is a command the model holds.
 
-The ratio is carried but not modelled for Code 128, EAN-13 and the UPC/EAN
-extension: ZPL states it has no effect on fixed-ratio symbologies, and all
-three are, so it changes nothing this designer draws for them. Code 39 and
-Interleaved 2 of 5 are not fixed-ratio, and it does change their own wide
-elements' width (§3.3). Either way it round-trips so that a file which gave
-one does not lose it. `^BY`'s `h` is read but never written, because the
+The ratio is carried but not modelled for the fixed-ratio symbologies - Code
+128, Code 93, and the UPC and EAN family - since ZPL states it has no effect on
+them, nor for the postal codes, which a printer drew the same at any. In the
+others (`USES_RATIO`) it changes how wide the wide elements are (§3.3). Either
+way it round-trips so that a file which gave
+one does not lose it. `^BY`'s `h` is read but not written, because the
 height always goes on the barcode command itself and there is nowhere for the
-two to disagree.
+two to disagree - but for a QR code, below.
+
+**A QR code prints `^BY`'s height less one dot away from its `^FO`**, though
+nothing else about it depends on `^BY`. Upright it is that far below, 9 dots at
+the 10 a printer is switched on with. At `B` it is as far to the right, and at
+`R` and `I` it is on the point. A margin on its right fills it out to a
+multiple of 8 modules, 3 or 7 of them, and right justified it stops that far
+short of the point. `^FT` ignores `^BY`: the code stands the same margin above
+the point, less a dot, at every turn. The letter does no more than that: **the code
+itself is always upright**, as the manual says, so it is drawn so, its editor
+offers no Orientation, and the letter - its own, or `^FW`'s, which a printer
+placed one by - is kept and written back. All of it is `geometry._qr_offset`,
+read off a ZT410 (§18).
+
+So a QR code placed by `^FO` is written with the height it was read under,
+`^BY,,<h>`. Without it the code would move with whatever height the last label
+sent to the printer had set. A new one is written with 1, which puts it exactly
+on its `^FO`, and so is one dragged nearer the label's edge than its own height
+allows, which would otherwise need an `^FO` above the label.
 
 **`^CI` is the encoding the field data is in, and `^CW` and `^FL` are the
 printer's font table; all three are read wherever they appear and carried
@@ -2284,7 +2649,11 @@ wiping out an earlier one that had a value.
 opens a field exactly as `^FO` does; ignoring it does not misplace such a field
 but drops it, so a label written by a tool that typesets its text opens
 completely empty. Its `y` is the baseline of the first line for text, and the
-bottom-left corner of everything else.
+bottom left of everything else: the last row of a box, circle, ellipse,
+diagonal line or stored image (`^XG`, `^IM`), so its bottom edge is one dot
+below `y`, but for a `^GF` two rows under its last one. A printer placed them so
+(§18). The point is found from the element as it is when it is written, so one
+made taller, turned or given another font height opens again where it was left.
 
 For text that baseline is in the field's own frame, and turns with it. The
 manual's Field Interactions charts (Tables 45-48) put the point `^FT` names
@@ -2294,11 +2663,67 @@ at `B`. Right justified, it is where the baseline ends. So at `R` the field's
 box starts at `y`, not a baseline's depth above it, and left of `x` by as
 much of the cell as lies below the baseline. A printer agrees at all four (§18).
 
+**The frame a printer places characters by is not quite the box they print
+in** (`geometry.Placing`, worked out by `TextElement.placed_in`). Upright and
+by `^FO` the two start at the same corner, so nothing shows; turned, `^FO`
+names another corner of that frame, and the characters stand off the point by
+the difference. As read off a printer (§18):
+
+- in a bitmap font, and for `^GS`, the frame holds the gap after the last
+  character as well as those between, and `^FP`'s added gap in any font: at
+  `I` the characters start that far right of `x`, and at `B` that far below `y`
+- in font 0, `P` to `V`, and any other scalable font, it is one dot short along the line
+  and one down it: turned characters start a dot nearer the point at `R`, `I`
+  and `B`
+- a column (`^FPV`) or a reversed line (`^FPR`) is in a frame as wide as the
+  font's own width, whatever its characters take
+- a `^FB`'s frame holds every line it has room for, printed or not. Turned to
+  `R` by `^FO`, one line in a block of three starts two lines' depth further
+  from `x`. Right justified, at `R` it stands a further line spacing left of
+  `x`, and at `B` it is the top of the last line that is on `x`
+- `^FT` names the baseline of a `^FB`'s **last possible line** - the manual:
+  "from bottom to top" - and a `^TB`'s bottom edge
+- in a bitmap font, and for `^GS`, the dot `^FT` names is one of the
+  characters' own: the row above the baseline, and at `I` and `B` the first
+  column of the line. In a scalable font it is the row under them.
+
+A field nearer the edge of the label than an `^FO` can put it - a coordinate
+cannot be negative - is written so that it prints there all the same: a `^FB`
+with room for lines it does not have is written with only those it has, and
+otherwise the field with an `^FT`.
+
+**A bar code's `^FO` and `^FT` name its bars**, never the line of text with
+them. `^FO` is the bars' top-left corner, or top-right when right justified,
+at every turn, so a line printed above upright bars, left of bars at `R` or
+above bars at `I` lies outside the point the file gave, and the element's box
+starts that much before it. `^FT` is the start of the bars' last row, turned
+with them as text's baseline is: the bars stand on it upright, lie right of it
+at `R`, below and left of it at `I`, and left of and above it at `B`. The dot
+named is in that row, so upright the bars end one dot below `y`. The matrix
+codes, which have no line, are placed the same way, all but the QR code
+(above). Both are measured from the box each time (`geometry.symbol_box`), so a
+bar code whose height or line is edited is written where the canvas shows it.
+
+Three things a printer does with that point are its own, and are followed:
+
+- Right justified, `^FO` names the dot after the bars, but the bars' own last
+  column at `R` - and at `B` for a TLC39 - so they stand a dot further right
+  there. An Aztec's and a `^BR`'s never do.
+- An Aztec or a `^BR` placed by `^FT` has the dot named in its last column where the point
+  is at that end of it, at `I` and `B`, and in its last row at `R` when right
+  justified.
+- A **MicroPDF417** is placed by a box 35 modules wide whatever its own width,
+  or 69 for mode 0, `^BF`'s default (`micropdf417.placed_width`). Upright and
+  left justified that changes nothing. Turned to `I` or `B` by `^FO`, or right
+  justified, it stands off its point by the difference: a mode 7 one, 55 modules
+  wide, right justified reaches 20 past it. Mode 0, 38 wide, can so be nearer
+  the edge of the label than any `^FO` puts it, and is written with an `^FT`
+  there.
+
 The gap between that point and the element's top is **kept on the element**, and
 a save writes the `^FT` back. Normalising it to an `^FO` would be simpler, but
-where a baseline sits inside a character cell is measured from the font file and
-is only an estimate of what the printer will do - and normalising bakes that
-estimate into the file every time such a label is opened and saved.
+that rewrites the field every time such a label is opened and saved, as a point
+worked out here in place of the one the file gave.
 
 **A symbology that cannot be drawn is dropped, not redrawn as text.** `^B4`
 and the rest still reach the text branch's own trap otherwise, so a QR
@@ -2356,17 +2781,32 @@ along one baseline. Reading the missing coordinates as 0, as `^FO`'s are, put
 four of its five fields above the label's top edge, and a save wrote them
 there as `^FT0,0`.
 
-Only characters move the pen on. After a line of text or a `^GS` it is at the
+After a line of text or a `^GS` it is at the
 line's end: for an upright line, its right end on its baseline, whatever its
 justification - and after a `^GS`, past the gap that follows its last
 symbol, as after every symbol before it. A line that runs another way - turned by `^A`, or top to bottom
-or right to left by `^FP` - carries on the way it runs. Anything else, a box, a
-bar code or an image, leaves the pen at the point its own `^FO` or `^FT` named,
-so a field after a box starts at the box's corner, not past it. Which of this
-a printer has shown is in §18.
+or right to left by `^FP` - carries on the way it runs. What anything else
+does was read off a ZT410 (`tests/fixtures/pen.json`, §18):
+
+| After | Placed by `^FT` | Placed by `^FO` |
+|---|---|---|
+| Box, circle, ellipse | its other end: its width along from the point | its `^FO`, not past it |
+| Diagonal line | the same, and its thickness less a dot further | its `^FO` |
+| Bar code, `^XG`, `^IM` | its other end, on the line the `^FT` names | its other end, on its bars' last row |
+| QR code | past the margin that fills it out to a multiple of 8 modules | the same, but on a row counted from the top of the label: that filled height less a dot |
+| MaxiCode | its other end; right justified, the point itself | its `^FO` |
+| TLC39 | up at the end of its MicroPDF417 | its `^FO` |
+| `^GF` | its other end, on its own last row | wherever it was before: the `^GF` does not count as a field |
+| Right justified block | its other end | the same; on the frame's edge at `I` and `B` |
+
+A right justified field's other end is back to the left, or whichever way a turn
+takes that. A bar code's line of text is not part of its run. Only characters
+were taken to move the pen on before, so a field strung after a bar code was
+drawn on top of it.
+
 In the file, the last field is the last one sent to the printer, so a
-hidden one (§6.6) is skipped, and before the first the pen is at the label
-home, `^LH` and `^LS` included. Each coordinate follows on its own: `^FT,300` takes x from the
+hidden one (§6.6) is skipped, and before the first the pen is at the label's
+own top left corner, whatever `^LH` and `^LS` say. Each coordinate follows on its own: `^FT,300` takes x from the
 chain and puts the baseline at 300. A field with no origin of its own after
 such an `^FT` follows too, since the running origin it opens at is that
 `^FT`.
@@ -2389,7 +2829,7 @@ brought forward or to the front, sent back, deleted, cut, hidden, or with
 another put between them - it stays where it is and is written there, while
 every field after it goes on following its own. Following the new field
 moved it, and after a first field was brought to front, deleted or hidden,
-the four others in the manual's example followed the label home to a
+the four others in the manual's example went to a
 baseline at 0, above the top edge, and printed there too. Undo puts the
 chain back along with the field. A copy is not the field it was copied from,
 to anything that follows that one. Fitting `^LH` to
@@ -2443,6 +2883,23 @@ redefinition out, so the saved file prints the same label but no longer
 changes the printer's control characters. The ordinary unsupported list
 follows as usual, computed on the rewritten text, so it names what is really
 there.
+
+**A file of several labels is read onto one, and the user is told.** Every
+`^XA`…`^XZ` in the text lands on the same document. That is right for a format
+that only sets the printer up, such as the one ZebraDesigner writes ahead of
+each label, whose `^MN` and `^PR` belong to that label. It is wrong for two
+that each print: their fields end up on top of each other, one `^PW`, `^LL`
+and `^PQ` is kept between them, and a template stored with `^DF` comes back
+as one that recalls itself. Every command involved may be one the model
+holds, so the unsupported list has nothing to say about it. On load both
+frontends therefore count the formats that have something to print, store or
+recall (`parser.count_labels`), and above one they say how many labels were
+opened as one and that a save writes that one in their place
+(`workflow.warn_several_labels`). This comes after the encoding notice and
+ahead of the other two. A file with one such format says nothing, whatever
+set-up formats are around it. Pasting several labels puts all their elements
+on the current one and does not warn, since that label's own size and copies
+stay as they were.
 
 Before parsing, `^FXDESIGNER_NOPRINT` payloads are decoded and expanded back
 into the line stream in place, preceded by a marker, so hidden elements keep
@@ -2558,13 +3015,17 @@ already in force.
    error and stop.
 3. Send the document's ZPL as UTF-8 bytes and close the connection.
 
-**`^PO`, `^PM` and `^LR` are always sent explicitly in step 3, whatever their
-value.** A real printer keeps these three after the job that set them —
-`^XA...^XZ` does not reset them — so a label that does not invert, mirror or
-reverse-print still sends `^PON`, `^PMN` and `^LRN`, clearing whatever an
-earlier job (from this app or elsewhere) left in effect. A saved `.zpl` file
-is never sent to a printer and has no such state to correct, so Save keeps
-omitting them at ZPL's own default (§8.1).
+**`^LH`, `^LS`, `^PO`, `^PM` and `^LR` are always sent explicitly in step 3,
+whatever their value.** A real printer keeps these five after the job that set
+them — `^XA...^XZ` does not reset them — so a label with no home or shift of its
+own, that does not invert, mirror or reverse-print still sends `^LH0,0`, `^LS0`,
+`^PON`, `^PMN` and `^LRN`, clearing whatever an earlier job (from this app or
+elsewhere) left in effect. After another job's `^LH30,20` a ZT410 put every
+field of a label that sent no `^LH` 30 dots right and 20 down, and after its
+`^LS25` 25 left. A home saved at the printer is overridden the same way: what
+prints is what the design shows. `^LT` is not stated, being the printer's own
+adjustment (§11). A saved `.zpl` file is never sent to a printer and has no such
+state to correct, so Save keeps omitting them at ZPL's own default (§8.1).
 
 **`^CV` is sent explicitly for the same reason.** The manual: *"Once turned
 on, the ^CV command remains active from format to format until turned off by
@@ -2579,7 +3040,9 @@ single printer."* A job left on `^CI6` would print this label's `[` as `Ä`. So
 a label that carries no `^CI` sends `^CI28` — the bytes sent are UTF-8, and
 under it ASCII is ASCII — while one that carries a `^CI` sends that one, and
 one holding non-ASCII sends `^CI28` either way (§8.1). Save writes `^CI28`
-only in that last case, so an ASCII-only file stays as it was.
+only in that last case, so an ASCII-only file stays as it was. A field that
+would not print as it is under `^CI28` - a QR code or text with a `\` in it,
+say - is sent with a `^CI` of its own, and `^CI28` stated again after it (§8.1).
 
 **`^PR`, `^MD`, `^MM`, `^MN` and `^MT` are sent as the label carries them, and
 not otherwise.** They are sticky at the printer too, but none has an "off" to
@@ -2760,7 +3223,13 @@ Open window's preview, an `^IS` snapshot, and `Label.render()` and
 `Label.save_image()` in the Python API. So text is drawn in the installed font
 and at the width of its box, whether or not a window has the label open. A font
 chosen in the open window is known by its file and is used first. A font that is
-not installed is drawn in a substitute, one full font width per character.
+not installed is measured and drawn in DejaVu Sans (§3.3).
+
+The editors' **Font** row shows the font's family, `NAME (not installed)` for a
+font the label names and this machine does not have, or `Default`. **Clear**
+takes a field's own font away. A field that was read from an `^A@` goes back to
+font `F`, which new text is in: left as an `^A@`, it would name no font and
+print in whichever one the last `^A@` named.
 
 ### 10.3 The pre-print check
 
@@ -3150,6 +3619,21 @@ nothing but such declarations.
 | `^FN1"Ship to"^FS` | a field showing `«Ship to»` | `^FN1"Ship to"^FS` |
 | `^FN1"Ship to"^FDAcme^FS` | a field showing `Acme` | `^FN1"Ship to"^FDAcme^FS` |
 | `^FVtext^FS` | a field showing `text` | `^FVtext^FS` |
+| `^SN001,1,Y^FS` | a field showing `001«+1»` | `^FD^SN001,1,Y^FS` |
+| `^FDab^SN5,1,N^FS` | a field showing `5«+1»` | `^FDab^SN5,1,N^FS` |
+
+**A serial number is its `^SN`'s starting value**, in text and in a bar code
+alike: a printer prints that over any `^FD` ahead of it, so it is what the
+canvas, the preview, the bars and the editors' rows show
+(`DesignElement.own_data`, `printed_data`). With no start given it is 1. Without
+leading zeros asked for, those of the number that counts, the last run of digits
+in the value, print as spaces - `001` as two spaces and `1`, `007AB` as two and
+`7AB` - but a run of more than the 12 digits a printer counts keeps them
+(`fields.serial_printed`).
+The preview is of the first label and the canvas marks the step. A `^FD` such a
+field has too stays as the file spells it until the number itself is edited or
+filled in (`Label.serial`, an ID, `Label.set_data`), which changes the `^SN`, and
+the `^FD` with it where there is something in it (`set_own_data`).
 
 **A prompt holds no `^`, `~` or `"`: setting one turns each into a space**,
 whatever sets it - an editor's Field Name, `Label.set_prompt`, a file - as
@@ -3198,7 +3682,8 @@ recall one inside a field, positioned by `^FO` like any other field (`^XG` also
 takes a magnification factor, 1 to 10 on each axis; `^IM` is "identical to
 ^XG... except there are no sizing parameters", so it is always 1,1); `^IL`
 recalls one at the very start of a format, always at `^FO0,0`, for the fields
-after it to overlay.
+after it to overlay. A ZT410 put it there whatever `^LH` and `^LS` said, and
+the same when the `^IL` came later in the format.
 
 Unlike `^DF`/`^XF`, resolution here is real, not only round-tripped:
 `zplcore.graphic_store` keeps an in-memory registry, keyed on name and
@@ -3305,7 +3790,10 @@ in.
 | `^LT10` + `^FO50,50` | 50, 50 | `^LT10` + `^FO50,50` |
 
 `^LS` subtracts where `^LH` adds — it *"shifts all field positions to the
-left"*. **`^LT` is carried but never applied**: it is media registration, ±120
+left"*. For the fields after a `^POI` it adds: the label is turned end for end
+once they are placed, and the shift is to the left of what comes out. A ZT410 put
+`^FO50,50` at 75 under `^LS25` and `^POI`, and at 25 without the `^POI` or after
+a `^PON`; `^PM` makes no difference. **`^LT` is carried but never applied**: it is media registration, ±120
 dot rows of fine-tuning for print creeping up or down the roll, which modern
 printers set at the printer. It says nothing about where a field sits within the
 label, so folding it in would move the design on screen to describe a printer
@@ -3319,15 +3807,36 @@ fields before it behind the new origin. Reducing the home costs nothing: printed
 position is `home + ^FO`, so re-splitting the same absolute coordinate a
 different way lands in exactly the same place.
 
-**A parameter that is not a position is not an origin.** `^FX` comments run only
-to the next caret, so prose naming a command becomes that command — a comment
-mentioning `^LH` arrives as `^LH` carrying words. Reading that as `(0, 0)` let it
-take the place of the format's real home, so the transform readers reject
-anything that is not wholly a number.
+**A value left out keeps the last one.** Each of these commands' values is the
+number it starts with, whatever follows it, and one left out, or that starts
+with no number, changes nothing. A ZT410 drew `^FO50,50` so:
+
+| Written | Home or shift in force |
+|---|---|
+| `^LH30,20` … `^LH` | 30, 20 |
+| `^LH30,20` … `^LH,50` | 30, 50 |
+| `^LH30,20` … `^LH50` | 50, 20 |
+| `^LH30,20` … `^LH-10,5` | 30, 5: a home has no negative |
+| `^LS25` … `^LS` | 25 |
+
+`^PO`, `^PM` and `^LR` with no letter, or one they do not know, leave the switch
+as it is too. So a comment that names one is harmless: `^FX` runs only to the
+next caret, and prose mentioning `^LH` arrives as a `^LH` carrying words, which
+once took the place of the format's real home as `(0, 0)`.
 
 **`^PO`, `^PM` and `^LR` describe how the finished label is laid down** and
 round-trip unchanged. They are editable from the Print window (§7.3), because
 they apply to the whole label rather than to any field on it.
+
+**`^LR` is an `^FR` on every field after it**, which is how the preview and both
+canvases draw it (`Document.reverses`): under each field's own ink, never the
+finished image. A field with an `^FR` of its own is turned over once, not
+twice. The document has one switch for the label, written ahead of its fields,
+so a file whose `^LR` covers only some of them opens with an `^FR` on each of
+those instead (`parser._settle_reverse`), which prints the same. A ZT410's
+picture of five such labels - the switch on throughout, from the second field,
+until the second, after the last, and along with `^FR` - matched the preview to
+the dot.
 
 **`^FO`/`^FT`'s third parameter says which edge the origin names.** `z` is
 `0` left, `1` right, `2` auto; left is ZPL's default. The manual's Field
@@ -3383,7 +3892,9 @@ what the printer does, and moving it would change what prints.
 
 **Barcodes cannot rescale exactly.** Module width is a whole number of dots, so
 a module of 2 becomes 3 rather than 2.96 going from 203 to 300 dpi — a width
-error of up to half a dot per module. Positions and heights scale exactly.
+error of up to half a dot per module. Positions and heights scale exactly, the
+position being the point the file names: an `^FT`'s baseline as an `^FO`'s
+corner.
 
 ---
 
@@ -3643,7 +4154,7 @@ message — never a swallowed exception or a placeholder.
 | Graphic symbol | `A` (®), 48 × 48 dots, upright |
 | Graphic symbol dialog limits | height and width 1–32000 |
 | Barcode | Code 128, `"123456789"`, 100 dot bar height, module width 2, value printed below |
-| Barcode dialog limits | bar height 1–32000 dots (PDF417 and MicroPDF417 rows 1–9999), module width 1–20, interpretation line height 6–200, ratio 2.0–3.0 |
+| Barcode dialog limits | bar height 1–32000 dots (PDF417 and MicroPDF417 rows 1–9999), module width 1–100 (QR Code and Aztec 1–10), interpretation line height 6–200, ratio 2.0–3.0 |
 | Image | JPEG/PNG in its own shape, 200 dots on its longer side, proportions locked; a PDF page at its actual size, locked |
 | Minimum element size when resizing | 20 dots on each side the handle moves, or that side's size at the press if less; typed values go lower |
 | Resize handle size and hit radius | 8 **screen pixels** — `8 / scale` dots, so it neither shrinks out of reach when zoomed out nor covers the element when zoomed in; where the radius puts two handles in reach, the nearer wins |
@@ -3684,12 +4195,6 @@ message — never a swallowed exception or a placeholder.
 Behaviours in the current implementation that a port should treat as decisions
 rather than requirements:
 
-- **UPC-A's interpretation line is drawn in its element's font, not the
-  printer's choice.** The manual gives `^BU` a line whose font depends on the
-  module width - OCR-B from 2 dots up at 6 dots/mm, 3 at 8, 5 at 12 and 9 at
-  24, font A below - whatever `^A` precedes it. The canvas draws the line in
-  the element's font like any other barcode's, so a UPC-A's printed digits can
-  differ in face from the canvas's, though the bars do not.
 - **Canvas text is truncated to the first 20 characters for display**, while
   the element box and the printed output use the whole string. A longer text
   element therefore shows less on screen than it prints. Text in a block is
@@ -3700,26 +4205,44 @@ rather than requirements:
   cells, the gap between them and its baseline are the printer's (§3.3); the
   glyph in each cell is a screen face squeezed to it, so the letters' shapes
   differ from the print while their places and sizes do not.
-- **Fonts `E` and `H` at 300 and 600 dpi take gaps and baselines scaled from
-  their 203 dpi ones.** The manual gives their bigger cells there (42 × 20 and
-  34 × 22) but one gap and baseline per font, which match the 203 dpi cells.
-  Fonts `P` to `V`, listed in the manual's size tables with no gap, are not
-  modelled as bitmap fonts: with no font file they are estimated as font `0`
-  is without its stand-in, `len(text) × font_width`.
-- **Font `0` is measured and drawn in a stand-in, Nimbus Sans Narrow Bold**
-  (§3.3). The printer's face, CG Triumvirate Bold Condensed, is not one a
-  Linux system carries. Printed on a 203 dpi printer at `^A0N,40,40` and
-  scanned, rows of `I`, `W`, digits, lower case and `H` came within 4% of
-  the stand-in's widths on average and 13% at worst - the `I` row, which
-  Triumvirate draws a little wider - where DejaVu Sans Condensed Bold was
-  29% out on average. `^A0N,89,89` `HHHH` printed 203.7 × 65.0 dots, and is
-  drawn 208 × 66. The letters' shapes differ from the print. Without the
-  stand-in installed, font `0` keeps the `len(text) × font_width` estimate.
+- **Fonts `E` and `H` at 300 dpi were read off a ZT410**, in its memory. The
+  manual gives their bigger cells there (42 × 20 and 34 × 22) but one gap and
+  baseline per font, which match the 203 dpi cells. The printer left 6 dots
+  after a character of either and stood `E` 31 dots down and `H` 30, all twice
+  that at twice the size; `A` to `D`, `F` and `G` printed as they do at 203. At
+  600 dpi the manual gives the same two cells, and the same gap and baseline are
+  assumed there.
+- **Where text stands was read off a 203 dpi ZT410**, the same way as font
+  `0`'s widths below. Liberation Sans, Carlito, FreeSerif and font `0` all
+  stood `3 × font_height / 4` down, rounded down, at 21 to 89 dots; font `0` and
+  Liberation Sans did at `N`, `R`, `I` and `B`, from `^FO` and `^FT`, and on
+  each line of a `^FB`; and the bitmap fonts `A` to `H` stood on Table 33's
+  baselines. Placed by `^FT`, a bitmap font stood one dot lower than that,
+  which this app does not follow. `P` to `V` print at fixed sizes of their own,
+  and stood within 2 dots of 3/4 at those.
+- **Font `0` is drawn in a stand-in, at the printer's own widths** (§3.3).
+  The printer's face, CG Triumvirate Bold Condensed, is not one a Linux system
+  carries, so the letters' shapes differ from the print. Their widths do not:
+  they were read off a 203 dpi ZT410, which drew each character into its own
+  memory (`^IS`) and handed the picture back dot for dot (`^HG`) - ASCII at 17
+  sizes from 10 to 133 dots, and 175 accented letters and symbols at four. One
+  whole number of 54ths fits each at every size, and gives the width of seven
+  words and the line breaks of eight `^FB` blocks exactly. Sixty-eight others,
+  nearly all from Latin Extended-A, printed as nothing with a space's width; those, and any not asked for, are drawn and measured
+  as the stand-in has them. Other head densities and firmware have not been
+  measured.
 - **Twenty-six symbologies** (§3.3). Code 49, Codablock
   and the GS1 DataBar family proper are still not offered, and no
-  symbology's value is validated against its own character set or length - EAN-13 and the extension fit whatever they are
-  given rather than rejecting it (§3.3), and Code 39 draws an out-of-set
-  character as a blank rather than refusing the barcode.
+  symbology's value is validated against its own character set or length - the UPC and EAN family fits whatever it is
+  given rather than rejecting it (§3.3), and Code 39 and Code 93 leave an
+  out-of-set character out rather than refusing the barcode, as a printer does.
+- **A number UPC-E can't shorten is refused, where a `^B9` prints one.** The
+  printer makes six digits out of whichever ones its rules would have kept,
+  which read back as another product's number. The canvas shows the placeholder
+  below and says so. A `^BR` prints nothing for one.
+- **A `.` in a UPC's or an EAN's data starts an extension**, on a ZT410: it
+  prints what comes after it beside the symbol. The manual does not say so, and
+  here a `.` is a 0 like any other character that is no digit.
 - **A symbol that cannot be built draws a placeholder and keeps its
   footprint.** Data too long for any QR version, or the `qrcode` package
   missing from the machine, leaves the element where it is at the size of the
@@ -3743,50 +4266,74 @@ rather than requirements:
   group boundaries, the order the standard ranks them in cannot - so an
   implementation written without the standard in hand is right for most
   values and wrong for some, which is worse than drawing nothing. Such a
-  field keeps its footprint and says which type is missing; its data,
-  including the composite half, round-trips unchanged. The six that are
-  drawn carry the bars a printer draws - types 7 and 8 were captured off a
-  ZT410 and are its symbols module for module - but not its geometry: a
-  printer indents the linear symbol 7 modules past the `^FO`, draws its bars
-  74 modules tall whatever the command's height says (222 dots at a
-  magnification of 3, 148 at 2), and prints no interpretation line. This
-  designer places it at the `^FO`, at the height the command gives, with the
-  line its symbology would show - a `^BR` field is therefore the right
-  symbol in the wrong box, and a label that depends on where a composite
-  sits should be checked on the printer.
+  field says which type is missing and keeps the footprint it prints at -
+  96 modules by 33, 96 by 13, 50 by 13, 50 by 69 and 74 by 10 for types 1 to
+  5, the stacked ones taller with a separator of 2 - but for an Expanded
+  one, whose width its data decides. Its data, including the composite half,
+  round-trips unchanged.
 - **`^BR`'s composite component is carried, not drawn.** The field data is
   the linear value, a `|`, and a component that would print above it as a
   MicroPDF417 or PDF417. Only the linear part is drawn; the rest survives a
   save untouched. A ZT410 given the type 7 example draws it: 99 modules
   wide, starting 4 modules past the `^FO` - three modules left of the linear
   symbol's own edge - over a separator, the two together pushing the linear
-  symbol 12 modules down the label.
+  symbol 12 modules down the label. So a label that depends on where a
+  composite sits should be checked on the printer.
+- **A bar code or box that would start off the label is drawn there.** A
+  ZT410 slides one back until it starts at the label's left or top edge, as a
+  right justified one longer than the room to its left does. Text it leaves
+  where it is, and cuts off. The canvas and the preview cut off everything.
 - **`^B0` and `^BO` are one symbology.** The manual lists Aztec twice under
   both spellings; a file that used `^BO` reads the same and comes back as
   `^B0`, the one this designer writes.
 - **An Aztec Rune (`^B0`'s `d` of 300) is carried but not drawn.** It holds a
   number from 0 to 255 rather than a message, which is a different thing from
   every other symbology here, and nothing on a label has a use for it.
-- **Aztec's encodation is greedy rather than optimal**: a shift where one
-  exists and only one character needs it, a latch otherwise. Within a few
-  bits of the best for label data, and any reader accepts it.
-- **MaxiCode's dots are drawn from the standard's geometry, not taken from a
-  Zebra printer.** The pitch comes from ISO/IEC 16023's nominal 28.14 mm
-  symbol width (Zebra gives 1.11 in); rows nest at √3/2 of that; each hexagon
-  is drawn a little smaller than its cell, so neighbours stay apart; and the
-  bullseye's light centre, three dark rings and the bands between them follow
-  §4.11.4 of the standard. A printer's own bitmap may differ by a dot here and
-  there - the symbol, the modules each codeword lands in and what a reader
-  gets are the standard's. Inferred, not confirmed against a printer.
+- **An Aztec takes the fewest bits that carry its data**
+  (`aztec._encode_text`), through the five character modes and runs of bytes,
+  with a byte, its Latin-1 one, for an accented letter. Which of two equally
+  short ways it takes and which size that comes to are a ZT410's, read off
+  3,500 symbols drawn into its memory at 203 dpi under `^CI28`; those drawn here
+  have the same codewords (`tests/fixtures/aztec_words.json`). The size is not
+  the standard's to say: compact symbols first and then full-range ones from
+  four layers, each up to the capacity less the percentage asked for, counted
+  before the stuffing. With no percentage it is 23% and 17.3 bits, the same at
+  every size up to 32 layers. Three kinds are a placeholder:
+  - a character outside Latin-1, such as `€`. The printer left each one out;
+  - a correction smaller than what the stuffing adds, which takes a very low
+    percentage (one message in 3,000 at 5%, none at 10%). The printer drew a
+    symbol with codewords missing;
+  - data too long for a size asked for outright, where it did the same.
+- **MaxiCode's dots are drawn from the standard's geometry, in whole dots.**
+  ISO/IEC 16023's nominal 28.14 mm width (Zebra gives 1.11 in) holds thirty
+  modules and a blank one either side, so a pitch is a thirty-second of it: 7
+  dots at 203 dpi, with rows nested 6 apart. Each hexagon is a dot narrower than
+  its pitch, so neighbours stay apart, and the bullseye's light centre, three
+  dark rings and the bands between them follow §4.11.4 of the standard. A ZT410
+  at 203 dpi drew every hexagon in the same dots, and its rings within half a
+  dot of these - some 180 dots of 12,700. It left a blank dot above the symbol and
+  to its left, and right justified it by the 224 dots of the nominal width.
+  One at 300 dpi laid it out 10 by 9 dots by the same rule. Its hexagon is not
+  the standard's in those dots but one that steps out a dot a row at either end
+  (`_HEXAGONS`), and is drawn so; the rings came within 88 dots of 20,200. 600
+  dpi, 21 by 18, is the same rule with the standard's hexagon, and was not read
+  off a printer.
 - **MaxiCode's module map and code sets are ISO/IEC 16023's own**
   (`zplcore/maxicode_map.py` and `zplcore/maxicode.py`), transcribed from two
   independent implementations that agree on all 990 modules and all 256
   characters. There is no formula for either.
-- **MaxiCode's code sets are chosen by a shortest path**, not greedily as
-  Aztec's are: a UPS message moves between upper case, lower case and the
-  control characters of set E often enough that the difference decides
-  whether a long address fits. A printer may choose differently and use a
-  codeword or two more or fewer; a reader gets the same message either way.
+- **MaxiCode's code sets are chosen as a printer chooses them**, left to right
+  and not by a shortest path: nine digits go in one number wherever they
+  start, a run of up to three characters of another set is shifted for - one
+  only, from capitals to small letters - and a longer one latched. A ZT410 put
+  the same codewords in 116 symbols read back from its memory
+  (`tests/fixtures/maxicode_words.json`), UPS messages, accents and control
+  characters among them. It also drew what is not drawn here: a message too
+  long for its mode, cut short at the last codeword that fits, and one with a
+  character MaxiCode does not have, such as `€`, without it, where this says
+  what is wrong with the data; and in mode 5, which it does not seem to have, a
+  bullseye with nothing round it. For a message under 6 characters in modes 4
+  and 6 it drew nothing, and nor does this, which says so.
 - **MaxiCode's structured append is carried and drawn**: symbol `n` of `t`
   opens its own message with a PAD and one codeword saying which it is, as
   the standard specifies. A symbol that is one of one says nothing of the
@@ -3803,38 +4350,100 @@ rather than requirements:
   `zplcore/pdf417_patterns.py`). There is no other set of them, and no
   formula that generates them; the tests check every one against the
   standard's own structural rules rather than taking the table on trust.
+- **The shape of a `^B7` that names neither columns nor rows, and the size of
+  a `^B7`, `^BF` or `^BX` that leaves it to `^BY`'s height, are a ZT410's** at
+  203 dpi, not the manual's words. It chose 1 column up to 20 codewords, 2 up
+  to 42, 3 up to 72 and so on to 16 up to 928, checked at 347 counts and at
+  fifteen truncated; `h`, the module width and `^BY` had no part in it. The
+  manual has `^BX` round the height it divides to the nearest and `^BF` take
+  `^BY`'s height for each row; the printer rounded every one down, at 24
+  heights from 1 to 65 dots, and divided `^BF`'s among its rows too. The preview
+  used to draw such a `^BX` at `^BY`'s module width, whatever the height.
 - **`^BF`'s `h` is each row's height in dots, as printed.** The manual's
   drawing of its own example has modules 6 dots wide and rows 8 dots tall
   for `^BY6^BFN,8`, and the new_commands label printed `h` 8, 10, 4 and 12
   as rows that tall. Data too long for the mode `^BF` names printed nothing.
-- **PDF417 text is compacted as a printer compacts it, as far as one label
-  shows.** A character at a time: shifted to where a shift reaches it - a
-  capital from lower case, punctuation from anywhere - and latched to
-  otherwise, with no look ahead. The printer shifted each capital of a run
-  of three and a comma, asterisks and a full stop where looking ahead would
-  have latched; it has not been seen to meet a longer run of capitals, nor
-  a run of punctuation, where it may latch after all. It put a run of
-  fourteen digits into numeric compaction, as this does; where it stops
-  switching for a shorter run has not been seen.
-- **An `^FM` series' control block is a printer's, and its file ID is one
-  label's.** Both series on the new_commands label carried the file ID
-  `0, 0, 36`. Whether a printer always writes that one, or counts, or
-  derives it from the data, one label cannot say; a reader returns the same
-  message whatever it is. What the printer does with a pair that is neither
-  two numbers nor `e`, read here as `e`, has not been printed.
-- **A TLC39 is drawn as a printer drew the manual's own example, at its
-  default sizes only.** The manual's drawing (p.135) has the Code 39 on top
-  and the MicroPDF417 under it; a printer put the MicroPDF417 on top, and
-  beside the Code 39 the narrow piece the drawing shows and nothing in the
-  text accounts for: a lone Code 39 `T`. Its MicroPDF417 read back codeword
-  for codeword - the linkage flag, the data with asterisks for commas in
-  text, numeric and text compaction, and `^BF`'s padding - in twelve rows,
-  where the data needs ten; twelve is the size the data would need in byte
-  compaction. Only w1 2, r1 2.0, h1 40, w2 2 and h2 4 have been printed, so
-  which size each distance goes with is taken from the module it matched
-  there: the MicroPDF417 a w2 in and half a w2 down, a w2 above the Code 39,
-  and the `T` ten w1 past it and four w1 past each end. Whether a TLC39 with
-  no MicroPDF417 has its `T` has not been printed; it is drawn without.
+- **How PDF417 and MicroPDF417 compact a message was read off a ZT410** at
+  203 dpi (§3.3): 1149 `^BF` symbols and 431 `^B7` ones it drew into its
+  memory, read back codeword by codeword, padding included, and every one of
+  them the codewords this writes but for two sorts. A MicroPDF417 whose
+  message is wrapped as ISO/IEC 15434's format 05 or 06 (`[)>`, RS, `05` or
+  `06`, GS, …, RS, EOT) is written with a single codeword for the wrapper,
+  and others for each GS inside it, which makes it shorter: 15 codewords
+  where this writes 28 for one, so this can refuse a size a printer finds
+  room in.
+- **What a QR code loses under `^CI28` was read off a ZT410** (§8.1), 34 of
+  them sent as printing sends them and each read back whole. A ZT410 leaves
+  every `\` and `~` out of one whose data is all ASCII, doubled or written as
+  `^FH`'s escapes too, and out of one in byte mode by hand (`QM,B0005`) with a
+  comma in it most other punctuation past `:` as well; under `^CI0`, `^CI13`
+  and `^CI27`, or with a character outside ASCII in the data, it leaves out
+  nothing. No other symbology changed with the `^CI`.
+- **Where a `\` prints as `¢` was read off the same ZT410** (§8.1): in text
+  under `^CI28` and `^CI0`, in every font but `E` and `H`, and in a bar code's
+  line of text under every `^CI` there is. What is written round such a field
+  has it print a `\`, and nothing else in it changes, checked in 15 fonts,
+  blocks, turned text and a recalled format; the fields and the label after it are as they were. Other head
+  densities were not. Remapping takes firmware x.14 or later, as `^CI28` does.
+- **A `\` still prints as `¢` in two places, and the canvas and the preview
+  show it as a `\`.** Neither is fixed yet:
+  - **text that also holds a character outside ASCII**, `café\dir`: the `é` needs
+    `^CI28` and the `\` needs the remap of `^CI0`;
+  - **a serial number's text (`^SN`) and a clock's (`^FC`)**, which have the `¢`
+    under every `^CI` and remap tried.
+
+  Two ways round it did print a `\` on the ZT410, and neither is built. Written
+  as `^FH`'s `_1F`, the place the printer's own backslash has, it prints under
+  `^CI28` beside an `é`, in a serial number and in a clock's text - but only in
+  font `0` and fonts `P` to `V`; fonts `A` to `H` and a downloaded font print
+  nothing there. Or the field can go under `^CI27` with the letter as its own
+  byte there, `_E9` for `é`, tried in font `0` only; that reaches just the 1252
+  characters, Western Europe's, and not the serial number or the clock.
+- **What a `^CI` of its own does not cover** (§8.1). A save of an ASCII label
+  states no `^CI`, so a program that sends the file itself, to a printer an
+  earlier job left under `^CI28` or `^CI0`, prints its `\` as `¢` and may lose
+  characters from its QR codes. And a stored format's data goes by the `^CI` in
+  force when it arrives, which is the recalling program's to choose where that
+  is not this one.
+- **A `^FB` whose data ends partway through a backslash code can lock a printer
+  up**, and none is written (§3.3). Two do on a ZT410, firmware V75.20.21: a
+  backslash with nothing after it, and `\#` without the character that is part
+  of it - it takes `\#` and the next one, and prints neither. Its data light
+  went on blinking slowly, its web page and `ping` still answered, and it took no
+  label until it was restarted, in any font, width and number of lines. A line
+  ending after the backslash is no help, as a printer passes over those. `a\`,
+  `ab\`, `a\&\` and `\\\` printed, where `a \`, `\&\` and `\` alone did not; what
+  tells them apart is not known, so all are left out. Every other character
+  after a backslash at the end is safe, and so are a `\` at the end of a `^TB`,
+  of text in no block and of a bar code's data. Two are not in reach of this:
+  data that a recall call sends to a `^FB` in a stored format, which locks it
+  too, since what kind of field it fills is not known here and the backslash may
+  be one that prints; and a label another program sends.
+- **A `\` and a space at the start of a `^FB`'s line lose the word after them**
+  on a ZT410: `\ bcd ef` printed `ef`. It is drawn whole here. Nothing typed
+  into a text box writes one.
+- **Where a `^FB` breaks at a soft hyphen was read off a ZT410** at 203 dpi, in
+  300 blocks in font `D` and font `0` (`tests/fixtures/soft_hyphens.json`), and
+  is what §3.3 does. The manual gives a backslash before a letter or a digit as
+  one; the printer took it before a `-` or a `.` too. What a downloaded font has
+  for one after a word broken by letters was not read. Nothing typed into a text
+  box writes one, and editing a block's text drops those a file had.
+- **An `^FM` series' control block is a printer's, and so is its file ID.**
+  Both series on the new_commands label carried the file ID `0, 0, 36`, and so
+  did two more drawn into a ZT410's memory with other data, so it neither
+  counts nor follows the data. What the printer does with a pair that is
+  neither two numbers nor `e`, read here as `e`, has not been printed.
+- **How a TLC39 is laid out was read off a ZT410 at 203 dpi** (§3.3), not
+  from the manual, whose drawing (p.135) has the Code 39 on top and the
+  MicroPDF417 under it, and whose text does not account for the narrow piece
+  beside it, a lone Code 39 `T`. 928 of them drawn into its memory - each of
+  w1, r1, h1, w2 and h2 by itself, w1 1 to 7 and w2 1 to 7, every ratio at w1 1
+  to 4, bars 5 to 5170 dots tall, a serial number of every length, up to 150 characters of
+  data, every turn, `^FO` and `^FT` - are these dots for dot, except as
+  follows. Right justified, a printer moves the MicroPDF417 along by 35 dots
+  for every dot w1 is wider than w2, which looks like a slip of its own and is
+  not drawn. With a MicroPDF417 it cannot fit, a printer prints the Code 39
+  and `T` without it. A TLC39 with no comma after its ECI number has no `T`.
 - **`tests/fixtures/new_commands.zpl` is the label that settled the entries
   above, and `^TB`'s (below).** Printed on a 203 dpi printer on 2026-09-29,
   sent through the console as it is, and scanned at 300 ppi; every symbol on
@@ -3852,16 +4461,29 @@ rather than requirements:
   decodes them; 200 is what the manual recommends "for new applications". The
   parameter round-trips, as does `format_id`, which only applies to the
   levels that are not drawn.
-- **`^BX`'s encodation is the shortest of four schemes tried over the whole
-  message**, rather than the look-ahead ISO 16022 Annex P defines. Both are
-  valid and any reader accepts either; for label data, which is usually all
-  of one kind, they reach the same symbol size. A message whose last
-  characters do not fill a C40 triple returns to ASCII for them instead of
-  using the end-of-symbol rules, which can cost one size class.
+- **`^BX`'s encodation is the look-ahead of ISO 16022's Annex P, as a printer
+  applies it** (`datamatrix._next_scheme`), and so is what each scheme does at
+  the end of the message. It was read off a ZT410 at 203 dpi, 2,900 messages
+  drawn into its memory: digits, both cases, punctuation, accents, FNC1s, squares,
+  rectangles, forced sizes, and up to 500 characters. The symbols drawn here have
+  the same codewords (`tests/fixtures/datamatrix_words.json`), and so are the
+  same size. Three things in it are not in the standard: EDIFACT is chosen three
+  quarters of a codeword ahead rather than a whole one, one character always
+  goes in ASCII after it, and it can be entered and left again at once. Two more
+  the printer does are not followed:
+  - where a symbol ends in EDIFACT, or in digits after it, that one character in
+    ASCII is the first of the *next* Data Matrix on the label, if it has not
+    been spent. Both carry the same data;
+  - an accented letter that is the last character of a message, straight after a
+    run in C40 or Text, is written without going back to ASCII, and the printed
+    symbol reads as something else. It is drawn as it should be.
+- **A Data Matrix with a character outside Latin-1 is a placeholder**, such as
+  `€` or `Ł`. A ZT410 left each one out and put a NUL at the end of the data for
+  it.
 - **`^BX`'s structured append and code page escapes are read and dropped.**
   `_2` and `_5NNN` change what a reader reports rather than what is drawn,
   and neither is simulated. `_1` to `_3`, `__`, `_dNNN` and the `_X` control
-  shifts are all honoured.
+  shifts are all honoured, in a field whose `^BX` names the `_`.
 - **The USPS Intelligent Mail barcode's bars come from reportlab.** The
   conversion from twenty digits of tracking and up to eleven of routing to
   sixty-five four-state bars is a 102-bit integer, an eleven-bit cyclic
@@ -3873,14 +4495,19 @@ rather than requirements:
   fit either; the only other reading of "Standard 2 of 5" is the Matrix
   variant, whose start carries a wide *space*, and `^BJ` is explicit that
   "all of the information is contained in the bars".
-- **`^BP` Plessey is drawn at fixed proportions.** Every other ratio-bearing
-  symbology draws its wide elements at `^BY`'s ratio; Plessey's reference
-  rendering uses its own, and its terminator is a fixed pattern rather than
-  four more bits. The ratio round-trips but does not change the symbol.
+- **`^BP` Plessey and `^B1` Code 11 are drawn as a printer draws them, not as
+  BWIPP does.** BWIPP's Plessey has proportions of its own where the printer's
+  has `^BY`'s ratio, and its Code 11 has one width of wide element where the
+  printer's has two (§3.3). The bits and the characters are the same.
 - **Industrial and Standard 2 of 5, Code 11, MSI and Plessey are not read
   back by the test decoder**, which does not know them. Each was checked
-  module for module against BWIPP, the reference implementation, when it was
-  written - see `tests/test_decode.py`.
+  against BWIPP, the reference implementation, when it was written - see
+  `tests/test_decode.py` - and then bar for bar against a ZT410's.
+- **How wide a bar code's bars are was read off a ZT410 at 203 dpi**, in the
+  same way as where they go (below): nine symbologies at 18 combinations of
+  module width and ratio, Interleaved 2 of 5 at 66 more, and the postal codes
+  at module widths 1 to 10 and heights of 5 to 83 dots. Another resolution is
+  not checked, and the postal codes' spacing may follow it.
 - **What a decoder calls a UPC or a Codabar is the decoder's, not the
   symbol's.** zxing-cpp 2.2.1 names a UPC-A `UPCA` and gives its twelve
   digits, hands a UPC-E back in its compressed eight-digit form, and reports
@@ -3893,6 +4520,10 @@ rather than requirements:
   back with `^HG` - and are the printer's own bars, run for run, in
   `tests/test_core.py`'s `printed:` checks. The five linear ones landed on
   their `^FO` to the dot and as tall as the command asked.
+- **Where a QR code goes was read off a ZT410 at 203 dpi**, drawn into its
+  memory: at every turn, justified left and right, by `^FO` and `^FT`, at 1 to
+  7 dots a module, 21 to 77 modules a side and `^BY` heights of 1 to 100
+  (§8.3). Every one was the size it is drawn here.
 - **`^BQ`'s model 1 is carried but drawn as model 2.** Model 2 is what the
   manual recommends, what every reader expects, and the only one the encoder
   builds. The parameter round-trips, so a printer still does what the file
@@ -3911,27 +4542,83 @@ rather than requirements:
   `$` and `-` characters they are - Code 39 itself has no such mode; it is a
   convention some scanners apply to the decoded text, one this designer has
   no way to know a given printer's scanner follows.
-- **Modes `U` and `D` are carried but not simulated.** Only `A` changes the
-  symbol; UCC case mode and UCC/EAN mode round-trip and can be chosen, but the
-  canvas draws them as `N`. The same goes for `>` FNC1 escapes in `^FD`. Both
-  are Code 128 only - the other four symbologies have no mode at all.
-- **The exact subset-switching threshold is inferred.** Zebra does not publish
-  where mode A moves into subset C; the rule above is the conservative reading,
-  and a printer would settle it.
-- **The interpretation line's leading is assumed** to be the font height plus
-  two dots. ZPL does not document its own spacing.
-- **`^FB`'s indent is applied to every line**, where ZPL hangs it on the second
-  and later ones. The parameter round-trips; only where it lands differs.
+- **How a Code 128 reads its data was read out of a ZT410's bars**, 3,227
+  symbols of them in all four modes, with and without a check digit
+  (`tests/fixtures/code128_words.json` has 1,634 of them). The manual leaves out
+  how the printer picks a subset, says nothing of mode `A`'s backslash escapes
+  or of the `~` and `^` that mode `N` passes over, and is wrong about which end
+  mode `U` fills with zeros. The `^CI` makes no difference to any of it. 14 are
+  still drawn otherwise, all of them mode `D` data no label has a use for: two
+  FNC1s at the start, an identifier in square brackets, and control characters
+  mixed with digits and an FNC1. In some of those the printer's own bars are
+  wrong. Characters past ASCII were not tried and are left out.
+- **Where a bar code and its line of text go was read off a ZT410 at 203 dpi**,
+  which drew them into its memory (`^IS`) to be read back dot for dot; no
+  label was printed. ZPL documents neither. The line's cell started 6 dots
+  under the bars, or ended 8 above them, in font 0 at 20, 30 and 60 dots, in
+  fonts A, D and F and in a downloaded one, at module widths 1 to 4 and with
+  every symbology that has a line. Another resolution is not checked: its own
+  font A is taken to be magnified by the module width there too, its guard
+  bars to be 13 dots longer, and font E to start for the whole UPC/EAN family
+  at the width the manual gives for `^BU`. `^FO` and `^FT` were read at every
+  turn, justified left and right, with the line below and above.
+- **Where a field goes was read off the same ZT410** for every kind of bar code,
+  boxes, circles, ellipses, lines and images, by `^FO` and `^FT`, left and
+  right justified, at every turn, and what is drawn agrees to the dot but for
+  these:
+  - it printed right justified text, `^GS` symbols and `^GF` images as if left
+    justified, though not a `^FB` or `^TB` block, a box or an `^XG`, and no
+    `^PA`, `^CI` or `^FW` changed that. The manual's charts have text justified,
+    and another 203 dpi printer printed it that way
+    (`tests/fixtures/ft_turned.zpl`), so it is drawn as the manual says;
+  - it put an `^IM` at the multiple of 8 dots at or left of its `x`; it is drawn
+    at `x`;
+  - a turned Code 128 that would have started above the label's top edge was
+    moved down onto the label, where it is drawn cut off.
+- **Where a block's lines break was read off a ZT410** at 203 dpi, as the
+  placing of text was (below): some 4,400 `^FB`s and `^TB`s of the letter H, in
+  fonts `0`, A, D and F, more than half of them written at random - long words,
+  runs of spaces, `\&`, `^FP`'s gap, every justification, indents - and their
+  lines break and lie as §3.3 says (`tests/fixtures/block_lines.json` has about
+  a thousand). What still differs is in blocks with little room beside their
+  indent. There a word that fits the block but not beside the indent runs on
+  past the edge: the printer goes on over whatever is beside the block, and
+  puts the line off the label altogether when it is centred, where it is cut
+  off at the block here. And where there is not room for two characters, some
+  lines hold a letter or a hyphen more or less.
+- **Fonts `P` to `V` were read off a ZT410 at 203 dpi** (§3.3), drawn into its
+  memory and read back dot for dot; nothing was printed. At every
+  magnification of all seven: 547 character widths, all but three what this
+  has and those a dot off, at eight and ten times `S` and four times `V`; and
+  every baseline, frame depth and row of a column
+  (`tests/fixtures/font0_sizes.json`). 54 fields in them, plain, in blocks,
+  in columns and with a gap, are where this puts them at every turn by `^FO`
+  and `^FT` (`tests/fixtures/placed_text.json`). The manual gives their
+  matrices alone, the same at every resolution, and these sizes are used at
+  every resolution too, which has not been checked. One thing is not
+  modelled: in a `^FB` whose letters get narrower line by line, a printer
+  breaks and justifies each line by the width the one before was drawn at,
+  where this goes by the first line's throughout. That takes letters of about
+  100 dots wide or more - `P` at six times, `R` and `S` at nine, `U` at ten,
+  `V` at eight.
+- **Circles and ellipses are drawn to the exact size asked for**, where a
+  ZT410's reach a dot past it or stop a dot short on some sides: a `^GC30` in
+  its memory had ink 31 dots wide and 29 high, from the row under its `^FO`.
+- **A bar code under a `^BY0` is drawn, and saved, with one dot modules.** The
+  manual's range starts at 1, and a ZT410 prints no bars for a 0, except for
+  the symbologies that take no width from `^BY`.
+- **A `^TB`'s lines are up to a tenth further apart in some large bitmap
+  fonts** than the cell's height they are drawn at. It was seen where the width
+  is magnified an even number of times.
 - **A `^TB` is drawn as a printer printed the new_commands label, in font 0
-  at 30 dots.** It printed lines 38.3 dots apart and cut the last one off at
+  at 30 dots.** It cut the last line off at
   the block's height rather than dropping it; broke a word too long for the
   block where it ran out of room; printed `\&` as `¢&` - no break, and its
-  backslash, in font 0 under `^CI28`, as a cent sign, which this app draws as
-  a backslash; dropped an unknown `<...>` and kept the spaces either side of
+  backslash, in font 0 under `^CI28`, as a cent sign, which this app draws and
+  now has printed as a backslash (§8.1); dropped an unknown `<...>` and kept the spaces either side of
   it; and justified, turned and treated a soft hyphen and a no-break space as
-  §3.3 says. Only font 0 at 30 dots has been printed, so the pitch is that
-  size's ratio to the font's height, for every font and size; the font 0
-  stand-in's own line height at that size is 37.35.
+  §3.3 says. On paper its lines measured 38.3 dots apart; a ZT410's memory has
+  them at 38, 76 and 113, and at 1.26 of the height from 20 dots to 60.
 
   The manual also names `^FN` as a source of the justification, which has
   none; it is read from `^FO` and `^FT` only. It gives `^TB` only on firmware
@@ -3943,11 +4630,6 @@ rather than requirements:
   mirror is hostile: every pointer event would have to be inverse-transformed,
   and dragging right on an inverted label would move the element left. Pointer
   input is therefore untouched by either flag.
-- **`^LR` round-trips but is not simulated.** ZPL defines it as *"identical to
-  placing an `^FR` command in all current and subsequent fields"* — a per-field
-  inversion against whatever is beneath — not a whole-image invert. Inverting
-  the finished image would turn the white background black, which is not what a
-  printer does, so nothing is drawn for it in either the canvas or the preview.
 - **`^PQ`'s pause count, RFID replicates, override-pause flag and
   cut-on-error flag are edited in the Print window but not otherwise acted
   on.** The printer pauses, replicates and cuts; the canvas and the preview
@@ -3956,7 +4638,9 @@ rather than requirements:
   each barcode's data as it prints — character set, check digit, length — and
   to print `INVALID - X` in reverse image in place of a bad one. Nothing here
   checks a barcode or draws that message: the canvas and the preview show the
-  symbol as they always did, and the printer does the checking. It is the
+  symbol as they always did, and the printer does the checking. A ZT410 did
+  less of it than the manual says: of 36 codes, good and bad, `^CVY` changed the
+  four whose data was the wrong length. It is the
   Print window's Check barcode data tick. A `^CV` toggled part-way through a format — which a printer would
   honour from that point on, and which no generator writes — is written back
   as the one state the format ended on, at the top.
@@ -3969,6 +4653,9 @@ rather than requirements:
   turns its `[` back into a `[`. A `^CI` changed part-way through a format,
   which a printer would honour from that field on, is written back as the
   first one, at the top.
+- **A file of several labels opens as one.** There is one document to a
+  window, so all of them are merged onto it and a save writes the merged
+  label. The user is warned as the file opens (§8.3).
 - **A file with no `^CI` and bytes that are not UTF-8 is assumed to be CP850.**
   That is the printer's own power-up reading of it, and the right one for a
   file whose accents were typed against `^CI0`; a CP1252 file that relied on
@@ -3989,7 +4676,8 @@ rather than requirements:
   font, as every character does. The links are sticky at the printer
   like `^CV`, but there is no "off" to state: a link left behind by an earlier
   job only adds glyphs, so the print path sends the label's own `^FL`s and
-  nothing more.
+  nothing more. A ZT410 listed a link it was given (`^HT`) and yet drew the
+  same dots with it as without, so what one changes on paper is not known.
 - **`^PR`, `^MD`, `^MM`, `^MN` and `^MT` are edited in the Print window, not
   simulated or checked.** The preview draws at no particular speed or
   darkness and does not stretch for `^MNV`; a value the printer would reject,
@@ -4002,6 +4690,13 @@ rather than requirements:
   its number rather than becoming invisible. The preview answers "what will
   print", and an unfilled `^FN` prints nothing until the printer substitutes for
   it, so it draws no ink. This is the one place the two deliberately disagree.
+- **What a serial number prints was read off a ZT410**, the first label of each
+  and not the ones after it (§11). Captured were 47 spellings, in text, blocks,
+  Code 128, Code 39, EAN-13, QR code and Data Matrix, and a stored format's
+  `^FN` field with a `^SN`, which prints the `^SN` whatever data the recall gives
+  it. One is not followed: a `^FD` *after* the `^SN` prints instead of it. The
+  preview of such a file draws that, but the design shows the starting value, and
+  a save, which writes the `^SN` last, prints it.
 - **A `^BC` with no height and no `^BY` to inherit one from is drawn 100 dots
   tall.** ZPL's power-up default is 10, which a printer would honour and which
   would make such a barcode a hairline on the canvas. A `^BY` that does give a
@@ -4039,8 +4734,8 @@ rather than requirements:
     edge, its first letter at x = 301.4 - not past the box, and not after
     the text before the box either. Page 200 says the position following the
     last formatted field; page 199's table says the last formatted *text*
-    field, and the printer is page 199's: a box leaves the pen where it was
-    put;
+    field, and neither is quite what a printer does (§8.3): a box placed by
+    `^FO` leaves the pen where it was put;
   - `^FT400` kept the baseline before it, and `^FT,420` took x from where the
     line before it ended: its first letter at 139.0, that line's ink ending
     at 138.3;
@@ -4056,14 +4751,18 @@ rather than requirements:
   X after each carried on along the symbol's run the same 52 dots, down the
   label at R, leftward at I and up at B, within 2 dots of the preview.
 
-  Not printed: a box placed by `^FT`, taken to leave the pen at its `^FT`
-  point, its bottom-left; bar codes, images, `^GC`, `^GD` and `^GE`, taken
-  to leave it where they were put as the box does; `^FP` V and R, which
-  carry on the way their characters run, to where a copy of the field would
-  sit (exact for a copy, close for a field of another size); a block, after
-  which it starts at the right end of the block's width, on its first
-  baseline; and a right justified field, taken to end where its characters
-  do.
+  A ZT410 at 203 dpi then drew the rest into its memory: after a bitmap font's
+  line the pen is past the gap after the last character, as after a symbol;
+  after a block it is at the end of the block's width, on the line an `^FT`
+  names for it; and after `^FPV` and `^FPR` it does not go past the last
+  character but stops at its own cell, so the next field prints over it. All
+  are followed, at every turn. So is where every kind of bar code, box and image
+  leaves it, by `^FO` and `^FT`, justified left and right, and a block right
+  justified: 500 fields, each to the dot.
+
+  Not followed: that printer puts right justified text and `^GF` images as if
+  left justified (below), and the pen past them. They are drawn justified, as
+  the manual says, and the pen is taken to end with them.
 - **Where a field turned by `^A` and placed by `^FT` goes has been printed
   at every turn.** `^FT100,500^A0R,40,40^FDROTATED^FS` printed its first
   character from y = 502.5 and its ink from x = 97.7 to 129.5, running down:
@@ -4095,14 +4794,30 @@ rather than requirements:
   and B the cell hung below the line and stood left of it, each within 2 dots
   of the preview. Keeping the offset down the label, as this did before, drew
   each 48 dots away.
+- **Where text, `^GS` symbols and blocks go was read off a ZT410** at 203 dpi,
+  drawn into its memory (`^IS`) and read back dot for dot; nothing was printed.
+  Its fields - fonts A to H in up to three sizes, font 0 in seven, `P` to `V`
+  in several, `^GS` in four, `^FP`'s
+  directions and gap, and blocks of one to three lines - by `^FO` and `^FT` at
+  every turn, and right justified for blocks, are where this puts them to the
+  dot (`tests/fixtures/placed_text.json`, §8). Not read: right justified text
+  outside a block, which that printer does not justify at all (above); a font
+  file; and any other resolution. One case differs: a turned `^FPV` whose text starts
+  with a space is up to 14 dots off, since the printer's frame counts that
+  space by its width and the column by a row.
+- **`^FPV`'s gap is drawn, though not every printer adds it.** A ZT410 at 203
+  dpi with firmware V75.20.21 puts the gap between a column's characters, as
+  the manual has it and as this draws it. One at 300 dpi with V75.20.18
+  stacked the same column with none. Which of the two makes the difference is
+  not known; the gap along a row they both add.
 - **A direction inside a `^FB` is carried, not drawn.** The manual does not
   say what `^FB` does with `^FPV` or `^FPR`, so such a block round-trips its
   `^FP` but is wrapped, drawn and placed left to right. The gap is drawn: it
   widens every line of the block.
 - **`^FR` inverts whatever is already on the label under the field's own ink
   shape — glyph outlines, bar rectangles, the frame's, circle's or ellipse's own
-  border or fill, a diagonal line's run, a graphic symbol's strokes —
-  and touches nothing outside it, confirmed against a real printer.**
+  border or fill, a diagonal line's run, a graphic symbol's strokes, an
+  image's black dots — and touches nothing outside it, confirmed against a real printer.**
   Inverting blank (white) label gives black, so a reversed field with
   nothing already printed under it prints its own ink normally, the same as
   an unreversed field; only where it overlaps something already filled in
@@ -4110,30 +4825,30 @@ rather than requirements:
   canvases do this live, with `QPainter.CompositionMode_Difference` /
   `cairo.OPERATOR_DIFFERENCE`; the offline preview does the equivalent by
   cropping, inverting and pasting back under a mask of the field's own ink.
+  Two ZT410s, at 203 and at 300 dpi, gave exactly that for every kind of field,
+  under `^FR` and under `^LR` alike; a field that has both is inverted once.
   Two residual approximations: `^GB`'s, `^GC`'s, `^GD`'s and `^GE`'s `Colour` is ignored
-  whenever `Reverse` is ticked — inferred from the same hardware description rather than itself
-  hardware-tested, since `^FR` replaces the field's normal print outright and
-  leaves nothing for `Colour` to modulate — and the font-less `^FB` fallback
+  whenever `Reverse` is ticked, as a ZT410 ignored a white `^GB`'s; for the other
+  three that is inferred, since `^FR` replaces the field's normal print outright
+  and leaves nothing for `Colour` to modulate — and the font-less `^FB` fallback
   (no TrueType file at all) inverts per line's bounding box rather than per
   glyph.
-- **`^GD`'s shape is inferred, not confirmed against a printer.** The manual
-  gives the box, the thickness and the direction but never says which way the
-  thickness is measured. It is drawn here as a run of `thickness` dots on every
-  row (§3.3), which is how a row-by-row raster would lay it down and how the
-  reference renderers draw it, so a line fills its box exactly with horizontal
-  ends. If a printer measures it square to the line instead, a shallow line
-  prints thicker than the canvas shows; only the one function that gives the
-  corners would change.
-- **`^GE`'s ring is inferred, not confirmed against a printer.** The manual
-  says only that the thickness is a border. It is drawn here as the ellipse
-  less one inset by the thickness on every side (§3.3), so the border is exactly
-  `thickness` deep at the ends of both axes and thinner between them on an
-  elongated ellipse, where a true constant-width border would be the same
-  depth all the way round. The difference is nothing on a round one, under a
-  dot for a 10-dot border round a 200 x 100 ellipse, and grows with how
-  elongated it is - an 8-dot border round a 300 x 40 one is under 5 dots deep
-  at its thinnest. If a printer draws the constant-width border, only the one
-  function that gives the hole would change.
+- **Diagonal lines were read off a ZT410 at 203 dpi**, 80 of them in eight
+  sizes, five thicknesses and both directions, and are drawn on the same dots
+  (§3.3). They used to be drawn inside the box, from an inference, with ends up
+  to the thickness out.
+- **Circles, ellipses and rounded boxes were read off a ZT410** at 203 dpi, and
+  at 300 dpi for circles, drawn into its memory and read back. Its borders are
+  what §3.3 draws: `max(3, t + 1)` dots for `^GC` and `^GE`, from a thickness of
+  1 to one that fills the shape, `max(2, t)` for a `^GB` with rounded corners,
+  and `t` for one without. An ellipse's hole is an ellipse inset by that on
+  every side, not a border of one depth all the way round. Within a dot or two
+  its curves differ from these: a circle covers rows 1 to `d - 1` of its box and
+  one column past it when `d` is even, and an ellipse stops a dot inside its box
+  all round. The size asked for is drawn. On a very flat ellipse the ends come
+  up short and thick: `^GE300,40,5` starts 4 dots in, with a border of 7 at the
+  ends of its long axis and 6 at the others, and at a thickness of 12, 20 and
+  13. Those are not drawn.
 - **`^GS`'s five symbols are the designer's own drawings, in the cells a
   printer printed its own in.** There is no file for the resident GS font, so
   ®, ©, ™ and the UL and CSA marks are strokes on its 24 × 24 grid, drawn to
