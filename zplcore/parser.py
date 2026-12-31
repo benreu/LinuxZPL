@@ -173,6 +173,33 @@ def _belongs_to_field(cmd: str) -> bool:
     return cmd in FIELD_COMMANDS or cmd[:2] in ('^A', '^B')
 
 
+# The commands that give a format something to print, or to store: the ones
+# _has_content finds a field drawn by, and the two that recall what the
+# printer holds. A format with none of them is set-up.
+CONTENT_COMMANDS = frozenset({'^FD', '^FV', '^FN', '^SN', '^GB', '^GC', '^GD',
+                              '^GE', '^GF', '^IM', '^XG', '^IL', '^XF'})
+
+
+def count_labels(zpl_content: str) -> int:
+    """How many of the text's ^XA...^XZ formats are labels in themselves.
+
+    parse_zpl reads every format in a file onto one Document. That is right
+    for a format that only sets the printer up - ZebraDesigner writes one
+    ahead of every label, and its ^MN and ^PR belong to that label - so those
+    are not counted. It is wrong for two that each print, or for a template
+    and the format that recalls it, and a count above one is how a caller
+    knows (workflow.warn_several_labels).
+    """
+    tokens = tokenise(_expand_hidden(canonicalise(zpl_content)[0]))
+    labels, counted = 0, True       # nothing before the first ^XA is a format
+    for cmd, _ in tokens:
+        if cmd == '^XA':
+            counted = False
+        elif not counted and cmd in CONTENT_COMMANDS:
+            labels, counted = labels + 1, True
+    return labels
+
+
 def read_field_origin(params: str) -> tuple:
     """^FOx,y,z (and ^FT's same three) - as (x, y, justification), each None
     where the file gave none.

@@ -79,6 +79,16 @@ def warn_unsupported(parent, commands):
     box.exec_()
 
 
+def warn_several_labels(parent, text, detail):
+    """Say that what was opened held several labels, now merged into one."""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Warning)
+    box.setWindowTitle("Several labels")
+    box.setText(text)
+    box.setInformativeText(detail)
+    box.exec_()
+
+
 def notify_decoded(parent, code_page):
     """Say that this file was not UTF-8, and what a save will do with it."""
     text, detail = workflow.decoded_notice(code_page)

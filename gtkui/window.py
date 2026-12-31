@@ -2441,6 +2441,7 @@ class ZPLViewerWindow(Gtk.Window):
             self.update_title()
             if code_page:
                 self._notify_decoded(code_page)
+            workflow.warn_several_labels(content, self._warn_several_labels)
             workflow.warn_unsupported(content, self._warn_unsupported,
                                       self._warn_control_redefined)
             return True
@@ -2459,6 +2460,15 @@ class ZPLViewerWindow(Gtk.Window):
         dialog.format_secondary_text(
             f"{', '.join(commands)}\n\nThese are not shown on the canvas, and "
             f"saving will not preserve them.")
+        dialog.run()
+        dialog.destroy()
+
+    def _warn_several_labels(self, text, detail):
+        """Say that what was opened held several labels, now merged into one."""
+        dialog = Gtk.MessageDialog(
+            parent=self, flags=0, message_type=Gtk.MessageType.WARNING,
+            buttons=Gtk.ButtonsType.OK, text=text)
+        dialog.format_secondary_text(detail)
         dialog.run()
         dialog.destroy()
 

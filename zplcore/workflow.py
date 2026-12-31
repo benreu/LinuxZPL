@@ -679,6 +679,30 @@ def decoded_notice(code_page: str):
             "characters look right before saving.")
 
 
+def warn_several_labels(zpl_content: str, notify) -> int:
+    """Tell the user that what they opened held several labels, now merged.
+
+    `notify(text, detail)` shows it. Returns how many labels there were.
+
+    Nothing else gives it away: every command may be one the model holds, so
+    the unsupported list is empty, and the canvas shows only fields on top of
+    each other. A save then writes the one label over all of them, with one
+    ^PW, ^LL and ^PQ between them.
+    """
+    from .parser import count_labels
+
+    labels = count_labels(zpl_content)
+    if labels > 1:
+        notify(f"{labels} labels have been opened as one.",
+               "The designer works on one label at a time, so everything on "
+               "them is together on the canvas, with one size and one number "
+               "of copies. Saving writes that one label in place of the "
+               "separate ones.\n\nTo keep them separate, close this without "
+               "saving, and put each label, from its ^XA to its ^XZ, in a "
+               "file of its own.")
+    return labels
+
+
 def warn_unsupported(zpl_content: str, notify, notify_redefined) -> list:
     """Tell the user what opening this file has quietly left behind.
 

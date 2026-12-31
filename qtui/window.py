@@ -1701,6 +1701,9 @@ class ZPLDesignerWindow(QMainWindow):
             self.update_title()
             if code_page:
                 qt_dialogs.notify_decoded(self, code_page)
+            workflow.warn_several_labels(
+                content, lambda text, detail:
+                qt_dialogs.warn_several_labels(self, text, detail))
             workflow.warn_unsupported(
                 content, lambda cmds: qt_dialogs.warn_unsupported(self, cmds),
                 lambda found: qt_dialogs.warn_control_redefined(self, found))
