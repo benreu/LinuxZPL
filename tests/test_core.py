@@ -12647,6 +12647,61 @@ check("and is warned about only for what a save still drops",
       == ['~TA', '~JS', '^JM', '~SD', '^JU'],
       workflow.unsupported_commands(_designer_header))
 
+
+# --- several labels in one file ---
+# They are all read onto one Document, so a file of them has to be told from
+# a label with a set-up format beside it, which belongs there.
+_A, _B = "^XA^FO9,9^A0N,30,30^FDa^FS^XZ", "^XA^FO9,60^GB40,40,2^FS^XZ"
+for _text, _count, _why in (
+        (_A, 1, "one label is one"),
+        (_A + "\n" + _B, 2, "two labels are two"),
+        (_A * 3, 3, "the same label three times is three"),
+        (_designer_header, 1, "a set-up format ahead of the label is not one"),
+        ("^XA^IDR:*.*^FS^XZ" + _A + "^XA^IDR:LOGO.GRF^FS^XZ", 1,
+         "nor are deletes either side of it"),
+        ("^XA^DFR:T.ZPL^FS^FO9,9^FN1^FS^XZ^XA^XFR:T.ZPL^FS^FN1^FDx^FS^XZ", 2,
+         "a template and the format that recalls it are two"),
+        ("^XA^FO9,9^GB40,40,2^FS^ISR:L.GRF,N^XZ^XA^ILR:L.GRF^FS^XZ", 2,
+         "a saved image and the format that loads it are two"),
+        ("^XA^CC//FO9,9/FDa/FS/XZ/XA/FO9,9/FDb/FS/CC^^XZ", 2,
+         "two are found under a redefined ^"),
+        ("^FO9,9^FDa^FS", 0, "fields in no format at all are none"),
+        ("^XA^XZ", 0, "an empty format is none"),
+        ("^XA^FO9,9^FD^FS^XZ" + _A[:-3], 2,
+         "a field with no data still counts, as does a format with no ^XZ")):
+    check(f"counting labels: {_why}", zpl_parser.count_labels(_text) == _count,
+          zpl_parser.count_labels(_text))
+_hidden = zpl_parser.parse_zpl(_A)[0]
+_hidden.elements[0].print_enabled = False
+_hidden = _hidden.to_zpl()
+check("counting labels: one whose only element is hidden counts",
+      zpl_parser.NOPRINT_KEY in _hidden and '^FD' not in _hidden
+      and zpl_parser.count_labels(_hidden + "\n" + _A) == 2, _hidden)
+# What is counted has to be what the parser builds from, or a merge goes unsaid
+_drawn = {"^FD": "a", "^FV": "a", "^FN": "1", "^SN": "1,1,Y", "^GB": "40,40,2",
+          "^GC": "40,2", "^GD": "40,40,2", "^GE": "40,40,2",
+          "^GF": "A,8,8,1,FFFFFFFFFFFFFFFF", "^IM": "R:L.GRF",
+          "^XG": "R:L.GRF,1,1", "^IL": "R:L.GRF", "^XF": "R:T.ZPL"}
+check("counting labels: every command counted has a sample here",
+      set(_drawn) == zpl_parser.CONTENT_COMMANDS,
+      set(_drawn) ^ zpl_parser.CONTENT_COMMANDS)
+for _cmd, _params in _drawn.items():
+    check(f"counting labels: {_cmd} is something on the label",
+          not zpl_parser.parse_zpl(f"^XA^FO9,9{_cmd}{_params}^FS^XZ")[0].is_empty())
+_told = []
+check("two labels opened together are told of, by number",
+      workflow.warn_several_labels(_A + _B, lambda *a: _told.append(a)) == 2
+      and len(_told) == 1 and _told[0][0].startswith("2 labels "), _told)
+_told = []
+check("one label is not",
+      workflow.warn_several_labels(_designer_header,
+                                   lambda *a: _told.append(a)) == 1
+      and not _told, _told)
+_several = [f.name for f in FIXTURES.glob('*.zpl')
+            if zpl_parser.count_labels(zpl_parser.read_file(str(f))[0]) > 1]
+check("no fixture holds several, so none opens with the warning",
+      not _several, _several)
+
 _media_raw = (FIXTURES / 'media_settings.zpl').read_text()
 _media_doc = zpl_parser.parse_zpl(_media_raw)[0]
 _media_fixture_lines = _media_doc.to_zpl().split('\n')

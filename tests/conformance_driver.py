@@ -193,6 +193,7 @@ class GtkDriver:
         # stop the run on a modal nobody is there to dismiss.
         self.window._warn_unsupported = lambda commands: None
         self.window._warn_control_redefined = lambda spellings: None
+        self.window._warn_several_labels = lambda text, detail: None
 
     # -- document ---------------------------------------------------------
     @property
@@ -606,6 +607,7 @@ class QtDriver:
         # stop the run on a modal nobody is there to dismiss.
         dialogs.warn_unsupported = lambda *a, **k: None
         dialogs.warn_control_redefined = lambda *a, **k: None
+        dialogs.warn_several_labels = lambda *a, **k: None
         self.window = window.ZPLDesignerWindow()
         self.window._save_settings = lambda *a: None
         self.window.printer_dpi = 203

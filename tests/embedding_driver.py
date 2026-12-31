@@ -169,6 +169,24 @@ class QtUI:
             lambda parent, title, text, *a: shown.append(text))
         return shown
 
+    def messages_during(self, action):
+        """The (text, detail) of each message box `action` brings up, closed
+        as it appears."""
+        from qtui import dialogs
+        shown, real = [], dialogs.QMessageBox
+
+        class Box(real):
+            def exec_(self):
+                shown.append((self.text(), self.informativeText()))
+                return real.Ok
+
+        dialogs.QMessageBox = Box
+        try:
+            action()
+        finally:
+            dialogs.QMessageBox = real
+        return shown
+
 
 class GtkUI:
     """The GTK window, and how a user's commands reach it."""
@@ -308,6 +326,23 @@ class GtkUI:
             return Gtk.ResponseType.OK
 
         Gtk.MessageDialog.run = run
+        return shown
+
+    def messages_during(self, action):
+        """The (text, detail) of each message box `action` brings up, closed
+        as it appears."""
+        from gi.repository import Gtk
+        shown, was = [], Gtk.MessageDialog.run
+
+        def run(dialog):
+            shown.append((dialog.props.text, dialog.props.secondary_text))
+            return Gtk.ResponseType.OK
+
+        Gtk.MessageDialog.run = run
+        try:
+            action()
+        finally:
+            Gtk.MessageDialog.run = was
         return shown
 
 
@@ -767,6 +802,32 @@ def resolution_session(ui, check):
     w.unsaved_changes = False
 
 
+def several_labels_session(ui, check):
+    """Opening ZPL that holds more than one label says they were merged."""
+    w = ui.window
+    two = LABEL_ZPL + TEXT_ZPL
+    folder = tempfile.mkdtemp()
+    try:
+        path = os.path.join(folder, 'two.zpl')
+        Path(path).write_text(two)
+        told = ui.messages_during(lambda: w.load_zpl_file(path))
+    finally:
+        shutil.rmtree(folder)
+    check("opening a file of two labels says so, once",
+          len(told) == 1 and told[0][0].startswith("2 labels "), told)
+    check("and what a save would do", told and "Saving writes" in told[0][1],
+          told)
+    check("with both labels' fields on the canvas, and nothing unsaved",
+          len(ui.elements()) == 3 and not w.unsaved_changes,
+          (len(ui.elements()), w.unsaved_changes))
+    told = ui.messages_during(lambda: w.load_text(two))
+    check("text of two labels says the same",
+          len(told) == 1 and told[0][0].startswith("2 labels "), told)
+    told = ui.messages_during(lambda: w.load_text("^XA^MNW^PR6,6^XZ" + TEXT_ZPL))
+    check("a label with a set-up format ahead of it says nothing", not told,
+          told)
+
+
 def extras_session(ui, check):
     """The Properties panel's form hook, where the image choosers open, and
     the help handler."""
@@ -972,6 +1033,7 @@ def main():
     session(ui, check)
     history_session(ui, check)
     resolution_session(ui, check)
+    several_labels_session(ui, check)
     extras_session(ui, check)
     json.dump({'frontend': args.frontend, 'checks': checks}, sys.stdout)
 
