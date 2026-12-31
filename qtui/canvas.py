@@ -164,6 +164,7 @@ class DesignCanvas(QWidget):
         self.move_origin = None
         self._drag_delta = None
         self.last_click_element = None
+        self._nudge_changed = False
         self.band_origin = self.band_now = None
         self._sync_size()
         self.update()
@@ -896,7 +897,7 @@ class DesignCanvas(QWidget):
         drawn like any other text on the label.
         """
         text, font_height = layout['text'], max(1, int(layout['font'][1]))
-        font_path = self.document.font_path
+        font_path = layout['font_path'] or self.document.font_path
         ink = (255, 255, 255, 255) if reverse else (0, 0, 0, 255)
         raster = (to_qimage(textraster.raster(text, font_path, font_height, ink))
                   if font_path else None)

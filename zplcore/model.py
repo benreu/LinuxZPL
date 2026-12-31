@@ -1518,6 +1518,14 @@ class BarcodeElement(DesignElement):
         # (code, height, width). It sets the interpretation line, so losing
         # it would change the label even though no text element uses it.
         self.font = tuple(font) if font else None
+        # When that font is a downloaded one (code '@'): its printer name, the
+        # path ^A@ gave it, written back as it came, and its file on this
+        # machine if there is one. Named as TextElement names them, so what
+        # asks an element for its font - the check before printing, the names
+        # a new font may not take - is answered alike.
+        self.printer_font_name: Optional[str] = None
+        self.printer_font_spec: Optional[str] = None
+        self.font_path: Optional[str] = None
         self.element_type = 'barcode'
 
         # The trailing options, by name, in the canonical (show, above,
@@ -2157,7 +2165,10 @@ class BarcodeElement(DesignElement):
         if not self.font:
             return ""
         code, height, width = self.font
-        return f"^A{code}N,{height},{width}\n"
+        # Without its path, ^A@ is whatever font the last one named
+        path = (f",{self.printer_font_spec}"
+                if code == '@' and self.printer_font_spec else "")
+        return f"^A{code}N,{height},{width}{path}\n"
 
     def _by_zpl(self) -> str:
         """^BY, with the ratio only when it is not ZPL's default.
@@ -2288,6 +2299,26 @@ STORED_GRAPHIC_COMMANDS = (("Recall Graphic (^XG)", 'XG'),
 STORED_GRAPHIC_DEVICES = tuple(
     (f"{d}: ({graphic_store.DEVICE_NAMES[d]})", d)
     for d in graphic_store.DEVICES)
+
+
+class UnreadableImage(RuntimeError):
+    """A file given as an image's picture can't be drawn: missing, damaged,
+    locked with a password, or not a picture. Its message names the file and
+    says why, to show the person as it is (Document.image_problem)."""
+
+
+def _unreadable_reason(path: str, page: int) -> str:
+    """Why a file an image can't draw has no picture, as a sentence."""
+    name = os.path.basename(path) or path
+    if not os.path.isfile(path):
+        return f"There is no file {path}."
+    if pdfpage.is_pdf(path):
+        count = pdfpage.page_count(path)
+        if count and page > count:
+            return f"{name} has no page {page}."
+        return (f"{name} isn't a PDF LinuxZPL can read: it may be damaged, "
+                "or locked with a password.")
+    return f"{name} isn't a picture LinuxZPL can read, or it is damaged."
 
 
 class ImageElement(DesignElement):
@@ -3218,12 +3249,17 @@ class Document:
         the page an inch of label - shrunk, its shape kept, only if it is
         bigger than the label.
 
-        A PDF without poppler-utils installed raises pdfpage.PopplerMissing,
-        adding nothing."""
-        pdfpage.require(image_path)
-        offset = self._stagger(20)
-        element = ImageElement(50 + offset, 50 + offset, 200, 200, image_path,
+        A file it can't draw adds nothing and raises, saying why: a PDF
+        with nothing to draw it - by default, poppler-utils not installed -
+        pdfpage.PopplerMissing, and any other UnreadableImage
+        (image_problem). Both are RuntimeErrors."""
+        element = ImageElement(50, 50, 200, 200, image_path,
                                crop=crop, page=page, ratio_locked=True)
+        # The element is its own check, so the picture it decodes stays
+        # decoded for drawing
+        self._require_picture(image_path, page, element)
+        offset = self._stagger(20)
+        element.x = element.y = 50 + offset
         size = element.actual_size(self.dpi)
         if size is not None:
             element.width, element.height = size
@@ -3277,6 +3313,31 @@ class Document:
         self.fit_keeping_shape(element)
         return before != (element.x, element.y, element.width, element.height)
 
+    def image_problem(self, path: str, page: int = 1) -> Optional[str]:
+        """Why `path` - page `page` of a PDF - can't be an image's picture,
+        as a sentence to show; None when it can. + Image and Replace Image
+        ask before anything else, so a file they can't use is refused before
+        the Crop window opens on it; add_image_element and replace_image
+        raise with the same sentence."""
+        try:
+            self._require_picture(path, page)
+        except (pdfpage.PopplerMissing, UnreadableImage) as error:
+            return str(error)
+        return None
+
+    @staticmethod
+    def _require_picture(path: str, page: int = 1, element=None) -> None:
+        """Raise pdfpage.PopplerMissing for a PDF with no engine there to
+        draw it, or UnreadableImage for any file with no picture to draw:
+        what ImageElement.has_picture decides, so a file is refused exactly
+        when it would draw as a broken image. `element`, if given, is an
+        image of that file to ask."""
+        pdfpage.require(path)
+        if element is None:
+            element = ImageElement(image_path=path, page=page)
+        if not element.has_picture():
+            raise UnreadableImage(_unreadable_reason(path, page))
+
     def pdf_crop_first(self, path: str) -> bool:
         """Whether adding a PDF opens the Crop window first: to choose one
         of its pages, or to choose what to keep of a page bigger than the
@@ -3316,9 +3377,9 @@ class Document:
         proportions locked, as wide as the box and as tall as the new
         picture's shape makes it, shrunk if that is bigger than the label.
 
-        A PDF without poppler-utils installed raises pdfpage.PopplerMissing,
-        changing nothing."""
-        pdfpage.require(path)
+        A file it can't draw changes nothing and raises, as
+        add_image_element does."""
+        self._require_picture(path, page)
         element.replace(path, page)
         if element.ratio_locked:
             element.height = element.natural_height(element.width)
@@ -4427,6 +4488,9 @@ class Document:
 
         A font loaded from a .zpl has no local file, so its value is None and it
         cannot be uploaded - only reported as missing.
+
+        A barcode that prints no line under it uses no font, whatever the ^A
+        before it names.
         """
         def spec_for(element, name):
             return (getattr(element, 'printer_font_spec', None)
@@ -4435,7 +4499,7 @@ class Document:
         sources = {}
         for el in self.elements:
             name = getattr(el, 'printer_font_name', None)
-            if name:
+            if name and getattr(el, 'show_text', True):
                 sources.setdefault(spec_for(el, name),
                                    getattr(el, 'font_path', None))
         if self.printer_font_name:

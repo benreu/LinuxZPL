@@ -369,9 +369,12 @@ check("hidden element survives round trip",
 
 # --- new elements land on the label even when it's too small for their
 #     default offset, rather than off the edge where nothing can reach them
+# A square picture, so an image goes on 200 dots by 200, as a click adds it
+_square_png = os.path.join(tempfile.mkdtemp(prefix="linuxzpl-square-"), 'square.png')
+Image.new('RGB', (20, 20), (255, 255, 255)).save(_square_png)
 small = Document(60, 60)
 added = [small.add_text_element('hi'), small.add_frame_element(),
-         small.add_barcode_element(), small.add_image_element('unused.png')]
+         small.add_barcode_element(), small.add_image_element(_square_png)]
 on_label = [(0 <= el.x and 0 <= el.y
              and el.x + el.width <= small.label_width
              and el.y + el.height <= small.label_height) for el in added]
@@ -394,7 +397,7 @@ dropped = Document(812, 1218)
 centred = [dropped.add_frame_element(at=(400, 600)),
            dropped.add_text_element('drop', at=(400, 600)),
            dropped.add_barcode_element(at=(400, 600)),
-           dropped.add_image_element('unused.png', at=(400, 600))]
+           dropped.add_image_element(_square_png, at=(400, 600))]
 check("a dropped element is centred on the drop point",
       all(abs(el.x + el.width / 2 - 400) <= 1 and abs(el.y + el.height / 2 - 600) <= 1
           for el in centred),
@@ -593,14 +596,14 @@ check("a frame dropped on the Qt canvas is centred where it was let go, in dots"
 check("a drop is one undo entry", len(w._undo_stack) == 1, len(w._undo_stack))
 
 real_choose_image = qt_dialogs.choose_image_file
-qt_dialogs.choose_image_file = lambda parent, title, start_dir=None: 'unused.png'
+qt_dialogs.choose_image_file = lambda parent, title, start_dir=None: _square_png
 try:
     drop_on_canvas('image', 100, 100)
 finally:
     qt_dialogs.choose_image_file = real_choose_image
 dropped_image = w.document.elements[-1]
 check("+ Image dropped on the Qt canvas asks for its file, then lands where it was let go",
-      dropped_image.element_type == 'image' and dropped_image.image_path == 'unused.png'
+      dropped_image.element_type == 'image' and dropped_image.image_path == _square_png
       and abs(dropped_image.x + dropped_image.width / 2 - 200) <= 1
       and abs(dropped_image.y + dropped_image.height / 2 - 200) <= 1,
       (dropped_image.element_type, dropped_image.x, dropped_image.y))
@@ -3973,9 +3976,11 @@ check("the layout says why the symbol is missing, and nothing when it is there",
        geometry.barcode_layout(_fm_short)['error']))
 
 
-def _qt_barcode_image(element):
-    """`element` as the Qt canvas draws it at zoom 1, on white."""
+def _qt_barcode_image(element, label_font=None):
+    """`element` as the Qt canvas draws it at zoom 1, on white, on a label
+    whose own font is the file `label_font`."""
     pl_canvas = qt_canvas.DesignCanvas(Document(400, 400, dpi=203))
+    pl_canvas.document.font_path = label_font
     pl_canvas.set_zoom(1.0)
     image = QImage(400, 400, QImage.Format_ARGB32)
     image.fill(Qt.white)
@@ -4072,6 +4077,75 @@ finally:
 check("a machine without qrcode says that is why a QR code is not drawn",
       _bl_missing == "QR Code needs a Python package this machine does not "
       "have: qrcode.", _bl_missing)
+
+# --- a barcode's own downloaded font ------------------------------------------
+# "The interpretation line can be printed in any font by placing the font
+# command before the bar code command." An ^A@'s path was dropped there, and only
+# its sizes kept, so a save wrote ^A@N,40,40: whatever font the printer last had.
+def _bf_open(command, rest='^BCN,60'):
+    return zpl_parser.parse_zpl('^XA^FO20,20' + command + rest
+                                + '^FD12345^FS^XZ')[0]
+
+def _bf_written(document):
+    return [w for w in document.to_zpl().split() if w.startswith('^A')]
+
+_bf_paths = ['R:MYFONT.TTF', 'B:CYRI_UB.FNT', 'A:MYFONT.TTE', 'MYFONT.TTF',
+             'E:myfont.ttf']
+_bf_back = {p: _bf_written(_bf_open('^A@N,40,40,' + p)) for p in _bf_paths}
+check("a barcode's ^A@ keeps its font's path through a save, as the file gave it",
+      all(back == ['^A@N,40,40,' + p] for p, back in _bf_back.items()), _bf_back)
+check("and one naming no path, with none named before it, still names none",
+      _bf_written(_bf_open('^A@N,40,40')) == ['^A@N,40,40'],
+      _bf_written(_bf_open('^A@N,40,40')))
+_bf_named = zpl_parser.parse_zpl(
+    '^XA^FO20,20^A@N,30,30,R:MYFONT.TTF^FDx^FS'
+    '^FO20,80^A@N,40,40^BCN,60^FD12345^FS^XZ')[0]
+check("one naming no path means the last one named, as on a text field",
+      _bf_written(_bf_named) == ['^A@N,30,30,R:MYFONT.TTF',
+                                 '^A@N,40,40,R:MYFONT.TTF'],
+      _bf_written(_bf_named))
+check("a built-in font before a barcode is written as it was",
+      _bf_written(_bf_open('^A0N,40,30')) == ['^A0N,40,30'],
+      _bf_written(_bf_open('^A0N,40,30')))
+
+_bf_doc = _bf_open('^A@N,40,40,E:DEJAVUSA.TTF')
+_bf = _bf_doc.elements[0]
+check("its file is found on this machine by name, as a text field's is",
+      (_bf.printer_font_name, _bf.font_path) == ('DEJAVUSA', FONT),
+      (_bf.printer_font_name, _bf.font_path))
+check("so the check before printing asks for it, and can upload it",
+      _bf_doc.font_sources() == {'E:DEJAVUSA.TTF': FONT}, _bf_doc.font_sources())
+check("and no other font is given its name",
+      _bf_doc.printer_font_names() == {'DEJAVUSA'}
+      and _bf_doc.printer_font_names(same_file=FONT) == set(),
+      _bf_doc.printer_font_names())
+_bf_unused = {rest: (_bf_open('^A@N,40,40,E:DEJAVUSA.TTF', rest).font_sources(),
+                     _bf_written(_bf_open('^A@N,40,40,E:DEJAVUSA.TTF', rest)))
+              for rest in ('^BCN,60,N', '^BQN,2,4')}
+check("one that prints no line does not ask for its font, but still names it",
+      all(use == ({}, ['^A@N,40,40,E:DEJAVUSA.TTF'])
+          for use in _bf_unused.values()), _bf_unused)
+
+_bf_form = qt_dialogs.barcode_form(_bf)
+next(s for s in _bf_form.body.findChildren(_QSpinBox)
+     if s.value() == 40).setValue(30)
+_bf_form.apply()
+check("Qt: changing its Text Height keeps its font",
+      _bf_written(_bf_doc) == ['^A@N,30,30,E:DEJAVUSA.TTF'],
+      _bf_written(_bf_doc))
+
+_bf_plain = BarcodeElement(20, 20, 60, '12345', font=('0', 30, 30))
+_bf_own = _qt_barcode_image(_bf)
+check("Qt: the canvas draws its line in its own font",
+      _bf_own == _qt_barcode_image(_bf_plain, label_font=FONT)
+      and _bf_own != _qt_barcode_image(_bf_plain))
+_bf_mono = zpl_fonts.file_for_family('DejaVu Sans Mono')
+if _bf_mono:
+    check("Qt: before the label's",
+          _qt_barcode_image(_bf, label_font=_bf_mono) == _bf_own
+          != _qt_barcode_image(_bf_plain, label_font=_bf_mono))
+else:
+    print("SKIPPED: DejaVu Sans Mono is not installed")
 
 # --- every symbology reaches the canvas as plain rectangles ------------------
 
@@ -4920,6 +4994,57 @@ else:
               "+ Image nor Replace Image changes anything",
               _q_warned == [_qpp.MISSING] * 2 and _q_el is None and _q_steps == 0
               and _qdoc.selected_element.image_path == _q_replaced, _q_warned)
+
+        # An engine given to set_engine that can't draw: its own message
+        class _QOff(_qpp.PdfEngine):
+            missing = "Turn PDFs on in Settings."
+        _q_warned = []
+        _qpp.set_engine(_QOff())
+        qt_dialogs.QMessageBox.warning = staticmethod(
+            lambda parent, title, text, *a: _q_warned.append(text))
+        try:
+            _q_asked_, _q_el, _q_steps = _q_add('label')
+        finally:
+            _qpp.set_engine(None)
+            qt_dialogs.QMessageBox.warning = _q_real_warning
+        check("Qt: with an engine given that can't draw, + Image says that engine's "
+              "message, and adds nothing",
+              _q_warned == ["Turn PDFs on in Settings."] and _q_el is None and _q_steps == 0,
+              _q_warned)
+
+        # A file an image can't draw says why, in the core's words, and
+        # neither + Image nor Replace Image changes anything
+        _q_bad_dir = tempfile.mkdtemp(prefix="linuxzpl-qbad-")
+        _qpdfs['text'] = os.path.join(_q_bad_dir, 'broken.png')
+        with open(_qpdfs['text'], 'w') as _f:
+            _f.write("not a picture\n")
+        _qpdfs['damaged'] = os.path.join(_q_bad_dir, 'damaged.pdf')
+        with open(_qpdfs['damaged'], 'wb') as _f:
+            _f.write(b'%PDF-1.4\n%%EOF\n')
+        _q_warned = []
+        _q_real_warning = qt_dialogs.QMessageBox.warning
+        qt_dialogs.QMessageBox.warning = staticmethod(
+            lambda parent, title, text, *a: _q_warned.append((title, text)))
+        try:
+            _q_tried = [_q_add(name) for name in ('text', 'damaged', 'locked')]
+            _q_replaced = _qdoc.selected_element.image_path
+            _q_depth = len(_qw._undo_stack)
+            for _name in ('text', 'locked'):
+                _q_file[0] = _qpdfs[_name]
+                _qw.properties._content.findChild(_PButton, 'replace_image').click()
+        finally:
+            qt_dialogs.QMessageBox.warning = _q_real_warning
+        _q_why = {name: _qdoc.image_problem(_qpdfs[name])
+                  for name in ('text', 'damaged', 'locked')}
+        check("Qt: a file + Image or Replace Image can't draw says why, titled Image or "
+              "PDF, and changes nothing",
+              _q_warned == [("Image", _q_why['text']), ("PDF", _q_why['damaged']),
+                            ("PDF", _q_why['locked']), ("Image", _q_why['text']),
+                            ("PDF", _q_why['locked'])]
+              and all(why for why in _q_why.values())
+              and _q_tried == [([], None, 0)] * 3
+              and _qdoc.selected_element.image_path == _q_replaced
+              and len(_qw._undo_stack) == _q_depth, (_q_warned, _q_tried))
     finally:
         qt_dialogs.choose_image_file, qt_dialogs.choose_pdf_part = _q_real
 
@@ -8876,6 +9001,74 @@ graphic_store.clear()
 check("and no ink at all once the session forgets the source",
       _preview_ink(_sg_recall, 812, 1218) is None,
       _preview_ink(_sg_recall, 812, 1218))
+
+# --- ^A@ in a renderer nothing registered a font on ---------------------------
+# Parsing finds a downloaded font's file by its printer name and registers it on
+# the renderer it is given. One that was given nothing - an ^IS snapshot, the
+# Open window's preview, Label.render() - drew the text in DejaVu Sans at a full
+# font width per character, so the renderer looks the name up itself.
+def _da_zpl(name, rest=''):
+    return ("^XA^PW900^LL120^FO20,20^A@N,60,60,E:" + name
+            + ".TTF^FDIllinois 111^FS" + rest + "^XZ")
+
+def _da_ink(image):
+    return ImageOps.invert(image.convert('L')).getbbox()
+
+_da_registered = ZPLRenderer(900, 120)
+_da_registered.register_font('DEJAVUSA', FONT)
+_da_want = _da_registered.render(_da_zpl('DEJAVUSA'))
+_da_element = zpl_parser.parse_zpl(_da_zpl('DEJAVUSA'))[0].elements[0]
+_da_bare = ZPLRenderer(900, 120)
+_da_got = _da_bare.render(_da_zpl('DEJAVUSA'))
+check("a renderer with no font registered draws ^A@ in the installed one",
+      _da_got.tobytes() == _da_want.tobytes(),
+      (_da_ink(_da_got), _da_ink(_da_want)))
+check("which is as wide as the element's own box",
+      0 <= _da_element.x + _da_element.width - _da_ink(_da_got)[2] <= 10,
+      (_da_ink(_da_got), _da_element.x + _da_element.width))
+check("and registers nothing by it", _da_bare.font_registry == {},
+      _da_bare.font_registry)
+
+_da_missing = ZPLRenderer(900, 120).render(_da_zpl('NOSUCHXX'))
+check("a font that is not installed is still drawn, in the substitute",
+      _da_ink(_da_missing) is not None
+      and _da_missing.tobytes() != _da_want.tobytes(), _da_ink(_da_missing))
+_da_other = ZPLRenderer(900, 120)
+_da_other.register_font('NOSUCHXX', FONT)
+check("and in the file registered for its name, when there is one",
+      _da_other.render(_da_zpl('NOSUCHXX')).tobytes() == _da_want.tobytes())
+
+# The names are looked up once a label, and again for the next one, so a name
+# font_names.ini comes to give is not held to what it was before
+_da_asked = []
+_da_lookup = zpl_fonts.file_for_printer_name
+try:
+    zpl_fonts.file_for_printer_name = lambda name: _da_asked.append(name)
+    _da_other.render(_da_zpl('NOSUCHXX'))
+    check("a registered font wins, with no lookup", _da_asked == [], _da_asked)
+    _da_twice = _da_zpl('DEJAVUSA', '^FO20,60^A@N,20,20^FDagain^FS')
+    _da_bare.render(_da_twice)
+    check("a name is looked up once a label, found or not",
+          _da_asked == ['DEJAVUSA'], _da_asked)
+    _da_bare.render(_da_twice)
+    check("and again for the next label", _da_asked == ['DEJAVUSA'] * 2,
+          _da_asked)
+finally:
+    zpl_fonts.file_for_printer_name = _da_lookup
+
+zpl_parser.parse_zpl(_da_zpl('DEJAVUSA', '^ISR:SNAP.GRF,Y^FS'))
+_da_snap = graphic_store.recall('R:SNAP.GRF')
+check("an ^IS snapshot holds the text in its own font",
+      _da_ink(_da_snap) == _da_ink(_da_want), _da_ink(_da_snap))
+graphic_store.clear()
+
+with tempfile.TemporaryDirectory() as _da_dir:
+    _da_path = os.path.join(_da_dir, 'font.zpl')
+    with open(_da_path, 'w') as _da_file:
+        _da_file.write(_da_zpl('DEJAVUSA'))
+    check("and so does the preview of a file not opened yet",
+          ZPLRenderer(900, 120).render_from_file(_da_path).tobytes()
+          == _da_want.tobytes())
 
 # graphic_store.key() normalisation: device is not distinguished, and a bare
 # or partial spec still resolves - see FUNCTIONAL_SPEC.md section 18.
@@ -15089,7 +15282,82 @@ check("a bare document handler leaves the title and the question to the window",
       _bare.title() is None and _bare.check_unsaved() is None)
 check("and takes every notice without complaint",
       _bare.opened(None) is None and _bare.opened('/tmp/a.zpl') is None
-      and _bare.saved('/tmp/a.zpl') is None and _bare.dirty_changed(True) is None)
+      and _bare.saved('/tmp/a.zpl') is None and _bare.dirty_changed(True) is None
+      and _bare.recording(None) is None and _bare.restored(None) is None
+      and _bare.history_started(None) is None
+      and _bare.resolution_differs(300, 203, False) is None)
+
+# --- the resolution question, put to a program embedding the window first ---
+def _hf(answer, own='keep'):
+    """A 300 dpi file on a 203 dpi printer: the document, the note, what the
+    handler was told, and how often the window's own question was asked."""
+    doc, file_dpi = zpl_parser.parse_zpl(
+        "^XA^PW600^LL400\n^FXDESIGNER_DPI:300\n^FO50,50^A0N,40,40^FDx^FS\n^XZ")
+    told, own_asked = [], []
+    def decide(*a):
+        told.append(a + (doc.dpi,))
+        return answer
+    note = workflow.reconcile_dpi(
+        doc, 203, workflow.handler_first(
+            doc, decide, lambda *a: own_asked.append(a) or own),
+        file_dpi=file_dpi)
+    return doc, note, told, len(own_asked)
+
+_hf_doc, _hf_note, _hf_told, _hf_own = _hf('handled')
+check("a loaded label the handler dealt with keeps the file's resolution",
+      _hf_doc.dpi == 300 and _hf_doc.elements[0].x == 50 and _hf_note is None
+      and not _hf_own, (_hf_doc.dpi, _hf_note, _hf_own))
+check("the handler is told both resolutions, with the document at its own",
+      _hf_told == [(300, 203, False, 300)], _hf_told)
+_hf_doc, _hf_note, _, _hf_own = _hf('rescale')
+check("its 'rescale' rescales without the window's question",
+      _hf_doc.dpi == 203 and _hf_doc.elements[0].x == 34 and _hf_note
+      and not _hf_own, (_hf_doc.dpi, _hf_doc.elements[0].x))
+_hf_doc, _hf_note, _, _hf_own = _hf('keep')
+check("its 'keep' keeps the dots, for this printer",
+      _hf_doc.dpi == 203 and _hf_doc.elements[0].x == 50 and not _hf_note
+      and not _hf_own)
+check("its None leaves it to the window", _hf(None, 'rescale')[3] == 1)
+try:
+    _hf('yes')
+    _hf_refused = False
+except ValueError:
+    _hf_refused = True
+check("any other answer is an error", _hf_refused)
+
+# --- a label with nothing on it keeps its size on paper (issue #10) ---------
+def _blank(answer):
+    doc, asked = zpl_model.Document(812, 1218, dpi=203), []
+    note = workflow.reconcile_dpi(doc, 300, workflow.handler_first(
+        doc, lambda *a: answer, lambda *a: asked.append(a) or 'keep'))
+    return doc.dpi, doc.label_width, doc.label_height, note, asked
+check("an empty label is rescaled, with nothing asked and nothing to report",
+      _blank(None) == (300, 1200, 1800, None, []), _blank(None))
+check("unless the handler keeps its dots, or deals with it",
+      _blank('keep')[:3] == (300, 812, 1218)
+      and _blank('handled')[:3] == (203, 812, 1218))
+
+# --- the undo history both windows keep -------------------------------------
+from zplcore.history import History, UndoEntry
+_hist = History('a', limit=2)
+_hist_a = _hist.current
+check("a history starts at the state given, with nowhere to go",
+      _hist_a.snapshot == 'a' and _hist.step_back() is None
+      and _hist.step_forward() is None and _hist.current is _hist_a)
+_hist_b, _hist_c, _hist_d = UndoEntry('b'), UndoEntry('c'), UndoEntry('d')
+_hist.record(_hist_b)
+check("undo and redo give back the entries themselves",
+      _hist.step_back() is _hist_a and _hist.step_forward() is _hist_b)
+_hist.step_back()
+_hist.record(_hist_c)
+check("a new entry discards what could be redone",
+      not _hist.redo and _hist.undo == [_hist_a] and _hist.current is _hist_c)
+_hist.record(_hist_d)
+_hist.record(_hist_b)
+check("the oldest entries go past the limit", _hist.undo == [_hist_c, _hist_d])
+check("an entry equals only itself", UndoEntry('b') != _hist_b)
+check("a history can be made standing at an entry already held",
+      History(_hist_b, undo=[_hist_a], redo=[_hist_c]).step_back() is _hist_a)
 
 # --- Lock Ratio: a text field kept at its font's own proportions -----------
 # The width is the one "the standard matrix for that font" gives the height,
@@ -15590,72 +15858,219 @@ check("with poppler-utils, require lets a PDF through, and any other file always
       _pp.require(_nopng) is None
       and (not _pp.available() or _pp.require(_nopdf) is None))
 
+# A file an image can't draw is refused, saying why, and nothing changes:
+# added, it would be a broken image that the saved label leaves out, so the
+# label would print without it and nobody would be told.
+_ur_dir = tempfile.mkdtemp(prefix="linuxzpl-unreadable-")
+_ur_text = os.path.join(_ur_dir, 'broken.png')
+with open(_ur_text, 'w') as _f:
+    _f.write("not a picture\n")
+_ur_good = os.path.join(_ur_dir, 'good.png')
+Image.new('RGB', (40, 20), (0, 0, 0)).save(_ur_good)
+# A JPEG cut off halfway, as a download that stopped would leave it
+_ur_cut = os.path.join(_ur_dir, 'cut.jpg')
+Image.effect_noise((200, 200), 64).convert('RGB').save(_ur_cut, quality=95)
+with open(_ur_cut, 'rb') as _f:
+    _ur_bytes = _f.read()
+with open(_ur_cut, 'wb') as _f:
+    _f.write(_ur_bytes[:len(_ur_bytes) // 2])
+_ur_doc = Document(812, 1218, dpi=203)
+_ur_zpl = _ur_doc.to_zpl()
+_ur_errs = []
+for _path in (_ur_text, _ur_cut):
+    try:
+        _ur_doc.add_image_element(_path)
+    except zpl_model.UnreadableImage as _e:
+        _ur_errs.append(_e)
+check("adding a file that isn't a picture, or a damaged one, raises UnreadableImage, "
+      "a RuntimeError naming the file, and the label is as it was",
+      [str(e) for e in _ur_errs]
+      == [f"{n} isn't a picture LinuxZPL can read, or it is damaged."
+          for n in ('broken.png', 'cut.jpg')]
+      and all(isinstance(e, RuntimeError) for e in _ur_errs)
+      and _ur_doc.elements == [] and _ur_doc.to_zpl() == _ur_zpl,
+      (_ur_errs, _ur_doc.elements))
+_ur_missing = os.path.join(_ur_dir, 'gone.png')
+check("image_problem says why first, and nothing for a picture it can draw",
+      _ur_doc.image_problem(_ur_text) == str(_ur_errs[0])
+      and _ur_doc.image_problem(_ur_cut) == str(_ur_errs[1])
+      and _ur_doc.image_problem(_ur_missing) == f"There is no file {_ur_missing}."
+      and _ur_doc.image_problem(_ur_good) is None)
+_ur_kept = _ur_doc.add_image_element(_ur_good)
+_ur_doc.crop_image(_ur_kept, (0.25, 0.0, 1.0, 1.0))
+_ur_before = (_ur_kept.image_path, _ur_kept.page, _ur_kept.crop, _ur_kept.x,
+              _ur_kept.y, _ur_kept.width, _ur_kept.height)
+_ur_err = None
+try:
+    _ur_doc.replace_image(_ur_kept, _ur_cut)
+except zpl_model.UnreadableImage as _e:
+    _ur_err = _e
+check("putting a damaged picture into an image raises UnreadableImage and leaves "
+      "the image as it was, crop and all",
+      str(_ur_err) == str(_ur_errs[1]) and _ur_kept.has_picture()
+      and (_ur_kept.image_path, _ur_kept.page, _ur_kept.crop, _ur_kept.x, _ur_kept.y,
+           _ur_kept.width, _ur_kept.height) == _ur_before, (_ur_err, _ur_before))
+
+
+# --- a PDF engine of a program's own: pdfpage.set_engine ------------------
+# Run whether or not poppler-utils is here: it is hidden, and ShapesEngine
+# draws without reading the PDFs, going by their names.
+import warnings as _warnings
+_eng_dir = tempfile.mkdtemp(prefix="linuxzpl-engine-")
+_eng = {}
+for _name in ('label.pdf', 'pages.pdf', 'other.pdf'):
+    _eng[_name] = os.path.join(_eng_dir, _name)
+    with open(_eng[_name], 'wb') as _f:
+        _f.write(b'%PDF-1.4\n%%EOF\n')
+_eng_png = os.path.join(_eng_dir, 'picture.png')
+Image.new('RGB', (40, 20), (0, 0, 0)).save(_eng_png)
+_eng_real_path = os.environ.get('PATH', '')
+_shapes = pdf_samples.ShapesEngine()
+os.environ['PATH'] = tempfile.mkdtemp(prefix="linuxzpl-nopoppler-")
+_pp.set_engine(_shapes)
+try:
+    _e_doc = Document(812, 1218, dpi=203)
+    _e_label = _e_doc.add_image_element(_eng['label.pdf'])
+    _e_second = _e_doc.add_image_element(_eng['pages.pdf'], page=2)
+    _e_corner = _e_doc.add_image_element(_eng['label.pdf'], crop=(0, 0, 0.5, 0.5))
+    _e_sizes = [(el.width, el.height) for el in (_e_label, _e_second, _e_corner)]
+    _e_boxes = [_black_bbox(el.get_print_bitmap()) for el in (_e_label, _e_second, _e_corner)]
+    check("an engine given to set_engine draws PDFs without poppler-utils: each page "
+          "placed at the size it measures, in the dots it draws",
+          _pp.engine() is _shapes and not _pp.Poppler().available()
+          and _e_sizes == [(812, 1218), (609, 406), (406, 609)]
+          and _e_boxes == [(0, 0, 203, 203)] * 3, (_e_sizes, _e_boxes))
+    check("its pages are offered in the Crop window, each picture from the engine",
+          _e_doc.pdf_crop_first(_eng['pages.pdf'])
+          and _e_doc.pdf_pages(_eng['pages.pdf']).count == 3
+          and max(_e_doc.pdf_pages(_eng['pages.pdf']).picture(2).size) == _ic.PICTURE_PX
+          and ('preview', _eng['pages.pdf'], 2) in _shapes.calls)
+
+    # An engine is asked only about a PDF, and only from its first page
+    _asked = pdf_samples.ShapesEngine()
+    _pp.set_engine(_asked)
+    _e_doc.add_image_element(_eng_png)
+    _pp.page(_eng_png)
+    _pp.page(_eng['label.pdf'], 0)
+    _pp.render(_eng_png, 1, 10, 10)
+    _pp.preview(_eng_png)
+    check("an engine is asked about no file but a PDF, and no page before the first",
+          _asked.calls == [], _asked.calls)
+
+    # Measured again when the engine changes, though the file hasn't
+    class _Small(pdf_samples.ShapesEngine):
+        PAGES = {'label.pdf': [(144.0, 144.0, False)]}
+    _m_before = _pp.page(_eng['label.pdf'])
+    _pp.set_engine(_Small())
+    check("a new engine measures every page again",
+          _m_before == (1, 288.0, 432.0, False)
+          and _pp.page(_eng['label.pdf']) == (1, 144.0, 144.0, False),
+          (_m_before, _pp.page(_eng['label.pdf'])))
+
+    # What an engine draws in the wrong mode or size is made right
+    class _Sloppy(pdf_samples.ShapesEngine):
+        def render(self, path, number, width, height, crop):
+            drawn = super().render(path, number, width, height, crop)
+            return drawn.convert('L').resize((width // 2, height // 2))
+
+        def preview(self, path, number, max_px):
+            return Image.new('RGB', (10, 15), (255, 255, 255))
+    _pp.set_engine(_Sloppy())
+    _s_dots = _pp.render(_eng['label.pdf'], 1, 812, 1218)
+    _s_shown = _pp.preview(_eng['label.pdf'], 1, 300)
+    check("what an engine draws is made 1-bit at exactly the size asked, and its "
+          "Crop window picture grey at the size asked",
+          _s_dots.mode == '1' and _s_dots.size == (812, 1218)
+          and _s_shown.mode == 'L' and _s_shown.size == (200, 300))
+
+    # An engine that raises has no answer, and a warning says why
+    class _Failing(pdf_samples.ShapesEngine):
+        def page(self, path, number):
+            if os.path.basename(path) == 'other.pdf':
+                raise ValueError("cannot parse")
+            return super().page(path, number)
+
+        def render(self, path, number, width, height, crop):
+            raise MemoryError("page too big")
+    _pp.set_engine(_Failing())
+    with _warnings.catch_warnings(record=True) as _caught:
+        _warnings.simplefilter('always')
+        _fail_problem = _e_doc.image_problem(_eng['other.pdf'])
+        _fail_el = _e_doc.add_image_element(_eng['label.pdf'])
+        _fail_dots = _fail_el.get_print_bitmap()
+    _fail_said = [str(w.message) for w in _caught if issubclass(w.category, RuntimeWarning)]
+    check("an engine that raises counts as having no answer: a PDF it can't measure "
+          "is refused as unreadable, a page it can't draw has no dots, and a "
+          "warning names each failure",
+          _fail_problem == "other.pdf isn't a PDF LinuxZPL can read: it may be damaged, "
+                           "or locked with a password."
+          and _fail_dots is None
+          and any("_Failing.page failed" in s and "cannot parse" in s for s in _fail_said)
+          and any("_Failing.render failed" in s and "page too big" in s for s in _fail_said),
+          (_fail_problem, _fail_said))
+
+    # Without an engine that can draw, its own message
+    class _Off(_pp.PdfEngine):
+        missing = "Turn PDFs on in Settings."
+    _pp.set_engine(_Off())
+    _off_err = None
+    try:
+        _e_doc.add_image_element(_eng['label.pdf'])
+    except _pp.PopplerMissing as _e:
+        _off_err = _e
+    _off_problem = _e_doc.image_problem(_eng['label.pdf'])
+    _pp.set_engine(_pp.PdfEngine())
+    _bare_problem = _e_doc.image_problem(_eng['label.pdf'])
+    check("with an engine that can't draw, a PDF is refused with the engine's own "
+          "message, and a bare PdfEngine refuses every PDF",
+          str(_off_err) == "Turn PDFs on in Settings." == _off_problem
+          and _bare_problem == _pp.PdfEngine.missing
+          and str(_pp.PopplerMissing("given")) == "given",
+          (_off_err, _off_problem, _bare_problem))
+    _pp.set_engine(None)
+    check("set_engine(None) puts poppler-utils back, its message with it",
+          type(_pp.engine()) is _pp.Poppler and str(_pp.PopplerMissing()) == _pp.MISSING
+          and _e_doc.image_problem(_eng['label.pdf']) == _pp.MISSING)
+    _real_missing = _pp.MISSING
+    _pp.MISSING = "Ask IT to install poppler-utils."
+    try:
+        _reworded = (str(_pp.PopplerMissing()), _e_doc.image_problem(_eng['label.pdf']))
+    finally:
+        _pp.MISSING = _real_missing
+    check("poppler-utils' message is MISSING as it is when raised, so it can be reworded",
+          _reworded == ("Ask IT to install poppler-utils.",) * 2, _reworded)
+finally:
+    os.environ['PATH'] = _eng_real_path
+    _pp.set_engine(None)
+
 
 if not _pp.available():
     print("SKIPPED: PDF pages - poppler-utils (pdftoppm, pdfinfo) is not installed")
 else:
+    import pdf_engine_checks
+    pdf_engine_checks.run(check, tempfile.mkdtemp(prefix="linuxzpl-pdf-"), "poppler-utils")
+
+    # The same checks through an engine that hands every call on to
+    # poppler-utils: the core reaches PDFs only through the engine
+    _through = pdf_samples.PassThrough(_pp.Poppler())
+    _pp.set_engine(_through)
+    try:
+        pdf_engine_checks.run(check, tempfile.mkdtemp(prefix="linuxzpl-pdf-"),
+                              "through set_engine")
+    finally:
+        _pp.set_engine(None)
+    check("through set_engine, every call reached the engine given",
+          all(_through.counts.values()), _through.counts)
+
+    # poppler-utils itself
     _pdir = tempfile.mkdtemp(prefix="linuxzpl-pdf-")
     _pdfs = pdf_samples.make(_pdir)
-
-    check("a PDF page is measured in points as a viewer shows it",
-          _pp.page(_pdfs['label']) == (1, 288.0, 432.0, False)
-          and _pp.page(_pdfs['pages'], 2) == (3, 216.0, 144.0, False)
-          and _pp.page(_pdfs['pages'], 4) is None,
-          (_pp.page(_pdfs['label']), _pp.page(_pdfs['pages'], 2)))
-    check("a page turned a quarter is measured turned",
-          _pp.page(_pdfs['turned']) == (1, 288.0, 432.0, True), _pp.page(_pdfs['turned']))
-    # What a file is goes by what it holds, not its name
-    _misnamed_pdf = os.path.join(_pdir, 'label.dat')
-    with open(_pdfs['label'], 'rb') as _src, open(_misnamed_pdf, 'wb') as _dst:
-        _dst.write(_src.read())
-    _misnamed_png = os.path.join(_pdir, 'picture.pdf')
-    Image.new('RGB', (10, 10)).save(_misnamed_png, format='PNG')
-    check("a PDF is told by its contents, whatever it is called",
-          _pp.is_pdf(_misnamed_pdf) and not _pp.is_pdf(_misnamed_png)
-          and ImageElement(image_path=_misnamed_pdf).is_pdf
-          and not ImageElement(image_path=_misnamed_png).is_pdf
-          and _pp.page(_misnamed_png) is None)
-
-    # Placed at actual size: an inch of the page an inch of the label
-    _pd203 = Document(812, 1218, dpi=203)
-    _pl = _pd203.add_image_element(_pdfs['label'])
-    _pd300 = Document(1200, 1800, dpi=300)
-    _pl300 = _pd300.add_image_element(_pdfs['label'])
-    check("a 4x6 PDF page fills a 4x6 label at 203 and at 300 dpi",
-          (_pl.x, _pl.y, _pl.width, _pl.height) == (0, 0, 812, 1218)
-          and (_pl300.width, _pl300.height) == (1200, 1800),
-          ((_pl.x, _pl.y, _pl.width, _pl.height), (_pl300.width, _pl300.height)))
-    check("a page that fits goes straight on; a bigger one, or several, open "
-          "the Crop window first",
-          not _pd203.pdf_crop_first(_pdfs['label'])
-          and _pd203.pdf_crop_first(_pdfs['letter'])
-          and _pd203.pdf_crop_first(_pdfs['pages']))
-    _pwhole = _pd203.add_image_element(_pdfs['letter'])
-    check("a page bigger than the label, added whole, is shrunk with its shape kept",
-          (_pwhole.x, _pwhole.width, _pwhole.height) == (0, 812, 1050)
-          and _pwhole.y + _pwhole.height <= 1218,
-          (_pwhole.x, _pwhole.y, _pwhole.width, _pwhole.height))
-    _label_on_letter = (0.5 / 8.5, 0.5 / 11, 4.5 / 8.5, 6.5 / 11)
-    _pkept = _pd203.add_image_element(_pdfs['letter'], crop=_label_on_letter)
-    _pkept_dots = _pkept.get_print_bitmap()
-    # The half-inch square at its corner is 101.5 dots across, starting
-    # half a dot in: give or take a dot at either edge
-    check("the part kept of a letter page goes on at its actual size",
-          (_pkept.width, _pkept.height) == (812, 1218) and _pkept.crop == _label_on_letter
-          and all(abs(a - b) <= 1 for a, b in zip(_black_bbox(_pkept_dots), (0, 0, 101, 101))),
-          ((_pkept.width, _pkept.height), _black_bbox(_pkept_dots)))
-
-    # Drawn from the page, 1-bit, at the size it prints
-    _pdots = _pl.get_print_bitmap()
-    check("a PDF page is drawn 1-bit at exactly the box's size",
-          _pdots.mode == '1' and _pdots.size == (812, 1218))
-    _grey = list(_pdots.crop((80, 950, 440, 1100)).getdata())
-    _grey_share = sum(1 for v in _grey if not v) / len(_grey)
-    check("a grey fill is halftoned, about half its dots black",
-          0.4 < _grey_share < 0.6, round(_grey_share, 3))
+    check("poppler-utils marks a page turned a quarter, for pdftoppm's sake",
+          _pp.page(_pdfs['turned']).turned and not _pp.page(_pdfs['label']).turned)
     # Dot for dot what pdftoppm draws 1-bit without anti-aliasing at 203
     # dpi, where an inch of the page is exactly 203 dots: the drawing is
     # poppler's, from the page, not a picture of it scaled and dithered
+    _pdots = Document(812, 1218, dpi=203).add_image_element(_pdfs['label']).get_print_bitmap()
     import subprocess as _sp
     import io as _pio
     _direct = Image.open(_pio.BytesIO(_sp.run(
@@ -15664,100 +16079,34 @@ else:
     check("a PDF page's dots are poppler's own, drawn 1-bit and unsmoothed at the "
           "size it prints", _direct.size == (812, 1218)
           and _direct.convert('1').tobytes() == _pdots.tobytes())
+
+    # pdftoppm and pdfinfo found on PATH but not programs count as missing,
+    # rather than letting a PDF through to an image with no picture
+    _fake_dir = tempfile.mkdtemp(prefix="linuxzpl-fakepoppler-")
+    for _name in _pp.PROGRAMS:
+        _fake = os.path.join(_fake_dir, _name)
+        with open(_fake, 'w') as _f:
+            _f.write("not a program\n")
+        os.chmod(_fake, 0o755)
+    _real_path = os.environ.get('PATH', '')
+    _fake_doc = Document(812, 1218, dpi=203)
+    _fake_err = None
+    os.environ['PATH'] = _fake_dir
     try:
-        import zxingcpp as _zx
-    except ImportError:
-        print("SKIPPED: reading the PDF's barcode back - pip install zxing-cpp")
-    else:
-        _read = [r.text for r in _zx.read_barcodes(_pdots.convert('L'))]
-        check("the PDF's Code 128, drawn at 203 dpi, reads back", "ABC-12345" in _read, _read)
-
-    _pturn = Document(812, 1218, dpi=203).add_image_element(_pdfs['turned'])
-    _tdots = _pturn.get_print_bitmap()
-    check("a turned page is drawn turned, at its actual size",
-          (_pturn.width, _pturn.height) == (812, 1218)
-          and all(abs(a - b) <= 1 for a, b in zip(_black_bbox(_tdots), (0, 0, 203, 406))),
-          _black_bbox(_tdots))
-    _pturn.width, _pturn.height = 400, 300      # stretched out of shape
-    _tdots = _pturn.get_print_bitmap()
-    _tbox = _black_bbox(_tdots)
-    check("a turned page stretched out of shape is drawn stretched",
-          _tdots.size == (400, 300) and _tbox[0] == 0 and _tbox[1] == 0
-          and abs(_tbox[2] - 100) <= 1 and abs(_tbox[3] - 100) <= 1, _tbox)
-
-    # Page choice
-    _pp1 = _pd203.add_image_element(_pdfs['pages'])
-    _pp2 = _pd203.add_image_element(_pdfs['pages'], page=2)
-    check("the page chosen is the page drawn, at its own size",
-          (_pp1.page, _pp1.width, _pp1.height) == (1, 406, 203)
-          and (_pp2.page, _pp2.width, _pp2.height) == (2, 609, 406)
-          and _black_bbox(_pp1.get_print_bitmap()) is None
-          and _black_bbox(_pp2.get_print_bitmap()) == (0, 0, 203, 203))
-    _pp1.page = 2
-    check("another page is never shown from the last page's drawing",
-          _black_bbox(_pp1.get_print_bitmap()) is not None)
-    _pp1.page = 1
-    _ppages = _pd203.pdf_pages(_pdfs['pages'], 2)
-    _pboxed = _pd203.pdf_pages(_pdfs['pages'], into=ImageElement(0, 0, 100, 50))
-    _plocked_box = _pd203.pdf_pages(_pdfs['pages'],
-                                    into=ImageElement(0, 0, 100, 50, ratio_locked=True))
-    check("the Crop window's pages: how many, each at its actual size, the box's, "
-          "or as wide as a locked box in the page's own shape",
-          (_ppages.count, _ppages.page) == (3, 2)
-          and _ppages.full(1) == (406.0, 203.0) and _ppages.full(3) == (203.0, 203.0)
-          and _pboxed.full(2) == (100.0, 50.0) and _pboxed.page == 1
-          and _plocked_box.full(2) == (100.0, 100 * 144 / 216)
-          and max(_ppages.picture(2).size) == _ic.PICTURE_PX
-          and _ppages.picture(2).mode == 'RGB')
-    check("a placed page's Crop window picture is the whole page, in grey",
-          _pkept.crop_picture(400).size == (310, 400) and _pkept.has_picture(),
-          _pkept.crop_picture(400).size)
-
-    # Cropping a placed page draws the part kept afresh, at the same scale
-    _pcd = Document(812, 1218, dpi=203)
-    _pcl = _pcd.add_image_element(_pdfs['label'])
-    _pcd.crop_image(_pcl, _ic.crop_from_trims((0, 0, 0, 609), _pcl.uncropped_size()))
-    check("a page cropped in place keeps its scale, drawn 1-bit from the page",
-          (_pcl.x, _pcl.y, _pcl.width, _pcl.height) == (0, 0, 812, 609)
-          and _pcl.get_print_bitmap().mode == '1'
-          and _pcl.get_print_bitmap().tobytes() == _pdots.crop((0, 0, 812, 609)).tobytes())
-
-    # Replace: another page into the same box, then cropped there
-    _prd = Document(812, 1218, dpi=203)
-    _prl = _prd.add_image_element(_pdfs['label'])
-    _prd.set_image_locked(_prl, False)
-    _prl.x, _prl.y, _prl.width, _prl.height = 100, 100, 300, 200
-    _prd.replace_image(_prl, _pdfs['pages'], 2,
-                       _ic.crop_from_trims((0, 0, 200, 100), (300.0, 200.0)))
-    check("replacing with a page keeps the box, then crops it at the box's scale",
-          (_prl.x, _prl.y, _prl.width, _prl.height) == (100, 100, 100, 100)
-          and _prl.page == 2 and _prl.image_path == _pdfs['pages']
-          and _black_bbox(_prl.get_print_bitmap()) == (0, 0, 100, 100),
-          ((_prl.x, _prl.y, _prl.width, _prl.height), _prl.page))
-    _prd.replace_image(_prl, _cpng)
-    check("replacing a page with a picture starts it again at page 1, whole",
-          (_prl.page, _prl.crop, _prl.is_pdf) == (1, _ic.FULL, False))
-
-    # Saved and reopened: no path, and the same dots
-    _pzpl = _pl.to_zpl()
-    check("a PDF image saves no path, only its dots and their preview",
-          '^FXDESIGNER_PATH:' not in _pzpl and '^FXDESIGNER_PREVIEW:' in _pzpl)
-    _pback = [el for el in zpl_parser.parse_zpl(_pd203.to_zpl())[0].elements
-              if isinstance(el, ImageElement)]
-    check("reopened, every PDF image is a picture with the same dots and no path",
-          len(_pback) == 5 and not any(el.image_path or el.is_pdf for el in _pback)
-          and _pback[0].get_print_bitmap().tobytes() == _pdots.tobytes()
-          and _pback[2].get_print_bitmap().tobytes() == _pkept_dots.tobytes())
-
-    # A PDF that can't be drawn is a broken image, not an error
-    _broken = os.path.join(_pdir, 'broken.pdf')
-    with open(_broken, 'wb') as _f:
-        _f.write(b'%PDF-1.4\nnot really\n')
-    _pbroken = Document(812, 1218, dpi=203).add_image_element(_broken)
-    check("a damaged PDF adds a placeholder image, as a damaged picture does",
-          (_pbroken.width, _pbroken.height) == (200, 200) and not _pbroken.has_picture()
-          and _pbroken.get_print_bitmap() is None and _pbroken.to_zpl() == ""
-          and not Document(812, 1218).pdf_crop_first(_broken))
+        _fake_on = _pp.available()
+        try:
+            _fake_doc.add_image_element(_pdfs['label'])
+        except _pp.PopplerMissing as _e:
+            _fake_err = _e
+    finally:
+        os.environ['PATH'] = _real_path
+        _pp._pages.clear()
+    check("poppler-utils on PATH that won't run counts as missing: adding a PDF raises "
+          "PopplerMissing, saying so, and adds nothing",
+          not _fake_on and str(_fake_err) == _pp.MISSING and "won't run" in _pp.MISSING
+          and _fake_doc.elements == [], (_fake_on, _fake_err))
+    check("and with PATH finding the real ones again, they count as there",
+          _pp.available() and _fake_doc.image_problem(_pdfs['label']) is None)
 
 # --- an image's proportions: Lock Ratio, and Actual Size ---------------------
 from zplcore import properties as _lk_props

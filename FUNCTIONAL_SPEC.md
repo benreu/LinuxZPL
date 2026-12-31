@@ -561,6 +561,7 @@ else, so a symbology that is not bars and spaces needs nothing from them.
 | `qr_model` | `2`, the model the manual recommends. `1` is carried but drawn as 2 |
 | `qr_mask` | `7`, the manual's own default rather than "whichever scores best" |
 | `font` | `('0', 20, 20)` for a new barcode, font 0 at 20 dots - the `^A` before the barcode command, which sets the interpretation line's font; for one read from a file, the `^A` it had, else the file's `^CF` font when its line prints (§8.3), else none |
+| `printer_font_name`, `printer_font_spec`, `font_path` | none - for an `^A@` before the barcode command: the font's name, its `d:f.x` path as the file gave it, and its file on this machine if it is installed (§10.2). A save writes the path back |
 
 **`width` and `height` are the footprint, not the bars.** The element box is
 the symbol plus the interpretation line, transposed when the barcode is
@@ -701,7 +702,8 @@ run costs more than it saves.
 
 The interpretation line prints the encoded value - including a check digit
 when there is one, and EAN-13's own thirteenth digit or the extension's fitted
-length always - in the font the `^A` selected, at that font's dot height. A
+length always - in the font the `^A` selected, at that font's dot height. After
+an `^A@` that is the downloaded font it names, when it is installed here. A
 new barcode is given one, `DEFAULT_FONT` (font 0 at 20 dots, the font the
 canvas already drew its line in), and so is any barcode its editor applies with
 the line switched on, so what prints is stated rather than inherited from
@@ -797,8 +799,41 @@ run as programs with a time limit (15 s to measure, 60 s to draw). Without
 them a PDF chosen in + Image or Replace Image gives a message naming the
 package and changes nothing; in the core, adding a PDF as an image or putting
 one into an image raises `pdfpage.PopplerMissing`, its message that same one,
-and changes nothing (POPPLER_UTILS.md). A PDF they cannot read or draw is an
-image with no picture, as a damaged JPEG is.
+and changes nothing (POPPLER_UTILS.md). They count as missing when either is
+found but won't run, as well as when it isn't found: each is run once with
+`-v`.
+
+poppler-utils is the default **PDF engine**. A program using the core may give
+`pdfpage.set_engine()` an engine of its own: a `pdfpage.PdfEngine`, which
+measures a page, draws part of it 1-bit at a given size, draws the Crop
+window's grey picture, and says whether it can draw at all. Everything in
+this section then holds with that engine in poppler-utils' place, and with
+its own `missing` message in place of the one naming the package.
+`set_engine(None)` puts poppler-utils back. `pdfpage`'s functions are the
+only way the core and the frontends reach an engine, and they make every
+engine behave alike:
+
+- They ask it only about a file that holds a PDF header, from page 1, while it
+  says it can draw.
+- They keep its measurements until the file or the engine changes.
+- They make what it draws 1-bit, or grey, at exactly the size asked.
+- They count an exception from it as no answer, with a warning.
+
+POPPLER_UTILS.md gives the contract, and `tests/check_pdf_engine.py` checks
+an engine against it.
+
+**A file that can't be drawn** is refused, rather than added as an image with
+no picture that the saved label would leave out, so the label would print
+without it. This covers a damaged or cut-off JPEG or PNG, a file that isn't a
+picture, a PDF the engine can't read (damaged, or locked with a password:
+"*name* isn't a PDF LinuxZPL can read: it may be damaged, or locked with a
+password."), and a page past a PDF's last. + Image and Replace Image check
+before anything else, the Crop window included: they show a message naming the file and why,
+titled PDF for a PDF and Image otherwise, and change nothing. In the core,
+`Document.image_problem(path, page)` gives that message, or None, and
+`add_image_element` and `replace_image` raise `model.UnreadableImage` with it
+and change nothing. The check is the same one that decides whether an image
+draws as a broken one (`ImageElement.has_picture`).
 
 ---
 
@@ -892,6 +927,35 @@ windows to it.
 - The handler's `check_unsaved()` is asked before New, Open, Open Recent and
   closing, every time: `True` goes on, `False` stops there, `None` leaves it
   to the window's own question, asked only when there are unsaved changes.
+- The handler's `image_chosen(path)` is asked by + Image and Replace Image
+  once the person has chosen a file - and, for a PDF, its page and what to
+  keep of it - just before the image is added or changed; cancelling any
+  of those asks nothing. It gives back the path to use, perhaps another
+  file, or `None` to add or change nothing. It is never asked about a file
+  an image can't draw, and a path it gives back is checked the same way,
+  for the page chosen: one that can't be drawn is refused, saying why, and
+  nothing changes.
+- The handler's `resolution_differs(document_dpi, printer_dpi, assumed)` is
+  asked wherever the window would ask about a label drawn for another
+  resolution, and before it does, and about an empty label, which the window
+  rescales without asking (§11): `'rescale'` and `'keep'` do what the
+  question's buttons do, `None` leaves it to the question, and `'handled'`
+  leaves the document as it is, at its own resolution. The handler may put
+  another document on the canvas (`show_document`) before giving that answer.
+  A size accepted in Label Settings then goes to the document on the canvas,
+  in inches at its own resolution, and a label home typed there to it too.
+- The handler hears about the undo history, each state of the label being an
+  entry that stays the same object for as long as the history holds it.
+  `recording(entry)` comes before a change is recorded, and what it does to
+  the document is part of that entry; `restored(entry)` after undo or redo has
+  gone to one; `history_started(entry)` when New or a load starts the history
+  afresh, just before `opened`. `history` is the window's own
+  (`zplcore/history.py`), the same 50 entries described in this spec.
+- `show_document(document, history=None)` puts another document of the same
+  label on the canvas, with the history given or a fresh one. The file, the
+  unsaved flag, Open Recent and the printer's resolution stay as they are, and
+  neither `opened` nor `history_started` is called. An edit still pending in
+  the panel, or a nudge, is recorded for the document being replaced first.
 - `load_text(text)` opens ZPL given as text, as a label with no file: Save
   asks for a name and Open Recent is not touched. It and `load_zpl_file(path)`
   return whether the label loaded, and neither asks about unsaved work.
@@ -1418,8 +1482,9 @@ Default Printer.
 
 `+ Text`, `+ Frame`, `+ Circle`, `+ Ellipse`, `+ Diagonal`, `+ Barcode` add an
 element with the defaults from §3.3.
-`+ Image` opens a file chooser (JPEG, PNG or PDF) first, and for some PDFs the
-Crop window after it (§3.3). Each new element is placed at a
+`+ Image` opens a file chooser (JPEG, PNG or PDF) first, refuses a file it
+can't draw with a message saying why, and for some PDFs opens the Crop window
+after it (§3.3). Each new element is placed at a
 staggered offset so successive additions do not stack exactly, and becomes the
 selection. There is no Delete button: Delete is in the Edit menu, on the Delete
 key, and in the element's right-click menu (§6.6).
@@ -2690,6 +2755,13 @@ face wins over Bold/Italic. A label saved with a bold face may therefore reopen
 in the regular face of the same family — what prints is unaffected, since the
 printer only has the one object.
 
+Everything that draws a label from its ZPL finds its fonts the same way: the
+Open window's preview, an `^IS` snapshot, and `Label.render()` and
+`Label.save_image()` in the Python API. So text is drawn in the installed font
+and at the width of its box, whether or not a window has the label open. A font
+chosen in the open window is known by its file and is used first. A font that is
+not installed is drawn in a substitute, one full font width per character.
+
 ### 10.3 The pre-print check
 
 Fonts are recorded when chosen and uploaded only at print time, so picking a
@@ -2699,7 +2771,8 @@ Before printing, collect the font objects the label uses — as full
 `<d>:<NAME>.TTF` specs, not bare names, since the same name on two drives is
 two objects and only the one a `^A@` actually names will be used. If none
 (built-in fonts only), print. Otherwise ask the printer what it has and
-compare:
+compare. A barcode's `^A@` counts when its interpretation line prints, and not
+when there is no line to print in it:
 
 | Situation | Prompt | Buttons |
 |---|---|---|
@@ -3030,6 +3103,12 @@ choice is made, it is re-drawn at the new resolution at the one size a printer
 prints it (§3.3), and an undo across the change brings it back at the new one. It is the one rule for scaling an element
 that resizing a group (§5) applies too, there with a factor per axis and about
 the group's anchor rather than the label's origin.
+
+**A label with nothing on it is rescaled without asking.** There are no dots
+to protect, and keeping them would make it another size on paper: 4 x 6 inches
+at 203 dpi is 2.7 x 4.1 at 300. It is still a blank label of the same size, so
+this is no unsaved change and no undo entry, and undo never goes back to the
+old dots of the blank label itself.
 
 **A file with no recorded resolution is assumed to be 203 dpi**, not the
 printer's current setting. Adopting the printer's setting would stamp a guess
@@ -3590,7 +3669,7 @@ message — never a swallowed exception or a placeholder.
 | Font metrics | Measuring string advance width at a given em size | Required for correct text width; a port without it cannot honour §3.3 |
 | Font rasterising | Drawing text on the canvas in the chosen face | |
 | Image decoding and resampling | JPEG/PNG loading, high-quality resize | |
-| Drawing a PDF page | Measuring a page and drawing part of it 1-bit at a given size | Optional; this designer runs poppler-utils. Without it a PDF can't be used, and says so |
+| Drawing a PDF page | Measuring a page and drawing part of it 1-bit at a given size | Optional; this designer runs poppler-utils by default, and a program using the core may supply another engine. Without one a PDF can't be used, and says so |
 | Dithering | Floyd–Steinberg to 1-bit | Must match what is sent to the printer, or the canvas stops being a proof |
 | JPEG encoding | The embedded preview | |
 | Vector drawing | Canvas rendering with a uniform scale transform, translucency and alpha compositing | |

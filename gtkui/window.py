@@ -34,6 +34,7 @@ from zplcore import view as zpl_view
 from zplcore import workflow
 from zplcore.connection import Connection, PortProblem
 from zplcore.embedding import DocumentHandler
+from zplcore.history import UNDO_LIMIT, History, UndoEntry
 from zplcore import graphic_symbols
 from zplcore.model import STORED_GRAPHIC_DEVICES, Document
 from zplcore.print_settings import AsWritten, PrintSettings
@@ -1771,9 +1772,7 @@ class ZPLViewerWindow(Gtk.Window):
         self.add_symbol_button.get_popup().connect("show", self.properties.finish_edit)
 
         # Edit history: snapshots older than the current state, and newer ones
-        self._undo_stack = []
-        self._redo_stack = []
-        self._current_snapshot = self.design_canvas.snapshot()
+        self._history = History(self.design_canvas.snapshot())
         self._update_undo_actions()
         
         # Create a viewport for the canvas
@@ -2409,6 +2408,10 @@ class ZPLViewerWindow(Gtk.Window):
             document, loaded_dpi = zpl_parser.parse_zpl(content, self.renderer)
             document.font_device = self.printer_font_device
             self.design_canvas.set_document(document)
+            # What was pending in the panel was the last label's. Dropped now:
+            # the handler may show another document from the question below,
+            # which records whatever is still pending.
+            self.properties.document_changed()
             self.current_zpl_content = content
             self.current_filepath = filepath
             self.update_title()
@@ -2635,8 +2638,9 @@ class ZPLViewerWindow(Gtk.Window):
     def _new_renderer(self) -> ZPLRenderer:
         """A renderer preloaded with the fonts this session knows about.
 
-        A bare ZPLRenderer has an empty font_registry, so every ^A@ would fall
-        back to the default face and custom fonts would never show in a preview.
+        A bare ZPLRenderer finds an installed font by its printer name alone.
+        It cannot find one whose name does not come from its file, such as the
+        suffixed name a second face of one family gets.
         """
         renderer = ZPLRenderer(width=self.label_width, height=self.label_height)
         for name, path in self.renderer.font_registry.items():
@@ -4134,9 +4138,21 @@ class ZPLViewerWindow(Gtk.Window):
 
         Returns a note for the status bar when it rescaled, else None.
         """
-        return workflow.reconcile_dpi(self.design_canvas.document,
-                                      self.printer_dpi, self._ask_dpi_rescale,
+        document = self.design_canvas.document
+        ask = workflow.handler_first(
+            document, self._document_handler.resolution_differs,
+            self._ask_dpi_rescale)
+        note = workflow.reconcile_dpi(document, self.printer_dpi, ask,
                                       file_dpi=loaded_dpi)
+        if loaded_dpi is workflow._FROM_DOCUMENT and not document.elements \
+                and document is self.design_canvas.document:
+            # A blank label rescales without an undo entry of its own, so the
+            # entry it stands at follows, or undo would bring back the old
+            # dots. On a load the history is still the last label's.
+            self._history.current.snapshot = document.snapshot()
+        self.label_width = self.design_canvas.label_width
+        self.label_height = self.design_canvas.label_height
+        return note
 
     def _ask_dpi_rescale(self, old, printer_dpi, assumed, w_in, h_in):
         """'rescale', 'keep' or 'cancel' for a design drawn for `old` dpi."""
@@ -4642,14 +4658,28 @@ class ZPLViewerWindow(Gtk.Window):
         self._default_printer = (self._default_printer[0], dpi,
                                  self._default_printer[2])
         self.label_inches = (w_in, h_in)
+        shown, transform_before = self.design_canvas.document, self.design_canvas.document.transform
         if transform is not None:
-            self.design_canvas.document.transform = transform
+            shown.transform = transform
         # Written before the prompt, as the printer dialog writes its own: the
         # prompt is modal and can be dismissed by the window manager, and the
         # choice the user already made should be on disk by then.
         self._save_settings()
 
         note = self._offer_dpi_rescale() if dpi != old_dpi else None
+
+        document = self.design_canvas.document
+        if document is not shown and transform is not None:
+            # The document handler answered with another document of this
+            # label: a home typed in the dialog is that one's to take
+            shown.transform = transform_before
+            if transform != transform_before:
+                document.transform = transform
+        if dpi != old_dpi and document.dpi != dpi:
+            # Left at its own resolution by the handler, so the size typed in
+            # inches is not the dialog's dots, which are the printer's
+            width = max(1, int(round(w_in * document.dpi)))
+            height = max(1, int(round(h_in * document.dpi)))
 
         # Shrinking clamps elements to the new bounds, which is itself part of
         # the change being recorded. Last, so the size typed in the dialog wins
@@ -4661,7 +4691,7 @@ class ZPLViewerWindow(Gtk.Window):
         message = f"Label size set to {width}x{height}"
         self.update_status(f"{message} - {note}" if note else message)
     
-    UNDO_LIMIT = 50
+    UNDO_LIMIT = UNDO_LIMIT
 
     def on_canvas_changed(self):
         """A change made anywhere but the Properties panel: record it, and
@@ -4685,20 +4715,37 @@ class ZPLViewerWindow(Gtk.Window):
         doc = self.design_canvas.document
         places = [doc.elements.index(el) for el in doc.selection
                   if el in doc.elements]
-        self.design_canvas.restore(self._current_snapshot)
+        self.design_canvas.restore(self._history.current.snapshot)
         doc = self.design_canvas.document
         doc.selection = [doc.elements[i] for i in places if i < len(doc.elements)]
         self.design_canvas.sync_size()
         self.design_canvas.queue_draw()
 
+    @property
+    def history(self) -> History:
+        """The label's undo history (zplcore/history.py)."""
+        return self._history
+
+    @property
+    def _undo_stack(self):
+        return self._history.undo
+
+    @property
+    def _redo_stack(self):
+        return self._history.redo
+
     def _record_change(self):
         """Record one undo entry and mark the document unsaved."""
+        entry = UndoEntry()
+        self._document_handler.recording(entry)
         self.unsaved_changes = True
-        # the snapshot standing before this change is what undo goes back to
-        self._undo_stack.append(self._current_snapshot)
-        del self._undo_stack[:-self.UNDO_LIMIT]
-        self._redo_stack.clear()
-        self._current_snapshot = self.design_canvas.snapshot()
+        # the handler may have changed the document, its size included
+        self.label_width = self.design_canvas.label_width
+        self.label_height = self.design_canvas.label_height
+        self.design_canvas.sync_size()
+        self.design_canvas.queue_draw()
+        entry.snapshot = self.design_canvas.snapshot()
+        self._history.record(entry)
         self._update_undo_actions()
         self.update_title()
 
@@ -4710,9 +4757,7 @@ class ZPLViewerWindow(Gtk.Window):
         self.design_canvas.finish_nudge()
         if not self._undo_stack:
             return
-        self._redo_stack.append(self._current_snapshot)
-        self._current_snapshot = self._undo_stack.pop()
-        self._apply_snapshot(self._current_snapshot)
+        self._apply_entry(self._history.step_back())
         self.update_status("Undo")
 
     def on_redo(self, widget=None):
@@ -4723,10 +4768,14 @@ class ZPLViewerWindow(Gtk.Window):
         self.design_canvas.finish_nudge()
         if not self._redo_stack:
             return
-        self._undo_stack.append(self._current_snapshot)
-        self._current_snapshot = self._redo_stack.pop()
-        self._apply_snapshot(self._current_snapshot)
+        self._apply_entry(self._history.step_forward())
         self.update_status("Redo")
+
+    def _apply_entry(self, entry):
+        """What undo and redo do with the entry they have come to."""
+        self._apply_snapshot(entry.snapshot)
+        self._document_handler.restored(entry)
+        self.update_title()
 
     def _apply_snapshot(self, snapshot):
         """Put the canvas back to `snapshot` and follow it with the label size."""
@@ -4743,10 +4792,33 @@ class ZPLViewerWindow(Gtk.Window):
         """Start a fresh history, so it never spans a file load."""
         self._close_element_editors()
         self.properties.document_changed()
-        self._undo_stack = []
-        self._redo_stack = []
-        self._current_snapshot = self.design_canvas.snapshot()
+        self._history = History(self.design_canvas.snapshot())
         self._update_undo_actions()
+        self._document_handler.history_started(self._history.current)
+
+    def show_document(self, document, history=None):
+        """Put another document of the same label on the canvas - the label
+        drawn for another resolution, say - with `history` (a
+        zplcore.history.History) for its undo and redo, or a fresh one.
+
+        It is not a label being opened: the file name, the unsaved flag, Open
+        Recent and the printer's resolution stay as they are, and the
+        document handler is not told. An edit still pending is recorded for
+        the document being replaced first.
+        """
+        self.properties.finish_edit()
+        self.design_canvas.finish_nudge()
+        self._close_element_editors()
+        document.font_device = self.printer_font_device
+        self.design_canvas.set_document(document)
+        self.design_canvas.queue_draw()
+        self.label_width = document.label_width
+        self.label_height = document.label_height
+        self._history = (history if history is not None
+                         else History(document.snapshot()))
+        self.properties.document_changed()
+        self._update_undo_actions()
+        self.update_title()
 
     def _update_undo_actions(self):
         """Enable the undo and redo controls only when they would do something."""
@@ -4899,9 +4971,10 @@ class ZPLViewerWindow(Gtk.Window):
     def on_add_image_clicked(self, widget, at=None):
         """Handle add image element button click."""
         filepath = self._choose_image_file("Load Image")
-        if not filepath or not self._pdf_usable(filepath):
+        if not filepath or not self._image_usable(filepath):
             return
         document = self.design_canvas.document
+        crop, page = imagecrop.FULL, 1
         if document.pdf_crop_first(filepath):
             # A page to choose, or one bigger than the label: what to keep
             # of it first, rather than all of it shrunk to fit
@@ -4909,23 +4982,40 @@ class ZPLViewerWindow(Gtk.Window):
             if chosen is None:
                 return
             crop, page = chosen
-            self.design_canvas.add_image_element(filepath, at=at, page=page, crop=crop)
-        else:
-            self.design_canvas.add_image_element(filepath, at=at)
+        filepath = self.image_to_use(filepath, page)
+        if filepath is None:
+            return
+        self.design_canvas.add_image_element(filepath, at=at, page=page, crop=crop)
 
-    def _pdf_usable(self, filepath):
-        """False, having said why, for a PDF this computer can't draw
-        because poppler-utils is missing. True for any other file."""
-        if pdfpage.is_pdf(filepath) and not pdfpage.available():
-            self._warn_pdf_missing()
-            return False
-        return True
+    def image_to_use(self, filepath, page=1):
+        """The file + Image and Replace Image put in an image, once the
+        person has chosen `filepath` - and, for a PDF, page `page`: the
+        document handler's answer (DocumentHandler.image_chosen), checked
+        again if it names another file. None to add or change nothing,
+        having said why if that file can't be drawn."""
+        answer = self._document_handler.image_chosen(filepath)
+        if not answer:
+            return None
+        answer = os.fspath(answer)
+        if answer != filepath and not self._image_usable(answer, page):
+            return None
+        return answer
 
-    def _warn_pdf_missing(self):
+    def _image_usable(self, filepath, page=1):
+        """False, having said why, for a file an image can't draw: damaged,
+        locked, not a picture, or a PDF with nothing to draw it, or no page
+        `page` (Document.image_problem). True for one it can."""
+        problem = self.design_canvas.document.image_problem(filepath, page)
+        if problem is None:
+            return True
+        self._warn_unusable("PDF" if pdfpage.is_pdf(filepath) else "Image", problem)
+        return False
+
+    def _warn_unusable(self, title, text):
         dialog = Gtk.MessageDialog(
             parent=self, flags=0, message_type=Gtk.MessageType.WARNING,
-            buttons=Gtk.ButtonsType.OK, text=pdfpage.MISSING)
-        dialog.set_title("PDF")
+            buttons=Gtk.ButtonsType.OK, text=text)
+        dialog.set_title(title)
         dialog.run()
         dialog.destroy()
 
@@ -5139,9 +5229,10 @@ class ZPLViewerWindow(Gtk.Window):
         """Choose a new file for an image, as one undo entry - the Properties
         panel's Replace Image."""
         filepath = self._choose_image_file("Replace Image")
-        if not filepath or not self._pdf_usable(filepath):
+        if not filepath or not self._image_usable(filepath):
             return
         document = self.design_canvas.document
+        crop, page = imagecrop.FULL, 1
         if pdfpage.several_pages(filepath):
             # Which page, measured in the box the new file goes into
             chosen = _choose_pdf_part(
@@ -5149,9 +5240,10 @@ class ZPLViewerWindow(Gtk.Window):
             if chosen is None:
                 return
             crop, page = chosen
-            document.replace_image(element, filepath, page, crop)
-        else:
-            document.replace_image(element, filepath)
+        filepath = self.image_to_use(filepath, page)
+        if filepath is None:
+            return
+        document.replace_image(element, filepath, page, crop)
         self.design_canvas.queue_draw()
         self.on_canvas_changed()
 

@@ -16,4 +16,8 @@
 ^FO20,300
 ^A@N,30,30,E:myfont.ttf
 ^FDLower case^FS
+^FO220,300
+^A@N,20,20,B:CYRI_UB.FNT
+^BCN,50
+^FD12345^FS
 ^XZ

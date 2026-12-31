@@ -1214,7 +1214,7 @@ else:
         _q_warned = []
         _q_real_available = _qpp.available
         _qpp.available = lambda: False
-        _qw._warn_pdf_missing = lambda: _q_warned.append(_qpp.MISSING)
+        _qw._warn_unusable = lambda title, text: _q_warned.append(text)
         try:
             _q_asked_, _q_added, _q_steps = _q_add('label')
             _q_file[0] = _qpdfs['pages']
@@ -1226,6 +1226,48 @@ else:
               "+ Image nor Replace Image changes anything",
               _q_warned == [_qpp.MISSING] * 2 and _q_added is None and _q_steps == 0
               and (_q_el.image_path, len(_qw._undo_stack)) == _q_before, _q_warned)
+
+        # An engine given to set_engine that can't draw: its own message
+        class _QOff(_qpp.PdfEngine):
+            missing = "Turn PDFs on in Settings."
+        _q_warned = []
+        _qpp.set_engine(_QOff())
+        try:
+            _q_asked_, _q_added, _q_steps = _q_add('label')
+        finally:
+            _qpp.set_engine(None)
+        check("GTK: with an engine given that can't draw, + Image says that engine's "
+              "message, and adds nothing",
+              _q_warned == ["Turn PDFs on in Settings."] and _q_added is None
+              and _q_steps == 0, _q_warned)
+
+        # A file an image can't draw says why, in the core's words, and
+        # neither + Image nor Replace Image changes anything
+        _q_bad_dir = tempfile.mkdtemp(prefix="linuxzpl-gbad-")
+        _qpdfs['text'] = os.path.join(_q_bad_dir, 'broken.png')
+        with open(_qpdfs['text'], 'w') as _f:
+            _f.write("not a picture\n")
+        _qpdfs['damaged'] = os.path.join(_q_bad_dir, 'damaged.pdf')
+        with open(_qpdfs['damaged'], 'wb') as _f:
+            _f.write(b'%PDF-1.4\n%%EOF\n')
+        _q_warned = []
+        _qw._warn_unusable = lambda title, text: _q_warned.append((title, text))
+        _q_tried = [_q_add(name) for name in ('text', 'damaged', 'locked')]
+        _q_before = (_q_el.image_path, _q_el.page, _q_el.crop, len(_qw._undo_stack))
+        for _name in ('text', 'locked'):
+            _q_file[0] = _qpdfs[_name]
+            _qw.replace_image(_q_el)
+        _q_why = {name: _qdoc.image_problem(_qpdfs[name])
+                  for name in ('text', 'damaged', 'locked')}
+        check("GTK: a file + Image or Replace Image can't draw says why, titled Image or "
+              "PDF, and changes nothing",
+              _q_warned == [("Image", _q_why['text']), ("PDF", _q_why['damaged']),
+                            ("PDF", _q_why['locked']), ("Image", _q_why['text']),
+                            ("PDF", _q_why['locked'])]
+              and all(why for why in _q_why.values())
+              and _q_tried == [([], None, 0)] * 3
+              and (_q_el.image_path, _q_el.page, _q_el.crop,
+                   len(_qw._undo_stack)) == _q_before, (_q_warned, _q_tried))
     finally:
         gtk_main._choose_pdf_part = _q_real_part
 
@@ -1464,9 +1506,11 @@ from gtkui import canvas as gtk_canvas
 from zplcore.model import BarcodeElement as _PlBarcode, Document as _PlDocument
 
 
-def _gtk_barcode_surface(element):
-    """`element` as the GTK canvas draws it at zoom 1, on white."""
+def _gtk_barcode_surface(element, label_font=None):
+    """`element` as the GTK canvas draws it at zoom 1, on white, on a label
+    whose own font is the file `label_font`."""
     pl_canvas = gtk_canvas.DesignCanvas(document=_PlDocument(400, 400, dpi=203))
+    pl_canvas.document.font_path = label_font
     pl_canvas.set_zoom(1.0)
     pl_surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 400, 400)
     pl_context = cairo.Context(pl_surface)
@@ -1509,6 +1553,34 @@ pl_ok_surface = _gtk_barcode_surface(pl_ok)
 check("GTK: a symbol that is there has no placeholder",
       not any(_gtk_is_line(_gtk_pixel(pl_ok_surface, x, y))
               for x in range(0, 200) for y in range(0, 200)))
+
+# --- a barcode's own downloaded font ------------------------------------------
+# The Qt half is in test_core: the line is drawn in the font its ^A@ names, and
+# editing the barcode leaves that font named.
+from gtkui import editors as gtk_editors
+
+bf_doc = zpl_parser.parse_zpl('^XA^FO20,20^A@N,40,40,E:DEJAVUSA.TTF^BCN,60'
+                              '^FD12345^FS^XZ')[0]
+bf_bar = bf_doc.elements[0]
+bf_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+bf_form = gtk_editors.barcode_form(window, bf_box, bf_bar)
+bf_form.after_show()
+next(w for w in _find_all(bf_box, Gtk.SpinButton)
+     if w.get_value() == 40).set_value(30)
+bf_form.apply()
+check("GTK: changing a barcode's Text Height keeps its font",
+      '^A@N,30,30,E:DEJAVUSA.TTF\n^BC' in bf_doc.to_zpl(), bf_doc.to_zpl())
+
+
+def _bf_pixels(element, label_font=None):
+    return bytes(_gtk_barcode_surface(element, label_font).get_data())
+
+
+bf_plain = _PlBarcode(20, 20, 60, '12345', font=('0', 30, 30))
+check("GTK: the canvas draws a barcode's line in its own font",
+      bf_bar.font_path
+      and _bf_pixels(bf_bar) == _bf_pixels(bf_plain, bf_bar.font_path)
+      != _bf_pixels(bf_plain))
 
 # --- a rotated fallback field still honours font_width -----------------------
 # The toy-font fallback (^AF, i.e. no downloaded font) used to scale a field

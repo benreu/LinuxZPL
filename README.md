@@ -104,7 +104,8 @@ disagree.
 - optional: `apt install poppler-utils`, whose `pdftoppm` and `pdfinfo` draw a
   PDF page as an image; without it + Image and Replace Image say so when given
   a PDF, and JPEG and PNG work as before. A program that uses LinuxZPL as a
-  library must install it itself: see [POPPLER_UTILS.md](POPPLER_UTILS.md)
+  library must install it itself, or give LinuxZPL its own way to draw PDF
+  pages: see [POPPLER_UTILS.md](POPPLER_UTILS.md)
 - **one** GUI toolkit:
   - GTK: `apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0`
   - Qt: `apt install python3-pyside2.qtcore python3-pyside2.qtgui python3-pyside2.qtwidgets`
@@ -151,9 +152,14 @@ F1 inside it, opens the page about that window.
 ### From Python
 
 `pip install -e .` makes the core importable. No GUI toolkit is needed.
-pip can't install poppler-utils, which draws PDF pages: a program using
-LinuxZPL as a library installs it itself, as
-[POPPLER_UTILS.md](POPPLER_UTILS.md) describes.
+pip can't install poppler-utils, which draws PDF pages. A program using
+LinuxZPL as a library either installs it itself or gives LinuxZPL a PDF engine
+of its own, as [POPPLER_UTILS.md](POPPLER_UTILS.md) describes:
+
+```python
+from zplcore import pdfpage
+pdfpage.set_engine(MyEngine())      # a pdfpage.PdfEngine; None for poppler-utils
+```
 
 ```python
 from zplcore import Label           # also: from linuxzpl import Label
@@ -197,9 +203,9 @@ a save would not keep.
 A program can open the designer as one of its own windows -
 `qtui.window.ZPLDesignerWindow` or `gtkui.window.ZPLViewerWindow` - and keep
 its labels somewhere other than in files. Both windows take the same calls,
-and with none of them made the window behaves as it does on its own. The
-program must install poppler-utils for + Image to take PDFs: see
-[POPPLER_UTILS.md](POPPLER_UTILS.md).
+and with none of them made the window behaves as it does on its own. For + Image
+to take PDFs, the program must install poppler-utils or give LinuxZPL its own
+PDF engine: see [POPPLER_UTILS.md](POPPLER_UTILS.md).
 
 ```python
 from zplcore.embedding import DocumentHandler
@@ -218,10 +224,21 @@ class StoredLabel(DocumentHandler):     # override only what you need
             return self.name + (" *" if self.window.unsaved_changes else "")
     def check_unsaved(self):             # before New, Open, Open Recent, close:
         return None                      # True go on, False stop, None ask as usual
+    def image_chosen(self, path):        # + Image or Replace Image has its file:
+        return path                      # the file to use, or None to stop
+    def resolution_differs(self, document_dpi, printer_dpi, assumed):
+        return None                      # 'rescale', 'keep', 'handled', None ask
+    def recording(self, entry):          # an undo entry is about to be recorded
+        ...
+    def restored(self, entry):           # undo or redo has gone to an entry
+        ...
+    def history_started(self, entry):    # a new history: New, or a load
+        ...
 
 window.set_document_handler(StoredLabel(window))
 window.load_text(zpl)                    # a label with no file
 window.update_title()                    # after the program's own state changes
+window.show_document(document, history)  # another document of the same label
 ```
 
 - `opened` comes once the label is in place, its undo history started and
@@ -235,6 +252,39 @@ window.update_title()                    # after the program's own state changes
   loaded. Neither asks about unsaved work; call `check_unsaved_changes()`
   first. A label from `load_text` has no file, so File > Save asks for a
   name, and it is not added to Open Recent.
+- `image_chosen(path)` is asked once + Image or the panel's Replace Image
+  has its file - and, for a PDF, its page and what to keep of it - just
+  before the image is added or changed. It gives back the path to use (a
+  copy in a folder every computer can reach, say), or `None` to add or
+  change nothing. It is never asked about a file an image can't draw, and
+  another path it gives back is checked the same way, for the page chosen.
+  A saved label names the file of a JPEG or PNG (`^FXDESIGNER_PATH`) unless
+  it is cropped, and never a PDF's.
+- `resolution_differs(document_dpi, printer_dpi, assumed)` is asked before the
+  window's own question about a label drawn for another resolution, on a load
+  and when the printer's resolution changes. `assumed` is true when the label
+  doesn't say, and is taken to be 203 dpi. It answers `'rescale'`, `'keep'`
+  (the dots stay as they are, now the printer's), `'handled'` (the window
+  leaves the document at its own resolution) or `None` for the window's
+  question; anything else is a `ValueError`. It may call `show_document` first
+  and answer `'handled'`. It is asked about an empty label too, where
+  `None` rescales it without a question.
+- `recording(entry)` comes just before a change is recorded, so whatever it
+  does to the document is undone and redone with that change; if it changes
+  what the Properties panel shows, call `properties.refresh()`.
+  `restored(entry)` comes after undo or redo, and `history_started(entry)`
+  just before `opened`. An entry is a `zplcore.history.UndoEntry`, the same
+  object each time the window comes back to that state, so a program can keep
+  state of its own beside it, in a `weakref.WeakKeyDictionary` say.
+- `show_document(document, history=None)` puts another document of the same
+  label on the canvas: the label drawn for another resolution, say. The file
+  name, `unsaved_changes` and the printer's resolution stay as they are, and
+  `opened` and `history_started` are not called. An edit still pending is
+  recorded for the document being replaced. Don't call it from `recording`.
+- `window.history` is the `zplcore.history.History` in use: the `current`
+  entry, and the `undo` and `redo` lists. Keep it to hand back to
+  `show_document`, or build one: `History(document.snapshot(), undo=entries)`,
+  each entry an `UndoEntry(snapshot)` of that same document.
 - `recent_files()` lists Open Recent, the latest first, and
   `forget_recent(path)` takes a file off it.
 - `set_document_handler(None)` goes back to the window's own ways.
@@ -403,6 +453,8 @@ covers the GTK element editors, which nothing else reaches.
 against both frontends. Those three need a display: they run under `xvfb-run` (`apt install xvfb`), so their windows stay
 off your screen, and use `$DISPLAY` when there is no xvfb.
 `LINUXZPL_TEST_DISPLAY=real ./tests/run.sh` puts them on `$DISPLAY` to watch.
+`python3 tests/check_pdf_engine.py mymodule:MyEngine` runs `test_core.py`'s PDF
+checks on a PDF engine of your own ([POPPLER_UTILS.md](POPPLER_UTILS.md)).
 
 ## ZPL Commands Supported
 

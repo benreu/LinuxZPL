@@ -33,9 +33,9 @@ Three separate values are easy to confuse, and they are not interchangeable:
 
 | Value | Example | Where it lives | Rule |
 |---|---|---|---|
-| **spec** | `E:DEJAVUSA.TTF` | `^A@`'s path, `TextElement.printer_font_spec`, `query_printer_fonts()` results, `Document.font_sources()` keys | Written back **exactly as the file gave it**, case included |
-| **name** | `DEJAVUSA` | `TextElement.printer_font_name`, `~DY` headers, renderer font registry | Drive and extension stripped, **forced upper case** — this is the lookup key |
-| **local path** | `/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf` | `TextElement.font_path`, session only | Never saved to the `.zpl`, never sent except as upload payload |
+| **spec** | `E:DEJAVUSA.TTF` | `^A@`'s path, `printer_font_spec` on a `TextElement` or `BarcodeElement`, `query_printer_fonts()` results, `Document.font_sources()` keys | Written back **exactly as the file gave it**, case included |
+| **name** | `DEJAVUSA` | the same two elements' `printer_font_name`, `~DY` headers, renderer font registry | Drive and extension stripped, **forced upper case** — this is the lookup key |
+| **local path** | `/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf` | the same two elements' `font_path`, session only | Never saved to the `.zpl`, never sent except as upload payload |
 
 Compare specs, not names. The same name on two drives is two different objects,
 and a `^A@` naming `E:MYFONT.TTF` is not satisfied by the printer holding
@@ -104,6 +104,11 @@ listing already picked as canonical, then the shortest filename, so
 Consequence worth knowing before someone reports it as a bug: **a label saved
 with a bold face reopens showing the regular face of the same family.** What
 prints is unaffected — the printer only has the one object.
+
+The parser does this lookup when it loads a label, and `ZPLRenderer` does it
+when it draws one, so a renderer needs nothing registered to draw an installed
+font. `register_font(name, path)` comes first where it was called, and is needed
+only for a name the lookup cannot resolve, such as a suffixed one (§3.2).
 
 ### 3.1 It takes a bare name, not a spec
 
@@ -690,6 +695,8 @@ clash = [p for p in fonts._all_ttf_paths() if fonts.printer_font_name(p) == name
   `Document.font_device`, `^A@` writing
 - [zplcore/parser.py](zplcore/parser.py) — `read_font` and the load-side reverse
   lookup
+- [zplcore/renderer.py](zplcore/renderer.py) — `register_font`, and the same
+  lookup when a label is drawn (`_local_font`)
 - `FUNCTIONAL_SPEC.md` §10 — the requirements, including §10.4.1 Font memory
   and §10.5 on the object manager
 - [tests/test_core.py](tests/test_core.py) — naming, `^HW` judging,

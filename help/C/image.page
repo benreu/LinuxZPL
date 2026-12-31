@@ -17,6 +17,10 @@
   Dragged onto the canvas, it asks once you let go, and the image lands
   there. In ZPL it is <code>^GF</code>, the picture's dots written out in
   full.</p>
+  <p>A file LinuxZPL can't read, because it is damaged, locked with a
+  password, or not a picture at all, is refused with a message saying why,
+  and nothing is added. <gui>Replace Image…</gui> refuses it the same way and
+  leaves the image as it was.</p>
 
   <section id="dots">
     <title>From picture to dots</title>
@@ -99,7 +103,7 @@
     page already shown. The Properties panel names the page after the file's
     name.</p>
     <p>LinuxZPL draws PDF pages with the poppler-utils programs. If they are
-    not installed, choosing a PDF says so and changes nothing. On Debian or
+    not installed, or won't run, choosing a PDF says so and changes nothing. On Debian or
     Ubuntu, install them with <cmd>sudo apt install poppler-utils</cmd>.</p>
     <note>
       <p>Like a cropped image, an image from a PDF is saved without where
